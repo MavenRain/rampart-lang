@@ -1,0 +1,2 @@
+-- tempBanRemove of a different key keeps a key of the cache (tempBanLawRemoveKeeps). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 1) (tempBanRemove (peerIdOf 2) (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)))) flagNo := refl

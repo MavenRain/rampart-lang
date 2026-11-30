@@ -1,0 +1,2 @@
+-- After tablePut the table has the new record for the key (tableLawPutGet). refl at a different value is refused at the end site (PATH_END).
+def wrong : Path (Option Peer) (tableGet (peerIdOf 3) (tablePut (peerIdOf 3) (peerOf (scoreOf (sgnPlus 5) (sgnPlus 5) 0) histLoadOnly connConnected (ipCons (ipAddrOf 4) ipNil) flagNo) (apTableOf (allPeersOf (ptCons (peerIdOf 1) (peerOf (scoreOf (sgnPlus 5) (sgnPlus 5) 0) histLoadOnly connConnected (ipCons (ipAddrOf 4) ipNil) flagNo) ptNil) (bannedPeersOf 2 (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil))) 2)))) none := refl

@@ -61,6 +61,29 @@ void arena_release(Arena *arena) {
   arena_init(arena, arena->limit_bytes);
 }
 
+ArenaMark arena_mark(const Arena *arena) {
+  ArenaMark mark;
+  mark.head = arena->head;
+  mark.used = arena->head == NULL ? 0u : arena->head->used;
+  mark.used_bytes = arena->used_bytes;
+  return mark;
+}
+
+/* Free the chunks made after the mark, and zero the reused part of the
+   mark chunk: a block from arena_alloc is zero, as in a fresh chunk. */
+void arena_release_to(Arena *arena, ArenaMark mark) {
+  while (arena->head != NULL && arena->head != mark.head) {
+    ArenaChunk *next = arena->head->next;
+    free(arena->head);
+    arena->head = next;
+  }
+  if (arena->head != NULL) {
+    memset(arena->head->data + mark.used, 0, arena->head->used - mark.used);
+    arena->head->used = mark.used;
+  }
+  arena->used_bytes = mark.used_bytes;
+}
+
 void diag_init(Diag *diag) {
   memset(diag, 0, sizeof *diag);
 }

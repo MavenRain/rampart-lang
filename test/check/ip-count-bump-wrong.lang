@@ -1,0 +1,2 @@
+-- One bump adds 1 to the count of the address (ipCountLawBump). The count after the bump is 3. refl at a different value is refused at the end site (PATH_END).
+def wrong : Path Nat (ipCount (ipAddrOf 4) (ipCountBump (ipAddrOf 4) (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil)))) 2 := refl

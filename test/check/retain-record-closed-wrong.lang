@@ -1,0 +1,11 @@
+-- inClosed of the key 1 writes the record of the key 1, so the record does not stay (netRecordOf, copied from test/law/retain.lang:35; stepPeer, stepTable and stepState, copied from test/eval/step.lang). refl is refused at the end site (PATH_END).
+def netRecordOf : PeerId -> NetState -> Option Peer :=
+  fun (j : PeerId) (s : NetState) => tableGet j (apTableOf (bsPeersOf (netBanOf s)))
+def stepPeer : Signed -> Flag -> ConnStatus -> Peer :=
+  fun (m : Signed) (rt : Flag) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipNil rt
+def stepTable : PeerTable := ptCons (peerIdOf 1) (stepPeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 2) (stepPeer (sgnPlus 5) flagNo connConnected) (ptCons (peerIdOf 3) (stepPeer (sgnMinus 3) flagYes connConnected) (ptCons (peerIdOf 4) (stepPeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 5) (stepPeer (sgnPlus 9) flagNo connDialing) (ptCons (peerIdOf 6) (stepPeer (sgnPlus 5) flagNo connConnected) ptNil)))))
+def stepState : NetState := netOf (banStateOf (allPeersOf stepTable (bannedPeersOf 0 icNil) 0) tbNil quNil) (publicShareOf 4 2 heldNil) (reservedPoolOf 1 1 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil
+def wrong : (g : NetConfig) -> (r : Roles) ->
+    Path (Option Peer) (netRecordOf (peerIdOf 1) (outNetOf (netStep g r 9 (inClosed (peerIdOf 1)) stepState)))
+      (netRecordOf (peerIdOf 1) stepState) :=
+  fun (g : NetConfig) (r : Roles) => refl

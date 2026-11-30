@@ -1,0 +1,3 @@
+-- A push adds 1 to the length of the temp-ban cache (tempBanLawPushLen). The length after this push is 2,
+-- and refl at the length 1 is refused at the end site (PATH_END).
+def wrong : Path Nat (tempBanLen (tempBanPush (peerIdOf 4) 7 (tbCons (peerIdOf 1) 5 tbNil))) 1 := refl

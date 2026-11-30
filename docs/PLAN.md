@@ -21,8 +21,9 @@ Status: S6 DONE (2026-11-14): the base. `domain/domain.lang` keeps the
 kernel part (line 3 of the file gives its extent) and adds the carriers `PeerId`, `IpAddr`,
 `Multiaddr` and `BlsPublicKey`, 13 cited constants, the `Params` record and
 `paramsAt` (section 1.6). The 40 spans of section 13 are CONFIRMED.
-Next: S7 (peers: score, penalty, bans, the peer table; laws A1, E1, E2,
-P1).
+Now: S7 DONE (2026-11-29): peers: score, penalty, bans, the peer table;
+laws A1, E1, E2, P1 (section 6). The S7 gate passes (section 10, S7 gate
+counts). Next: S8 (section 14).
 
 ## 1. Rulings and questions
 
@@ -373,6 +374,151 @@ law D2 uses `k`.
   is `s` times that field, so a law holds for each rate.
   RULED: (c).
 
+### 1.7 Questions for the USER (S7)
+
+- R-S7-1 A reading, not a question: no ruling. The score config values
+  are config-fed fields of a second record `ScoreParams` (the Q-S6-1 (a)
+  pattern). `Params` and its eval rows do not change. The premises are
+  only min <= max, `halflifeTicksOf > 0` and `scoreScaleOf > 0`. The
+  config check does not order the thresholds, so a law that needs an
+  order states it.
+- Q-S7-1 The decay model. The Rust decay is a real exponential, and
+  integers cannot give it. (a) Whole half-life bounds. (b) Tight linear
+  bounds. (c) Per-tick factor fields. (d) An abstract contraction.
+  RULED: (a). The field `halflifeTicksOf` (config `network.rs:962`,
+  default 300 s) gives `q = d / halflifeTicksOf`. The slow side halves
+  `q` times and rounds up. The fast side halves `q + 1` times and rounds
+  down. Each law names its side.
+- Q-S7-2 The fixed-point scale of the score (OI-8). (a) The scale is a
+  field with the premise `> 0`. Not picked: a fixed scale of 1,000,000,
+  of 2^32 or of 1000.
+  RULED: (a). The field is `scoreScaleOf` of `ScoreParams`. Each law
+  holds for each scale. The eval rows use 1,000,000.
+- Q-S7-3 The temp-ban cache cap and law E2. (a) The cap is in the model
+  as pinned, E2 is over the table ban, and a second lemma gives the
+  temp-ban life. Not picked: E2 with a premise on the temp-ban count; no
+  cap in the model.
+  RULED: (a). Past the cap, a new key removes the oldest entry and emits
+  `Unbanned`. E2 covers the status `Banned`, the IP count and the score
+  lockout. The life lemma: an entry stays until its expiry, a forgive
+  (row 8) or a cap eviction by newer inserts.
+- Q-S7-4 The slots that law E1 counts. (a) The privileged reserve stays
+  free (rows 16 to 19), plus the count bounds of rows 12 to 14, with the
+  public slots as a stated limit. Not picked: the reserve only; a premise
+  on the attacker count.
+  RULED: (a). Public connections <= total - floor(total * 50 / 128), and
+  <= 2 for each public peer. The limit drop (row 12) and the prune (row
+  13) never remove a privileged peer. The discovery set <= 2 * target.
+  The public slots are not protected (a stated limit).
+- Q-S7-5 How law P1 states "state above r". Options: four clauses (the
+  recommended option); (b) one non-interference law; both.
+  RULED: (b). Two traces that differ only in the events of peers at role
+  <= r give the same high projection. Roles are trusted input of the
+  trace. REPLACED by Q-S7-16: session 28 found the (b) form false in the
+  model (shared fields C1 to C8).
+- Q-S7-6 The random tie order of the prune. (a) The prune event carries
+  the tie order. Not picked: a fixed order; the event names the pruned
+  set.
+  RULED: (a). The order is a list of `PeerId`. The step ignores unknown
+  ids, and missing peers follow in table order, so the step is total.
+  Each law holds for each order.
+- Q-S7-7 The form of the u4 laws. Options: full proofs in S7; a statement
+  and closed instances, with the general proof owed to S11 (the
+  recommended option); instances only; S11 first.
+  RULED: full proofs in S7. Q-S7-10 later set the form.
+- Q-S7-8 The close status step (`on_connection_closed` with no remaining
+  connection, `on_dial_failure`) has `toDisconnectedKey` in the model but
+  no input. Add the input in u3 or in u4?
+  RULED: u3, as part d: a new last `NetInput` constructor with its
+  `netStep` case, its rows and its close run, before u4.
+- Q-S7-9 The model queue has no `PeerConnected` and no `PeerDisconnected`
+  event. This is important if a law bounds the queue growth for each
+  input.
+  RULED: add the two events to the model queue in S7 (u3 part e, with its
+  rows and close run, before u4).
+- Q-S7-10 The form of the u4 laws after the probe. The probe found each
+  of the four laws BLOCKED as a full proof in the kernel as it is.
+  Options: the premise form; a Flag elim in the kernel with Nat premises;
+  instances only in S7; a Flag elim and a Nat procedure in the kernel.
+  RULED: the premise form. No kernel change and no axiom. Each law is a
+  full proof term, and its type names the premises that it uses (a Flag
+  case-split rule, the Nat order facts). Each Nat premise has closed
+  instances. S11 discharges the premises.
+- Q-S7-11 `register_disconnected` does two table prunes
+  (`all_peers.rs:1046-1047`: `prune_disconnected_peers` and
+  `prune_banned_peers`, oldest first). Options: add the prunes; keep them
+  out of scope with a line in the law text; decide later.
+  RULED: add the prunes (u3 part f, before law E2): two new limits in
+  `SlotLimits`, the two prunes, the `Unbanned` events, rows and a close
+  run.
+- Q-S7-12 `on_dial_failure` also calls `register_disconnected`, with two
+  guards and no `PeerDisconnected` event. Options: keep it out with one
+  line; add an input `inDialFailed`; decide later.
+  RULED: keep it out with one line. No new input. Each law text says
+  that the dial failure path is not an input of the model.
+- Q-S7-13 The exempt records of the two prunes. Options: from `Roles`; no
+  exempt record; a new Flag field of `Peer`; decide later.
+  RULED: from `Roles`: exempt = `retentionProtectedOf (rolePolicy k r)`,
+  true only for the Operator and Validator bases. No new `Peer` field,
+  and `registerDisconnected` gets `Roles`. Stated limit: in the model, an
+  `Unidentified` record of a validator key is exempt; in the Rust it is
+  not.
+- Q-S7-14 The tick form of the expiry law (u4 part 2c). Options: the
+  small form (the recommended option); the small form with the order
+  invariant; drop part 2c.
+  RULED: with the order invariant: the small form plus a sorted-cache
+  spec def and two new Nat premises (`natLe` is transitive; `natAddSat`
+  keeps the order), so a law can say that each due entry of a sorted
+  cache leaves. S11 must discharge six premises, not four.
+- Q-S7-15 No law says that a cache operation keeps `tempBanSorted`.
+  Proposal: u4 part 2d.
+  RULED: build part 2d.
+- Q-S7-16 The form of law P1, after session 28 found the Q-S7-5 (b) form
+  false in the model. Options: the step form; a trace form with a new
+  projection (one more design session first); no P1 law in S7.
+  RULED: the step form: one law over `netStep`, no trace. The peer-table
+  record of a key with retention protection (Operator or Validator)
+  stays the same after each input that is not keyed by that key and is
+  not `inCommittee`. The shared channels C1 to C8 of the P1 design are
+  stated limits of P1 (section 6).
+- Q-S7-17 Laws A1 and E1 at the S7 close. Session 62 found no law def
+  for A1 or E1 (only a comment names E1). Options: build E1 and A1 in
+  S7; E1 in S7 and A1 in S8; both in a later slice.
+  RULED: build E1 and A1 in S7, in the premise form (Q-S7-10).
+- Q-S7-18 The rounding side for each law (OI-8). Options: state the
+  side rule now and close OI-8 when the laws name their side; state it
+  and close OI-8 now; keep OI-8 open to S11.
+  RULED: the first option. The side rule: for A1 and E2 the attacker
+  score is as high as it can be, so a negative score uses the fast side
+  and a positive score uses the slow side. For E1, attacker peers use
+  the A1 side and honest peers use the opposite side. P1 has no decay
+  term.
+- Q-S7-19 The file for the A1 and E1 laws. Options: a new file
+  test/law/guard.lang; domain.lang, like E2; append to
+  test/law/retain.lang.
+  RULED (s63): the new file test/law/guard.lang. It is self-contained,
+  like test/law/retain.lang (Q-S7-15): it has copies of the STEP
+  shapes that it needs. test/gate.sh gets one more check block, and
+  its text becomes `law files: 2 checked`.
+- Q-S7-20 The level of the A1 and E1 laws. Options: def level in S7
+  and the netStep lift as an S11 stated obligation; def level and the
+  lift both in S7; the lift only.
+  RULED (s63): the first option. Each def that moves a count or a
+  score keeps the bound. The netStep lift is a stated obligation of
+  S11.
+- Q-S7-21 The A1d forget path: a penalized key disconnects, newer
+  records push its old record out (pruneDisconnected), and the key
+  comes back with a fresh score. Options: probe the path first, and if
+  it is real, A1 takes the hypothesis "the key keeps its record" and
+  the path is a stated limit; a bounded-gain law; stop and draft an
+  upstream issue.
+  RULED (s63): the first option. The probe uses a scratch copy.
+- Q-S7-22 The penalty ban of an admitted-only privileged peer (gap G2:
+  policyAppliesFlag does not read the admission). Options: a stated
+  limit, because the penalty input is local and trusted, like Roles;
+  an E1 clause that needs a policy change.
+  RULED (s63): the first option, the stated limit C9. No model change.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -438,6 +584,122 @@ The laws are design sec 4. Buckets (Q-S0-23):
 Q-S0-13 (a) keeps law A2 and Q-S0-14 (a) keeps laws E1 to E3 in v1.
 Q-S0-11 (b) puts liveness in v1: law X4 is now law D3 in DISCHARGED, a
 bounded response (section 1.3, design sec 4). There is no law X4.
+
+S7 law P1 (rulings 15 and 16). The P1 laws are in `test/law/retain.lang`,
+not in `domain/domain.lang` (ruling 15). One line of `test/gate.sh`
+checks this file (`law files: 1 checked`). langc does not put
+`test/eval/step.lang` in front, so the closed instances use copies of 5
+defs of that file: `stepPeer`, `stepTable`, `stepState`, `prPeer` and
+`tbPeer`. P1 has the step form (Q-S7-16, ruling 16): one law for each
+input over `netStep`, and `retainStepShape`. Each law says: the
+peer-table record of a key j with retention protection (Operator or
+Validator) stays the same after an input that is not keyed by j and is
+not `inCommittee`. `netKeyTest` decides if an input is keyed by j.
+`retainStepShape` gives the `netStep` form with the per-input laws as
+premises. P1 has no trace law: ruling 14 dropped the composite law
+`retainLawStepFrom`.
+
+S7 law P1, stated limits (Q-S7-16). All keys share some fields, so a
+low event can change the result of a later event of a high key. P1
+states only the peer-table record of a protected key. These shared
+channels C1 to C8 are outside P1:
+- C1 The temp-ban cap. `tempBanInsert` of a new key at the cap drops
+  the head entry of any key (`tempBanTrim`) and queues `evUnbanned` for
+  it. A low `inPenalty`, `inConnected` (a limit drop) or `inClosed` can
+  lift the temp ban of a high key (the pinned cap of Q-S7-3).
+- C2 The ban count for each IP. `bannedByIpOf` is one counter for each
+  IP, and `peerBanned` of each key reads it. Low bans at an IP can make
+  a Validator key at that IP banned: `registerConnection` does not
+  change its record, and `netConnHook` checks the ban before the
+  privilege (`hookBanned`). No eval row runs this case.
+- C3 The prune counters. Low events change `apDisconnectedOf` and
+  `bannedTotalOf`. An `inClosed` of any key then prunes records over
+  the full table. Exempt records (Operator, Validator) stay. Bootstrap
+  records and records with no role can go.
+- C4, C5 The connection count and the public share. All keys share
+  them. Privileged keys are not dropped, not pruned and skip the share.
+- C6 The budget counts. `budgetAcquire` has no role check. Low acquires
+  can fill the process, address, prefix and source counts of each key.
+- C7 The public pool. All keys share `poolPublicFreeOf`. A committee
+  key with a reserve of 0 uses it. `poolRelease` does not check that a
+  permit was held.
+- C8 The discovery exchange. `inExchange` has no sender. It can replace
+  the address list of each key in the discovery set. All keys share the
+  cap.
+
+S7 laws A1 and E1, stated limits (Q-S7-17, Q-S7-21, Q-S7-22). These
+limits C9 to C12 continue the list:
+- C9 The penalty ban of an admitted-only privileged peer (gap G2,
+  Q-S7-22). `policyAppliesFlag` does not read the admission, so a
+  penalty can ban such a peer. The penalty input is local and trusted,
+  like Roles. No model change.
+- C10 The A1d forget path (Q-S7-21). The s71 probe found the path
+  real: a penalized key disconnects, newer records push its old record
+  out (`pruneDisconnected`), and the key comes back with `scoreNew`
+  (key 6: `sgnMinus 40` goes to `sgnPlus 0`, `histProtocol` goes to
+  `histLoadOnly`). A1d takes the hypothesis
+  `Path (Option Peer) (tableGet k t) (some v)`: the key keeps its
+  record. Checked examples: `guardForgetBeforeAt`, `guardForgetAfterAt`.
+- C11 The committee reset (A1e). `scoreResetToMax` sets the score of a
+  committee peer. The committee list is trusted input, like Roles. No
+  A1e law.
+- C12 The settled record and the table write (A1c). The A1c laws take
+  the hypothesis that the record is settled (the aggregate score
+  equals the telcoin score) and the hypothesis that the minimum score
+  is at most the telcoin score. `scoreUpdateAt` keeps the record when
+  `lastUpdated` is past the tick, so S7 has no law that each step
+  keeps a record settled. The ban keep (`peerLawPenaltyBannedKey`)
+  takes the table write of the penalty step as a hypothesis.
+
+S7 laws A1 and E1 (Q-S7-17, Q-S7-19, Q-S7-20): the file
+`test/law/guard.lang`, premise form (Q-S7-10), def level. It has 131
+defs: 38 laws, 12 lemmas, 15 premises, 2 premise member defs and 64
+closed instances. Each law is a full proof term.
+- A1a penalty: `scoreLawPenaltyLe`.
+- A1b decay: `scoreLawDecayPlusLow`, `scoreLawDecayPlusHigh`,
+  `scoreLawDecayMinusLow`, `scoreLawDecayMinusHigh`; the named side
+  (Q-S7-18): `scoreLawDecayPlusLowSlow`, `scoreLawDecayPlusHighSlow`,
+  `scoreLawDecayMinusLowFast`, `scoreLawDecayMinusHighFast`.
+- E2 named side (Q-S7-18): `scoreLawLockoutSlow`, `scoreLawLockoutFast`,
+  `scoreLawLockoutRepSlow`, `scoreLawLockoutRepFast`.
+- A1c prune key and `peerBanned` reader: `pruneLawKeyLe`,
+  `peerPenaltyRoutable`, `scoreLawPenaltySettled`,
+  `scoreLawPenaltyAggLe`, `peerLawPenaltyAggLe`,
+  `pruneLawPenaltyKeyLe`, `scoreRepBannedIs`, `peerLawBannedLe`,
+  `peerLawBannedKey`, `peerPenaltyIps`, `peerLawPenaltyBannedKey` (C12).
+- A1d kept record: `tablePeerOrKept`, `scoreLawKeptRecord` (C10).
+- A1e committee reset: no law (C11).
+- E1a public share: `shareLawReserveLen`, `shareLawReserveCap`,
+  `shareLawReleaseLen`, `shareLawReleaseCap`, `shareLawCapAt`.
+- E1b per-peer cap: `shareLawReserveBy`, `shareLawReleaseBy`.
+- E1c discovery set: `discoveryLawExchangeCap`.
+- E1d privileged peers: `shareLawPrivConn`, `shareLawPrivLimit`,
+  `pruneLawCandidateNotPriv`.
+- E1e Disconnected counter: `disconnectedLawPrune`. The counter is at
+  most `maxDisconnectedOf`, or each Disconnected record that stays is
+  exempt. The law does not take the hypothesis that the counter equals
+  the count of Disconnected records.
+- Lemmas: `sgnClampLe`, `scoreAddLe`, `sgnAt`, `scoreUpdateLift`,
+  `decayMagLe`, `shareReserveLift`, `heldDropLenLe`, `heldDropByLe`,
+  `discoveryPutLen`, `exchangeFillStepLen`, `pruneKeyCore`,
+  `sgnLeSelf`.
+- Stated premises (S11 discharges them): `NatHalveUpLe`,
+  `NatHalveDownLe`, `FoldNatLe`, `NatLeSelf`, `NatLeZero`, `SgnLeSub`,
+  `SgnLeTrans`, `SgnLeTotal`, `NatLtSuccLe`, `NatLeAddOne`,
+  `PeerIdSamePath`, `NatAddSubLe`, `FoldFillLe`, `NatSubSwapLe`,
+  `PruneKeptPicked`, and the Flag case-split rule `FlagElim`. Member
+  defs of the premises: `guardTableHas` (domain.lang has no Flag
+  member def for `PeerTable`) and `guardInstantNone`.
+- Closed instances: the `guard*` defs from the `guardHalveUpAt` def to
+  the end of the file.
+
+S11 obligation (Q-S7-20): the netStep lift of the def-level A1 and E1
+laws. Each law becomes a netStep law: the bound before the step gives
+the bound after it. The lift needs frame laws for each field:
+`netShareOf` changes only under `inConnHook` and `inConnFree`, and
+`netDiscoveryOf` changes only under `inExchange`. The Disconnected
+counter can change under `inPenalty`, `inConnected`, `inCommittee`
+and `inClosed`; each of these inputs needs its own preservation case.
 
 ## 7. Refusals
 
@@ -582,6 +844,15 @@ rates 1 and 1000, two `none` rows past the `Nat` range and eight carrier
 equality rows. The other counts do not change. No check row and no C code change.
 With `RAMPART_TN` set, the pins row gives `pins: 40 SAME, 0 CHANGED`.
 
+S7 gate counts (serial run, clean build, the peers, `RAMPART_TN` unset).
+Check refusals 222 (S6: 165): 57 new rows in `test/check/expect.txt`,
+with the two law fixtures `retain-key-committee-wrong.lang` and
+`retain-record-closed-wrong.lang`. Evals 1625 (130): 1495 new rows in
+`test/eval/expect.txt`. New row: `law files: 2 checked`
+(`test/law/retain.lang`, the P1 laws of section 6). The other counts do
+not change. One run takes about 7 minutes (415 s). With `RAMPART_TN` set,
+the pins row gives `pins: 40 SAME, 0 CHANGED`.
+
 ## 11. Port sources
 
 | Source | What |
@@ -613,9 +884,9 @@ layer. Six siblings name Telcoin Network for another reason:
 | E2 | `dos-amplify`: honest work is at most `a * attacker bytes + b` | D1 |
 | E3 | `reserved-slots`: committee peers keep `k` slots or permits under a flood | D2, D3 |
 | E4 | `privesc-role`: no event at role `r` changes state above `r` | P1 |
-| E5 | `arbitrage-cycle`: no attacker cycle gains score, permits, slots or retention priority | A1 |
+| E5 | `arbitrage-cycle`: no attacker cycle gains score, permits, slots or retention priority | A1, DONE in S7 (`test/law/guard.lang`) |
 | E6 | `gossip-lead`: a bound on the lead to a batch or a certificate | A2 |
-| E7 | `eclipse`: the attacker cannot fill all peer slots | E1 |
+| E7 | `eclipse`: the attacker cannot fill all peer slots | E1, DONE in S7 (`test/law/guard.lang`) |
 | E8 | `ban-evasion`: a fresh PeerId after a ban gets the budget of a new peer | E2 |
 | E9 | `stale-record`: a stale or replayed record is a `reject` | E3 |
 
@@ -690,11 +961,11 @@ span is 94 lines (row 24).
 | S4 | R1 formers: `Stream` codata, the state cell monad, the Mealy step (Q-S0-2, Q-S4-1) | DONE |
 | S5 | Span pins: `pins/spans.tsv`, `langc pins verify`, `langc pins bump`, the gate row (Q-S0-16) | DONE |
 | S6 | Base carriers, `Params` and cited constants; confirm the section 13 spans (Q-S0-4, Q-S0-15) | DONE |
-| S7 | Peers: score, penalty, bans, the peer table; laws A1, E1, E2, P1 | NEXT |
+| S7 | Peers: score, penalty, bans, the peer table; laws A1, E1, E2, P1 | DONE |
 | S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | |
 | S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | |
 | S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | |
-| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8) | |
+| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20) | |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -723,8 +994,23 @@ span is 94 lines (row 24).
   telcoin-network checkout that has the pin object. A deploy of the drift
   tool is a USER step. S5: `langc pins hash`, `verify` and `bump` take
   `--tn DIR`. The gate row reads `RAMPART_TN` (Q-S5-2 (a)).
-- OI-8 The fixed-point scale for `peers/score.rs`. S7 picks it from the
-  cited score ranges and states the rounding direction for each law.
+- OI-8 The fixed-point scale for `peers/score.rs`. S7 makes the scale
+  the field `scoreScaleOf` of `ScoreParams` (Q-S7-2 (a)), with the
+  premise `scoreScaleOf > 0`. Each law holds for each scale. Only the
+  decay rounds: the penalties and the default thresholds are whole
+  numbers. Q-S7-1 (a) gives two sides: the slow side rounds up, the fast
+  side rounds down. Q-S7-18 gives the side for each law. CLOSED (S7):
+  each law names its side. Each A1, E1 and E2 law that takes a
+  `DecaySide` holds for each side. The named-side laws give the side
+  of Q-S7-18. A1b: `scoreLawDecayPlusLowSlow` and
+  `scoreLawDecayPlusHighSlow` (a positive score, slow side),
+  `scoreLawDecayMinusLowFast` and `scoreLawDecayMinusHighFast` (a
+  negative score, fast side). E2: the two laws over `scoreUpdateAt`
+  (`scoreLawLockout`, `scoreLawLockoutRep`) take the side as an
+  argument, and `scoreLawLockoutSlow`, `scoreLawLockoutFast`,
+  `scoreLawLockoutRepSlow` and `scoreLawLockoutRepFast` name each
+  side. E1: no E1 def reads a `DecaySide`, so each E1 law holds for
+  attacker and honest peers on each side. P1 has no decay term.
 - OI-9 The role lattice of law P1. S7 reads it from the span. If the span
   gives no total order, it is a question for S7.
 - OI-10 CLOSED (S6). Each of the 40 spans of section 13 is CONFIRMED at

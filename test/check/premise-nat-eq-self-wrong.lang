@@ -1,0 +1,3 @@
+-- The premise NatEqSelf at the top of the Nat range: natEq gives flagYes, and refl at flagNo is refused at the
+-- end site (PATH_END).
+def wrong : Path Flag (natEq 18446744073709551615 18446744073709551615) flagNo := refl

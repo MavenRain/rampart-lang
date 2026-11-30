@@ -12,7 +12,8 @@
 #include "front/base.h"
 
 #define EVAL_DEPTH_LIMIT 2000u
-#define EVAL_FUEL_STEPS 20000000u
+#define EVAL_FUEL_STEPS 100000000u
+#define CONV_UNDO_CAP 64u /* the def_value writes logged in one conv scope (F1) */
 
 /* The core names: type formers, constructors and operations. */
 typedef enum {
@@ -326,6 +327,12 @@ typedef struct {
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */
   const struct GlueRec *glue_recs;
+  /* The conv scope of the checker (F1). In a scope, def_value logs each
+     first use, so the scope end can undo it and release the blocks of the
+     scope. A count above CONV_UNDO_CAP means a full log: no release. */
+  int conv_scope;
+  uint32_t conv_undo_count;
+  uint32_t conv_undo[CONV_UNDO_CAP];
 } Machine;
 
 /* One Glue that a true key reduced. OUT is the result, a fresh copy of the

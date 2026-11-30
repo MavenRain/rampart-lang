@@ -11,6 +11,31 @@
 #include <stdio.h>
 #include <string.h>
 
+/* F1: a top-level conv of the checker runs in an arena scope. conv_values
+   returns an int, so the blocks it makes are dead after it, except the
+   def_value caches and the Glue records it makes: undo them, then release.
+   With a full undo log, keep the blocks (safe). */
+static int conv_scoped(Machine *m, uint32_t level, const Value *a, const Value *b) {
+  const struct GlueRec *glue = m->glue_recs;
+  ArenaMark mark;
+  uint32_t i;
+  int ok;
+  if (m->conv_scope)
+    return conv_values(m, level, a, b);
+  mark = arena_mark(m->arena);
+  m->conv_scope = 1;
+  m->conv_undo_count = 0u;
+  ok = conv_values(m, level, a, b);
+  m->conv_scope = 0;
+  if (m->conv_undo_count > CONV_UNDO_CAP)
+    return ok;
+  for (i = 0; i < m->conv_undo_count; i++)
+    m->defs[m->conv_undo[i]].value = NULL;
+  m->glue_recs = glue;
+  arena_release_to(m->arena, mark);
+  return ok;
+}
+
 #define CHECK_DEPTH_LIMIT 2000u
 #define SPINE_MAX 64u
 #define SHOW_MAX 512u
@@ -456,7 +481,7 @@ static void pop(Checker *c) {
 static int expect(Checker *c, const Value *found, const Value *want) {
   if (found == NULL || want == NULL)
     return 0;
-  if (conv_values(c->m, c->level, found, want))
+  if (conv_scoped(c->m, c->level, found, want))
     return 1;
   return FAIL(c, "TYPE_MISMATCH", "expected a term of type %s, found a term of type %s", show(c, want), show(c, found));
 }
@@ -513,9 +538,9 @@ static int path_ends(Checker *c, const Value *e, const Value *v0, const Value *v
   int uip = ends != NULL && ends->kind == VAL_PATHP;
   if (v0 == NULL || v1 == NULL)
     return 0;
-  if (!conv_values(c->m, c->level, v0, e->args[0]))
+  if (!conv_scoped(c->m, c->level, v0, e->args[0]))
     return end_fail(c, uip, "i0", v0, e->args[0]);
-  return conv_values(c->m, c->level, v1, e->args[1]) ? 1 : end_fail(c, uip, "i1", v1, e->args[1]);
+  return conv_scoped(c->m, c->level, v1, e->args[1]) ? 1 : end_fail(c, uip, "i1", v1, e->args[1]);
 }
 
 static const Core *elab(Checker *c, const Term *t, const Value *hint, const Value **type);
@@ -601,7 +626,7 @@ static const Core *fn_into(Checker *c, const Term *t, const Value *dom, const Va
     return nul(FAIL(c, "TYPE_NOT_FUNCTION", "expected a function, found a term of type %s", show(c, ft)));
   *result = closure_apply(c->m, ft, val_var(c->m, c->level));
   /* Check dependence before the result leaves its binder. */
-  if (!conv_values(c->m, c->level + 2u, *result,
+  if (!conv_scoped(c->m, c->level + 2u, *result,
                    closure_apply(c->m, ft, val_var(c->m, c->level + 1u))))
     return nul(FAIL(c, "TYPE_MISMATCH", "this operation needs a function with a non-dependent result type"));
   return expect(c, ft, val_arrow(c->m, dom, *result)) ? f : NULL;
@@ -770,7 +795,7 @@ static const Core *rule_refl(Call *k) {
   const Value *e = k->hint;
   if (e == NULL || e->kind != VAL_PATHP)
     return need_type(k, "PathP L a b");
-  if (!conv_values(c->m, c->level + 1u, closure_apply(c->m, e, val_ivar(c->m, c->level)), closure_apply(c->m, e, val_iend(c->m, 0))))
+  if (!conv_scoped(c->m, c->level + 1u, closure_apply(c->m, e, val_ivar(c->m, c->level)), closure_apply(c->m, e, val_iend(c->m, 0))))
     return nul(FAIL(c, "TYPE_MISMATCH", "refl needs a path type with a constant line, found %s", show(c, e)));
   if (!path_ends(c, e, e->args[0], e->args[0]))
     return NULL;
@@ -1028,7 +1053,7 @@ static const Core *rule_bind(Call *k) {
     return NULL;
   if (!carrier_of(res, &result_carrier, &b) || result_carrier != carrier)
     return nul(FAIL(c, "TYPE_MISMATCH", "bind needs a function into the carrier of %s, found one into %s", show(c, mt), show(c, res)));
-  if (carrier == CARRIER_SUM && !conv_values(c->m, c->level, mt->args[0], res->args[0]))
+  if (carrier == CARRIER_SUM && !conv_scoped(c->m, c->level, mt->args[0], res->args[0]))
     return nul(FAIL(c, "TYPE_MISMATCH", "bind must preserve the Sum error type %s, found %s", show(c, mt->args[0]), show(c, res->args[0])));
   k->type = res;
   return op3(c, OP_BIND, carrier, 2, x, f, NULL);
@@ -1411,18 +1436,18 @@ static const Core *elim_on_family(Call *k, const Core *motive, const Value *pt, 
      motive takes the index types, then the family at its own indices. */
   env = env_of(c, xt->args, p);
   for (j = 0; j < p; j++) {
-    if (!conv_values(m, c->level + d, st->args[j], xt->args[j]))
+    if (!conv_scoped(m, c->level + d, st->args[j], xt->args[j]))
       return nul(FAIL(c, "TYPE_MISMATCH", "the motive of elim has the type %s, but the scrutinee has the type %s", show(c, pt), show(c, xt)));
   }
   for (j = 0; j < d && v != NULL; j++) {
     const Value *it = eval_core(m, env, f->index_types[j]);
-    if (it == NULL || v->kind != VAL_PI || !conv_values(m, c->level + j, v->dom, it))
+    if (it == NULL || v->kind != VAL_PI || !conv_scoped(m, c->level + j, v->dom, it))
       return nul(FAIL(c, "TYPE_MISMATCH", "the motive of elim on %s must take its indices, then a value, found a motive of type %s", f->name, show(c, pt)));
     env = env_push(m, env, val_var(m, c->level + j));
     v = env == NULL ? NULL : closure_apply(m, v, val_var(m, c->level + j));
   }
   for (j = 0; j < d && v != NULL; j++) {
-    if (!conv_values(m, c->level + d, st->args[p + j], val_var(m, c->level + j)))
+    if (!conv_scoped(m, c->level + d, st->args[p + j], val_var(m, c->level + j)))
       return nul(FAIL(c, "TYPE_MISMATCH", "the motive of elim on %s must take its indices, then a value at those indices, found a motive of type %s", f->name, show(c, pt)));
   }
   pv = v == NULL ? NULL : here(c, motive);
@@ -1628,7 +1653,7 @@ static const Core *rule_cong(Call *k) {
     return NULL;
   if (ft == NULL || ft->kind != VAL_PI)
     return nul(FAIL(c, "TYPE_NOT_FUNCTION", "cong needs a function, found a term of type %s", show(c, ft)));
-  if (!conv_values(c->m, c->level + 1u, closure_apply(c->m, pt, i), ft->dom))
+  if (!conv_scoped(c->m, c->level + 1u, closure_apply(c->m, pt, i), ft->dom))
     return nul(FAIL(c, "TYPE_MISMATCH", "cong needs a path in %s, found a term of type %s", show(c, ft->dom), show(c, pt)));
   fv = here(c, f);
   pv = here(c, p);
@@ -1699,7 +1724,7 @@ static const Core *rule_transp(Call *k) {
   for (j = 0; j < face->conj_count; j++) {
     if (!env_face(c->m, c->env, &face->conj[j], &e))
       return NULL;
-    if (!conv_values(c->m, c->level + 1u, eval_core(c->m, env_push(c->m, e, val_ivar(c->m, c->level)), line), eval_core(c->m, env_push(c->m, e, val_iend(c->m, 0)), line)))
+    if (!conv_scoped(c->m, c->level + 1u, eval_core(c->m, env_push(c->m, e, val_ivar(c->m, c->level)), line), eval_core(c->m, env_push(c->m, e, val_iend(c->m, 0)), line)))
       return transp_line_fail(c, k->args[0]->name, face, line);
   }
   k->type = at(c, line, val_iend(c->m, 1));
@@ -1841,7 +1866,7 @@ static int hcomp_overlap(Checker *c, const char *name, const Value *joint, const
     vy = branch_at(c, e, y->body, i);
     if (vx == NULL || vy == NULL)
       return 0;
-    if (!conv_values(c->m, c->level + 1u, vx, vy)) {
+    if (!conv_scoped(c->m, c->level + 1u, vx, vy)) {
       if (!push_interval(c, path_binder(name)))
         return 0;
       sx = show(c, vx);
@@ -1866,7 +1891,7 @@ static int hcomp_cap(Checker *c, const Core *u0, const Branch *b) {
     base = eval_core(c->m, e, u0);
     if (at0 == NULL || base == NULL)
       return 0;
-    if (!conv_values(c->m, c->level, at0, base))
+    if (!conv_scoped(c->m, c->level, at0, base))
       return FAIL(c, "HCOMP_CAP", "the base of hcomp must be the branch for %s at i0, but the base is %s and the branch is %s at i0", show(c, here(c, b->key)), show(c, base), show(c, at0));
   }
   return 1;
@@ -1899,7 +1924,7 @@ static Branch *system_branches(Checker *c, const Term *tube, const Value *phi, u
   pf = face_norm(c->m, phi);
   if (join == NULL || pf == NULL)
     return NULL;
-  if (!conv_values(c->m, c->level, join, pf)) {
+  if (!conv_scoped(c->m, c->level, join, pf)) {
     FAIL(c, "SYSTEM_COVER", "the keys of the system must cover %s, but their join is %s", show(c, pf), show(c, join));
     return NULL;
   }
@@ -2091,7 +2116,7 @@ static int glue_boundary(Checker *c, const Value *g, const Core *a0, const Branc
     va = eval_core(c->m, e, a0);
     if (vu == NULL || va == NULL)
       return 0;
-    if (!conv_values(c->m, c->level, vu, va))
+    if (!conv_scoped(c->m, c->level, vu, va))
       return FAIL(c, "GLUE_BOUNDARY", "unglue of the branch for %s must be the base of glue where its key holds, but it is %s and the base is %s", show(c, here(c, b->key)), show(c, vu), show(c, va));
   }
   return 1;
@@ -2784,7 +2809,7 @@ static int partial_result_ok(Checker *c, const Head *h, const Value *found, cons
     return 1;
   if (found == NULL || want == NULL || !val_is(found, OP_OPTION) || val_is(want, OP_OPTION))
     return 1;
-  if (!conv_values(c->m, c->level, found->args[0], want))
+  if (!conv_scoped(c->m, c->level, found->args[0], want))
     return 1;
   return FAIL(c, "REFUSE_PARTIAL", "%s gives an Option, not a value of type %s: take it apart with option or bind", known_name(c, h), show(c, want));
 }
@@ -2862,7 +2887,7 @@ static const Core *checked_annotation(Checker *c, const Term *ann, const Value *
   const Value *v = here(c, a);
   if (v == NULL)
     return NULL;
-  return conv_values(c->m, c->level, v, dom) ? a : nul(FAIL(c, "TYPE_MISMATCH", "the binder type %s differs from the expected type %s", show(c, v), show(c, dom)));
+  return conv_scoped(c->m, c->level, v, dom) ? a : nul(FAIL(c, "TYPE_MISMATCH", "the binder type %s differs from the expected type %s", show(c, v), show(c, dom)));
 }
 
 /* A path abstraction against the path type HINT: the body at the interval
@@ -3918,7 +3943,7 @@ static int slot_ok(Checker *c, const SigRow *row, const Value *tv) {
   uint32_t i;
   switch (row->sort) {
   case SIG_TYPE:
-    return conv_values(c->m, c->level, tv, val_univ(c->m, 0u));
+    return conv_scoped(c->m, c->level, tv, val_univ(c->m, 0u));
   case SIG_OP:
     break;
   }
@@ -3932,7 +3957,7 @@ static int slot_ok(Checker *c, const SigRow *row, const Value *tv) {
   if (s->kernel != NULL && find_def(c->m, s->kernel) == NO_DEF)
     return 0;
   t = check_type(c, s->type, &level);
-  return t != NULL && conv_values(c->m, c->level, tv, here(c, t));
+  return t != NULL && conv_scoped(c->m, c->level, tv, here(c, t));
 }
 
 static int check_sig(Checker *c, const Decl *d, const Value *tv) {
@@ -4026,11 +4051,46 @@ static int law_type(Machine *m, uint32_t level, uint32_t trunc, const Value *t) 
   return t != NULL && (t->kind == VAL_PATHP || is_family(t, trunc));
 }
 
-/* Register a checked body, including the closed label cores retained by
-   cocell_shape. Both callers obtain BODY from the term checker. */
-static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
+/* T (ruling 6): the tail scope of a def check. The checks after the body
+   check make blocks that are dead after them, except the def_value caches
+   and the Glue records: undo them, then release, as conv_scoped does. A
+   nested conv_scoped call passes through. With a full undo log, keep the
+   blocks (safe). */
+typedef struct {
+  int open;
+  ArenaMark mark;
+  const struct GlueRec *glue;
+} ConvScope;
+
+static ConvScope conv_scope_open(Machine *m) {
+  ConvScope scope;
+  scope.open = !m->conv_scope;
+  scope.mark = arena_mark(m->arena);
+  scope.glue = m->glue_recs;
+  if (scope.open) {
+    m->conv_scope = 1;
+    m->conv_undo_count = 0u;
+  }
+  return scope;
+}
+
+static void conv_scope_close(Machine *m, ConvScope scope) {
+  uint32_t i;
+  if (!scope.open)
+    return;
+  m->conv_scope = 0;
+  if (m->conv_undo_count > CONV_UNDO_CAP)
+    return;
+  for (i = 0; i < m->conv_undo_count; i++)
+    m->defs[m->conv_undo[i]].value = NULL;
+  m->glue_recs = scope.glue;
+  arena_release_to(m->arena, scope.mark);
+}
+
+/* The checks after the body check (T). They return the status and set
+   *LAW_OUT; all else they make is dead after them. */
+static int check_def_tail(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body, int *law_out) {
   Machine *m = c->m;
-  DefInfo *info = &m->defs[m->def_count];
   uint32_t trunc = find_family(m, "Trunc1");
   int program = d->origin == ORIGIN_PROGRAM;
   const Core *tc;
@@ -4048,6 +4108,22 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   law = program ? law_uses(m, trunc, syntax_type) || law_uses(m, trunc, tc) || law_uses(m, trunc, body) : d->is_law;
   if (law && guest(c) && !law_type(m, c->level, trunc, tv))
     return FAIL(c, "REFUSE_LAW", "%s uses a law-only name (decrypt, observe, an elim, fold or projection of a sealed family) but its type is not a law (a Path or Trunc1 codomain)", d->name);
+  *law_out = law;
+  return 1;
+}
+
+/* Register a checked body, including the closed label cores retained by
+   cocell_shape. Both callers obtain BODY from the term checker. The checks
+   after the body check run in a tail scope (T). */
+static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
+  Machine *m = c->m;
+  DefInfo *info = &m->defs[m->def_count];
+  int law = 0;
+  ConvScope scope = conv_scope_open(m);
+  int ok = check_def_tail(c, d, tv, syntax_type, body, &law);
+  conv_scope_close(m, scope);
+  if (!ok)
+    return 0;
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
@@ -4425,6 +4501,7 @@ static void checker_reset(Checker *c, size_t index, const char *name) {
   c->fold_targets = NULL;
   c->elim_motive = NULL;
   c->m->def = name;
+  c->m->fuel = EVAL_FUEL_STEPS;
 }
 
 /* A declaration that a cofamily elaborates to: a fresh context, then rule

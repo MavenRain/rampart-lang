@@ -1,0 +1,575 @@
+-- Eval rows for the Mealy step (S7; test/eval/expect.txt). A kit file.
+-- The table, the roles and the tie order are the same as in
+-- test/eval/prune.lang. The config has target 3, the local PeerId 8 and
+-- the row 35 limits 4 2 2 3 2. The start state has the pool 1 1 with no
+-- reserve entry, an empty occupancy, no temp ban and no event.
+-- inputAt gives one input from a selector and one argument: 1 inPrune
+-- (argument 1 = stepOrder, 0 = the empty order), 2 inHeartbeat, 3
+-- inForgive of one PeerId, 4 inPermitAcquire at tierCommittee, 5
+-- inPermitAcquire at tierPublic, 6 inPermitRelease of a reserve permit, 7
+-- inPermitRelease of a public permit, 8 inBudgetAcquire (address 10,
+-- prefix 1, the argument is the peer key), 9 inPenalty with penFatal, 10
+-- inExchange (argument 1 = stepExchange, 2 = stepExchangeB, 0 = no entry),
+-- 11 to 14 inConnHook (the argument is the connection id; the PeerId is 7
+-- for 11, 6 for 12, 3 for 13 and 8 for 14), 15 inConnFree (the argument is
+-- the connection id). PeerId 7 is not in the table, PeerId 3 is
+-- privileged and PeerId 8 is the local PeerId. The public share of the
+-- start state has 4 slots, and 2 slots for each peer.
+-- stepExchange has the keys 1, 7, 8, 9, 4, 10, 11, 12 in this order. Key 9
+-- is out of the scope, key 10 has no IP address and key 11 has 3
+-- addresses. stepExchangeB has the keys 13 to 17. The dial flag of each
+-- input entry is the opposite of the result for the start table.
+-- observe gives one Nat from an output: 1 the event queue (queueCode), 2
+-- the temp-ban count, 3 the reply (0 none, 10 plus the permit code, 20
+-- plus the admit code), 4 the free public permits, 5 the free reserve of
+-- a key (9 = no entry), 6 the occupancy connections, 7 the connected
+-- count, 8 the status of a peer (statusCode, 99 = absent), 9 the temp-ban
+-- flag of a peer, 10 the occupancy count of a peer key, 11 the count of
+-- the discovery set, 12 the keys of the discovery set (discoveryCode: two
+-- digits for each key, the first key in the last two digits), 13 the held
+-- slots of the public share, 14 the held slots of a peer. A hook reply is
+-- 30 plus the hook code: 0 accepted, 1 the local PeerId, 2 banned, 3 a
+-- full share, 4 the limit for each peer.
+-- inputAt 16 to 19 give inConnected for the PeerId of the argument: 16 a
+-- listener end with the IP address 3, 17 a dialer end with the IP address
+-- 3, 18 a listener end with no IP address, 19 a listener end with the IP
+-- address 5. A connect reply is 40 plus the connect code: 0 connected, 1
+-- dropped at the limit. observe 15 gives the count of the observed IP
+-- addresses of a peer (99 = absent), 16 the connected-or-dialing count.
+-- atLim runs two inputs with the first argument as the two max values of
+-- the limits (each other entry uses 8). connectProbe runs toConnectedAt
+-- with the IP address 3 for the one peer of a small table: the peer has
+-- the status of dialStatus and the IP address 4, the banned counts are 2
+-- peers, 2 for the IP address 4 and 1 for the IP address 3, and the
+-- disconnected count is 2. Its first argument selects the result: 1 the
+-- disconnected count, 2 the banned total, 3 the count of the IP address
+-- 4, 4 the count of the IP address 3, 5 the status, each other value the
+-- count of the observed IP addresses. observeProbe n m gives the count
+-- of the observed IP addresses of a peer after n different addresses,
+-- then the address m (0 = an address with no IP).
+-- canDialAt gives the dial check of one status: 0 Unknown, 1 Connected, 2
+-- Dialing, 3 Disconnecting with no banned flag, 4 Disconnecting with the
+-- banned flag, 5 Disconnected, 6 Banned. The result 1 = can be dialed.
+-- at1, at2 and at3 run one, two and three inputs. Arguments: the observe
+-- selector, the observe key, then the selector, the argument and the tick
+-- of each input. atCap runs inPrune with stepOrder at tick 7; its first
+-- argument is the temp-ban cap. atFull runs four hooks first (PeerId 7
+-- with the connection ids 1 and 2, then PeerId 6 with 3 and 4: a full
+-- share), then two inputs with the arguments of at2.
+def stepScore : Option ScoreParams := scoreParamsDefault 1 1000000
+def stepBase : Option Params := paramsAt 1 1800 600
+def limitsAt : Nat -> Nat -> SlotLimits := fun (target : Nat) (cap : Nat) => slotLimitsOf target 8 8 cap 2 100 100
+def configAt : Nat -> Nat -> Option NetConfig :=
+  fun (target : Nat) (cap : Nat) => bind stepBase (fun (p : Params) => map (fun (c : ScoreParams) => netConfigOf p c (limitsAt target cap) (sourceLimitsOf 4 2 2 3 2) (peerIdOf 8)) stepScore)
+def stepPeer : Signed -> Flag -> ConnStatus -> Peer :=
+  fun (m : Signed) (rt : Flag) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipNil rt
+def stepTable : PeerTable := ptCons (peerIdOf 1) (stepPeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 2) (stepPeer (sgnPlus 5) flagNo connConnected) (ptCons (peerIdOf 3) (stepPeer (sgnMinus 3) flagYes connConnected) (ptCons (peerIdOf 4) (stepPeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 5) (stepPeer (sgnPlus 9) flagNo connDialing) (ptCons (peerIdOf 6) (stepPeer (sgnPlus 5) flagNo connConnected) ptNil)))))
+def stepState : NetState := netOf (banStateOf (allPeersOf stepTable (bannedPeersOf 0 icNil) 0) tbNil quNil) (publicShareOf 4 2 heldNil) (reservedPoolOf 1 1 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil
+def stepOrder : PeerIds := pidCons (peerIdOf 4) (pidCons (peerIdOf 9) (pidCons (peerIdOf 2) (pidCons (peerIdOf 4) (pidCons (peerIdOf 5) pidNil))))
+def stepRoles : Roles := rlCons (peerIdOf 2) (policyOf flagNo flagYes flagNo flagNo flagNo) flagNo (rlCons (peerIdOf 3) policyDefault flagYes rlNil)
+def adA : Addrs := adCons (multiaddrOf 1) (addrIp (ipAddrOf 3)) adNil
+def adNo : Addrs := adCons (multiaddrOf 2) addrNoIp adNil
+def adB : Addrs := adCons (multiaddrOf 4) addrNoIp (adCons (multiaddrOf 5) (addrIp (ipAddrOf 7)) adNil)
+def adLong : Addrs := adCons (multiaddrOf 6) (addrIp (ipAddrOf 9)) adB
+def stepExchange : Exchange := exCons (peerIdOf 1) adA flagYes flagYes (exCons (peerIdOf 7) adA flagNo flagYes (exCons (peerIdOf 8) adA flagNo flagYes (exCons (peerIdOf 9) adA flagNo flagNo (exCons (peerIdOf 4) adA flagYes flagYes (exCons (peerIdOf 10) adNo flagNo flagYes (exCons (peerIdOf 11) adLong flagNo flagYes (exCons (peerIdOf 12) adB flagNo flagYes exNil)))))))
+def stepExchangeB : Exchange := exCons (peerIdOf 13) adA flagNo flagYes (exCons (peerIdOf 14) adA flagNo flagYes (exCons (peerIdOf 15) adA flagNo flagYes (exCons (peerIdOf 16) adA flagNo flagYes (exCons (peerIdOf 17) adA flagNo flagYes exNil))))
+def exchangeAt : Nat -> Exchange := fun (n : Nat) => flagIf (natEq n 1) stepExchange (flagIf (natEq n 2) stepExchangeB exNil)
+def discoveryCode : Discovery -> Nat :=
+  fun (xs : Discovery) => elim (fun (t : Discovery) => Nat) 0
+    (fun (k : PeerId) (a : Addrs) (rest : Discovery) (ih : Nat) => natAddSat (natMulSat ih 100) (peerIdKey k)) xs
+def dialStatus : Nat -> ConnStatus := fun (n : Nat) => flagIf (natEq n 1) connConnected (flagIf (natEq n 2) connDialing (flagIf (natEq n 3) (connDisconnecting flagNo) (flagIf (natEq n 4) (connDisconnecting flagYes) (flagIf (natEq n 5) (connDisconnected 3) (flagIf (natEq n 6) (connBanned 3) connUnknown)))))
+def canDialAt : Nat -> Nat := fun (n : Nat) => flagIf (statusCanDial (dialStatus n)) 1 0
+def orderAt : Nat -> PeerIds := fun (n : Nat) => flagIf (natEq n 1) stepOrder pidNil
+def statusCode : ConnStatus -> Nat :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Nat) 0 1 2
+    (fun (b : Flag) => flagIf b 31 30) (fun (n : Nat) => 4) (fun (n : Nat) => 5) s
+def eventCode : PeerEvent -> Nat :=
+  fun (e : PeerEvent) => elim (fun (t : PeerEvent) => Nat)
+    (fun (k : PeerId) => natAddSat 10 (peerIdKey k)) (fun (k : PeerId) => natAddSat 20 (peerIdKey k))
+    (fun (k : PeerId) => natAddSat 30 (peerIdKey k)) (fun (k : PeerId) => natAddSat 40 (peerIdKey k))
+    (fun (k : PeerId) => natAddSat 50 (peerIdKey k)) (fun (k : PeerId) => natAddSat 60 (peerIdKey k)) e
+def queueCode : EventQueue -> Nat :=
+  fun (q : EventQueue) => elim (fun (t : EventQueue) => Nat) 0
+    (fun (e : PeerEvent) (rest : EventQueue) (ih : Nat) => natAddSat (eventCode e) (natMulSat 100 ih)) q
+def statusAt : Nat -> AllPeers -> Nat :=
+  fun (k : Nat) (a : AllPeers) => option 99 (fun (v : Peer) => statusCode (peerStatusOf v)) (tableGet (peerIdOf k) (apTableOf a))
+def permitCode : PermitSource -> Nat := fun (x : PermitSource) => elim (fun (t : PermitSource) => Nat) 0 1 2 x
+def admitCode : AdmitResult -> Nat := fun (x : AdmitResult) => elim (fun (t : AdmitResult) => Nat) 0 1 2 3 4 5 x
+def hookCode : HookResult -> Nat := fun (x : HookResult) => elim (fun (t : HookResult) => Nat) 0 1 2 3 4 x
+def connectCode : ConnectResult -> Nat := fun (x : ConnectResult) => elim (fun (t : ConnectResult) => Nat) 0 1 x
+def replyCode : NetReply -> Nat :=
+  fun (x : NetReply) => elim (fun (t : NetReply) => Nat) 0
+    (fun (src : PermitSource) => natAddSat 10 (permitCode src)) (fun (a : AdmitResult) => natAddSat 20 (admitCode a))
+    (fun (h : HookResult) => natAddSat 30 (hookCode h)) (fun (c : ConnectResult) => natAddSat 40 (connectCode c)) x
+
+def inputAt : Nat -> Nat -> NetInput :=
+  fun (sel : Nat) (a : Nat) =>
+    flagIf (natEq sel 1) (inPrune (orderAt a))
+    (flagIf (natEq sel 3) (inForgive (pidCons (peerIdOf a) pidNil))
+    (flagIf (natEq sel 4) (inPermitAcquire (blsKeyOf a) tierCommittee)
+    (flagIf (natEq sel 5) (inPermitAcquire (blsKeyOf a) tierPublic)
+    (flagIf (natEq sel 6) (inPermitRelease (blsKeyOf a) permitReserve)
+    (flagIf (natEq sel 7) (inPermitRelease (blsKeyOf a) permitPublic)
+    (flagIf (natEq sel 8) (inBudgetAcquire 10 1 a)
+    (flagIf (natEq sel 9) (inPenalty (peerIdOf a) penFatal) (flagIf (natEq sel 10) (inExchange (exchangeAt a))
+    (flagIf (natEq sel 11) (inConnHook a (peerIdOf 7))
+    (flagIf (natEq sel 12) (inConnHook a (peerIdOf 6))
+    (flagIf (natEq sel 13) (inConnHook a (peerIdOf 3))
+    (flagIf (natEq sel 14) (inConnHook a (peerIdOf 8))
+    (flagIf (natEq sel 15) (inConnFree a)
+    (flagIf (natEq sel 16) (inConnected (peerIdOf a) endListener (addrIp (ipAddrOf 3)))
+    (flagIf (natEq sel 17) (inConnected (peerIdOf a) endDialer (addrIp (ipAddrOf 3)))
+    (flagIf (natEq sel 18) (inConnected (peerIdOf a) endListener addrNoIp)
+    (flagIf (natEq sel 19) (inConnected (peerIdOf a) endListener (addrIp (ipAddrOf 5)))
+    (flagIf (natEq sel 20) (inCommittee (pidCons (peerIdOf a) pidNil))
+    (flagIf (natEq sel 21) (inCommittee (pidCons (peerIdOf a) (pidCons (peerIdOf 2) pidNil)))
+    (flagIf (natEq sel 22) (inClosed (peerIdOf a)) inHeartbeat))))))))))))))))))))
+def observe : Nat -> Nat -> NetOut -> Nat :=
+  fun (w : Nat) (k : Nat) (o : NetOut) =>
+    flagIf (natEq w 1) (queueCode (bsEventsOf (netBanOf (outNetOf o))))
+    (flagIf (natEq w 2) (tempBanLen (bsTempOf (netBanOf (outNetOf o))))
+    (flagIf (natEq w 3) (replyCode (outReplyOf o))
+    (flagIf (natEq w 4) (poolPublicFreeOf (netPoolOf (outNetOf o)))
+    (flagIf (natEq w 5) (reserveFree 9 (blsKeyOf k) (poolReservesOf (netPoolOf (outNetOf o))))
+    (flagIf (natEq w 6) (occConnectionsOf (netOccupancyOf (outNetOf o)))
+    (flagIf (natEq w 7) (tableConnected (apTableOf (bsPeersOf (netBanOf (outNetOf o)))))
+    (flagIf (natEq w 8) (statusAt k (bsPeersOf (netBanOf (outNetOf o))))
+    (flagIf (natEq w 9) (flagIf (tempBanHas (peerIdOf k) (bsTempOf (netBanOf (outNetOf o)))) 1 0)
+    (flagIf (natEq w 11) (discoveryLen (netDiscoveryOf (outNetOf o))) (flagIf (natEq w 12) (discoveryCode (netDiscoveryOf (outNetOf o)))
+    (flagIf (natEq w 13) (heldLen (shareHeldOf (netShareOf (outNetOf o))))
+    (flagIf (natEq w 14) (heldBy (peerIdOf k) (shareHeldOf (netShareOf (outNetOf o))))
+    (flagIf (natEq w 15) (option 99 (fun (v : Peer) => ipLen (peerIpsOf v)) (tableGet (peerIdOf k) (apTableOf (bsPeersOf (netBanOf (outNetOf o))))))
+    (flagIf (natEq w 16) (tableConnectedOrDialing (apTableOf (bsPeersOf (netBanOf (outNetOf o))))) (flagIf (natEq w 17) (option 99 (fun (v : Peer) => lastUpdatedOf (peerScoreOf v)) (tableGet (peerIdOf k) (apTableOf (bsPeersOf (netBanOf (outNetOf o)))))) (kcGet k (occPeersOf (netOccupancyOf (outNetOf o)))))))))))))))))))
+
+def stepOnce : Nat -> Nat -> Nat -> Nat -> NetState -> Option NetOut :=
+  fun (cap : Nat) (sel : Nat) (a : Nat) (tick : Nat) (s : NetState) => map (fun (g : NetConfig) => netStep g stepRoles tick (inputAt sel a) s) (configAt 3 cap)
+def run1 : Nat -> Nat -> Nat -> Option NetOut :=
+  fun (s1 : Nat) (a1 : Nat) (t1 : Nat) => stepOnce 100 s1 a1 t1 stepState
+def run2 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Option NetOut :=
+  fun (s1 : Nat) (a1 : Nat) (t1 : Nat) (s2 : Nat) (a2 : Nat) (t2 : Nat) => bind (run1 s1 a1 t1) (fun (o : NetOut) => stepOnce 100 s2 a2 t2 (outNetOf o))
+def at1 : Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (k : Nat) (s1 : Nat) (a1 : Nat) (t1 : Nat) => map (fun (o : NetOut) => observe w k o) (run1 s1 a1 t1)
+def at2 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (k : Nat) (s1 : Nat) (a1 : Nat) (t1 : Nat) (s2 : Nat) (a2 : Nat) (t2 : Nat) => map (fun (o : NetOut) => observe w k o) (run2 s1 a1 t1 s2 a2 t2)
+def at3 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (k : Nat) (s1 : Nat) (a1 : Nat) (t1 : Nat) (s2 : Nat) (a2 : Nat) (t2 : Nat) (s3 : Nat) (a3 : Nat) (t3 : Nat) =>
+    map (fun (o : NetOut) => observe w k o) (bind (run2 s1 a1 t1 s2 a2 t2) (fun (o : NetOut) => stepOnce 100 s3 a3 t3 (outNetOf o)))
+def atCap : Nat -> Nat -> Nat -> Option Nat :=
+  fun (cap : Nat) (w : Nat) (k : Nat) => map (fun (o : NetOut) => observe w k o) (stepOnce cap 1 1 7 stepState)
+def stepFull : Option NetOut :=
+  bind (run2 11 1 7 11 2 7) (fun (o : NetOut) => bind (stepOnce 100 12 3 7 (outNetOf o)) (fun (p : NetOut) => stepOnce 100 12 4 7 (outNetOf p)))
+def atFull : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (k : Nat) (s1 : Nat) (a1 : Nat) (t1 : Nat) (s2 : Nat) (a2 : Nat) (t2 : Nat) =>
+    map (fun (o : NetOut) => observe w k o) (bind stepFull (fun (f : NetOut) => bind (stepOnce 100 s1 a1 t1 (outNetOf f)) (fun (o : NetOut) => stepOnce 100 s2 a2 t2 (outNetOf o))))
+def limOnce : Nat -> Nat -> Nat -> Nat -> NetState -> Option NetOut :=
+  fun (lim : Nat) (sel : Nat) (a : Nat) (tick : Nat) (s : NetState) => bind stepBase (fun (p : Params) => map (fun (c : ScoreParams) => netStep (netConfigOf p c (slotLimitsOf 3 lim lim 100 2 100 100) (sourceLimitsOf 4 2 2 3 2) (peerIdOf 8)) stepRoles tick (inputAt sel a) s) stepScore)
+def atLim : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (lim : Nat) (w : Nat) (k : Nat) (s1 : Nat) (a1 : Nat) (t1 : Nat) (s2 : Nat) (a2 : Nat) (t2 : Nat) =>
+    map (fun (o : NetOut) => observe w k o) (bind (limOnce lim s1 a1 t1 stepState) (fun (o : NetOut) => limOnce lim s2 a2 t2 (outNetOf o)))
+def probePeer : Nat -> Peer := fun (n : Nat) => peerOf (scoreOf (sgnPlus 5) (sgnPlus 5) 0) histLoadOnly (dialStatus n) (ipCons (ipAddrOf 4) ipNil) flagNo
+def probeOut : Nat -> AllPeers :=
+  fun (n : Nat) => toConnectedAt (addrIp (ipAddrOf 3)) (peerIdOf 1) (probePeer n)
+    (allPeersOf (ptCons (peerIdOf 1) (probePeer n) ptNil) (bannedPeersOf 2 (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil))) 2)
+def ipCountAt : Nat -> AllPeers -> Nat := fun (i : Nat) (a : AllPeers) => ipCount (ipAddrOf i) (bannedByIpOf (apBannedOf a))
+def connectProbe : Nat -> Nat -> Nat :=
+  fun (w : Nat) (n : Nat) =>
+    flagIf (natEq w 1) (apDisconnectedOf (probeOut n))
+    (flagIf (natEq w 2) (bannedTotalOf (apBannedOf (probeOut n)))
+    (flagIf (natEq w 3) (ipCountAt 4 (probeOut n))
+    (flagIf (natEq w 4) (ipCountAt 3 (probeOut n))
+    (flagIf (natEq w 5) (statusAt 1 (probeOut n))
+    (option 99 (fun (v : Peer) => ipLen (peerIpsOf v)) (tableGet (peerIdOf 1) (apTableOf (probeOut n))))))))
+def observeFill : Nat -> Peer :=
+  fun (n : Nat) => fold (fun (v : Peer) => peerObserveIp (addrIp (ipAddrOf (natAddSat (ipLen (peerIpsOf v)) 1))) v) (stepPeer (sgnPlus 5) flagNo connUnknown) n
+def observeProbe : Nat -> Nat -> Nat :=
+  fun (n : Nat) (m : Nat) => ipLen (peerIpsOf (peerObserveIp (flagIf (natEq m 0) addrNoIp (addrIp (ipAddrOf m))) (observeFill n)))
+def actCode : PeerAction -> Nat :=
+  fun (x : PeerAction) => elim (fun (t : PeerAction) => Nat) 0 (fun (ips : IpList) => natAddSat 10 (ipLen ips)) 2 3 (fun (ips : IpList) => natAddSat 40 (ipLen ips)) x
+def probeAll : Nat -> AllPeers :=
+  fun (n : Nat) => allPeersOf (ptCons (peerIdOf 1) (probePeer n) ptNil) (bannedPeersOf 2 (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil))) 2
+def stepOutCode : Nat -> StepOut -> Nat :=
+  fun (w : Nat) (o : StepOut) =>
+    flagIf (natEq w 1) (apDisconnectedOf (stepPeersOf o))
+    (flagIf (natEq w 2) (bannedTotalOf (apBannedOf (stepPeersOf o)))
+    (flagIf (natEq w 3) (ipCountAt 4 (stepPeersOf o))
+    (flagIf (natEq w 4) (ipCountAt 3 (stepPeersOf o))
+    (flagIf (natEq w 5) (statusAt 1 (stepPeersOf o))
+    (flagIf (natEq w 6) (actCode (stepActionOf o))
+    (option 99 (fun (v : Peer) => lastUpdatedOf (peerScoreOf v)) (tableGet (peerIdOf 1) (apTableOf (stepPeersOf o)))))))))
+def unbanProbe : Nat -> Nat -> Nat :=
+  fun (w : Nat) (n : Nat) => stepOutCode w (toUnbannedAt (peerIdOf 1) (probePeer n) (probeAll n))
+def memberProbe : Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (n : Nat) (m : Nat) => map (fun (c : ScoreParams) => stepOutCode w (committeeMember c 9 (peerIdOf m) (probeAll n))) stepScore
+def maxProbe : Nat -> Option Nat :=
+  fun (n : Nat) => map (fun (c : ScoreParams) => option 99 (fun (v : Peer) => flagIf (sgnLe (maxScoreOf c) (aggregateScoreOf (peerScoreOf v))) 1 0)
+    (tableGet (peerIdOf 1) (apTableOf (stepPeersOf (committeeMember c 9 (peerIdOf 1) (probeAll n)))))) stepScore
+def probeState : Nat -> NetState :=
+  fun (n : Nat) => netOf (banStateOf (probeAll n) (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 5 tbNil)) quNil) (publicShareOf 4 2 heldNil) (reservedPoolOf 1 1 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil
+def committeeProbe : Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (k : Nat) (n : Nat) (sel : Nat) (a : Nat) => map (fun (o : NetOut) => observe w k o) (stepOnce 100 sel a 9 (probeState n))
+-- inputAt 22 gives inClosed for the PeerId of the argument. banCode gives
+-- one Nat from a ban state: 1 the disconnected count, 2 the banned total,
+-- 3 the status of PeerId 1, 4 the event queue, each other value the
+-- temp-ban count. closeProbe runs registerDisconnected with the cap 100
+-- at the tick 9 for the PeerId of its third argument. Its table is
+-- probeAll of the second argument, with no temp ban and no event.
+def banCode : Nat -> BanState -> Nat :=
+  fun (w : Nat) (b : BanState) =>
+    flagIf (natEq w 1) (apDisconnectedOf (bsPeersOf b))
+    (flagIf (natEq w 2) (bannedTotalOf (apBannedOf (bsPeersOf b)))
+    (flagIf (natEq w 3) (statusAt 1 (bsPeersOf b))
+    (flagIf (natEq w 4) (queueCode (bsEventsOf b))
+    (tempBanLen (bsTempOf b)))))
+def closeProbe : Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (n : Nat) (m : Nat) => map (fun (c : ScoreParams) => banCode w (registerDisconnected c (limitsAt 3 100) rlNil 9 (peerIdOf m) (banStateOf (probeAll n) tbNil quNil))) stepScore
+-- eventCode has two more cases: 50 plus the key for evPeerConnected and
+-- 60 plus the key for evPeerDisconnected. closedStatusProbe n gives the
+-- result of connIsConnectedOrDisconnecting for dialStatus n (1 = yes).
+-- closedFlagProbe n m gives the result of peerConnectedOrDisconnecting
+-- for PeerId m on probeAll n. closedEventProbe n m gives the queue code
+-- after closedEvent for PeerId m on probeAll n with one older event
+-- (evBanned of PeerId 2).
+def closedStatusProbe : Nat -> Nat :=
+  fun (n : Nat) => flagIf (connIsConnectedOrDisconnecting (dialStatus n)) 1 0
+def closedFlagProbe : Nat -> Nat -> Nat :=
+  fun (n : Nat) (m : Nat) => flagIf (peerConnectedOrDisconnecting (peerIdOf m) (probeAll n)) 1 0
+def closedEventProbe : Nat -> Nat -> Nat :=
+  fun (n : Nat) (m : Nat) => queueCode (bsEventsOf (closedEvent (peerIdOf m) (banStateOf (probeAll n) tbNil (quCons (evBanned (peerIdOf 2)) quNil))))
+-- Part f (Q-S7-11): the two table prunes of the close path. prTable 1 has
+-- four Disconnected records (PeerId 1 instant 5, 2 instant 3, 4 instant 5,
+-- 5 instant 7) and the Connected PeerId 3; prTable 2 has the same records
+-- with the status Banned. Each record has the IP address of its key.
+-- prRoles 1 gives retention protection to PeerId 2; prRoles 2 gives it to
+-- PeerIds 1, 2, 4 and 5; each other value gives no role. prLimits gives
+-- the banned limit and the disconnected limit. prCode gives one Nat from
+-- the table state: 1 the disconnected count, 2 the banned total, 3 the
+-- count of records, 10 plus a key the status of that PeerId, 20 plus a
+-- number the banned count of that IP address. prBanCode adds 4 (the event
+-- queue) and 5 (the temp-ban count). prCloseTable has PeerId 1 Connected,
+-- 2 Banned at 3, 3 Disconnected at 4, 4 Disconnecting with the banned
+-- flag, 5 Banned at 6 and 6 Disconnected at 2. closePruneProbe runs
+-- registerDisconnected at the tick 9; stepPrune runs netStep with the
+-- input inClosed at the tick 9. closeProbe has the limits 100 and 100
+-- and no role.
+def prPeer : ConnStatus -> Nat -> Peer :=
+  fun (s : ConnStatus) (a : Nat) => peerOf (scoreOf (sgnPlus 5) (sgnPlus 5) 0) histLoadOnly s (ipCons (ipAddrOf a) ipNil) flagNo
+def prStatus : Nat -> Nat -> ConnStatus := fun (n : Nat) (i : Nat) => flagIf (natEq n 1) (connDisconnected i) (connBanned i)
+def prTable : Nat -> PeerTable :=
+  fun (n : Nat) => ptCons (peerIdOf 1) (prPeer (prStatus n 5) 1) (ptCons (peerIdOf 2) (prPeer (prStatus n 3) 2)
+    (ptCons (peerIdOf 3) (prPeer connConnected 3) (ptCons (peerIdOf 4) (prPeer (prStatus n 5) 4)
+    (ptCons (peerIdOf 5) (prPeer (prStatus n 7) 5) ptNil))))
+def prPolicy : PeerPolicy := policyOf flagNo flagYes flagNo flagNo flagNo
+def prRoles : Nat -> Roles :=
+  fun (n : Nat) => flagIf (natEq n 1) (rlCons (peerIdOf 2) prPolicy flagNo rlNil)
+    (flagIf (natEq n 2) (rlCons (peerIdOf 1) prPolicy flagNo (rlCons (peerIdOf 2) prPolicy flagNo
+      (rlCons (peerIdOf 4) prPolicy flagNo (rlCons (peerIdOf 5) prPolicy flagNo rlNil)))) rlNil)
+def prLimits : Nat -> Nat -> SlotLimits := fun (mb : Nat) (md : Nat) => slotLimitsOf 3 8 8 100 2 mb md
+def prCounts : IpCounts := icCons (ipAddrOf 1) 1 (icCons (ipAddrOf 2) 2 (icCons (ipAddrOf 4) 1 (icCons (ipAddrOf 5) 1 icNil)))
+def prDiscAll : Nat -> AllPeers := fun (d : Nat) => allPeersOf (prTable 1) (bannedPeersOf 0 icNil) d
+def prBanAll : Nat -> AllPeers := fun (b : Nat) => allPeersOf (prTable 2) (bannedPeersOf b prCounts) 0
+def prCode : Nat -> AllPeers -> Nat :=
+  fun (w : Nat) (a : AllPeers) =>
+    flagIf (natEq w 1) (apDisconnectedOf a)
+    (flagIf (natEq w 2) (bannedTotalOf (apBannedOf a))
+    (flagIf (natEq w 3) (tableLen (apTableOf a))
+    (flagIf (natLe w 19) (statusAt (natSub w 10) a) (ipCountAt (natSub w 20) a))))
+def prBanCode : Nat -> BanState -> Nat :=
+  fun (w : Nat) (b : BanState) => flagIf (natEq w 4) (queueCode (bsEventsOf b))
+    (flagIf (natEq w 5) (tempBanLen (bsTempOf b)) (prCode w (bsPeersOf b)))
+def natLessProbe : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => flagIf (natLess a b) 1 0
+def limitProbe : Nat -> Nat -> Nat -> Nat :=
+  fun (w : Nat) (mb : Nat) (md : Nat) => flagIf (natEq w 1) (maxBannedOf (prLimits mb md)) (maxDisconnectedOf (prLimits mb md))
+def prStatusAt : Nat -> ConnStatus :=
+  fun (n : Nat) => flagIf (natEq n 1) connConnected (flagIf (natEq n 2) connDialing (flagIf (natEq n 3) (connDisconnecting flagNo)
+    (flagIf (natEq n 4) (connDisconnected 6) (flagIf (natEq n 5) (connBanned 8) connUnknown))))
+def prFilter : Nat -> ConnStatus -> Option Nat :=
+  fun (n : Nat) (s : ConnStatus) => flagIf (natEq n 1) (disconnectedInstant s) (bannedInstant s)
+def instantProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) => option 99 (fun (i : Nat) => i) (prFilter w (prStatusAt n))
+def exemptProbe : Nat -> Nat -> Nat := fun (rl : Nat) (k : Nat) => flagIf (pruneExempt (prRoles rl) (peerIdOf k)) 1 0
+def countProbe : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (w : Nat) (n : Nat) (rl : Nat) (i : Nat) => flagIf (natEq w 1) (pruneOlder (prFilter n) (prRoles rl) i (prTable n))
+    (pruneSame (prFilter n) (prRoles rl) i (prTable n))
+def discProbe : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (w : Nat) (lim : Nat) (d : Nat) (rl : Nat) => prCode w (pruneDisconnected (prLimits 100 lim) (prRoles rl) (prDiscAll d))
+def banProbe : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (w : Nat) (lim : Nat) (b : Nat) (rl : Nat) => prCode w (pruneBanned (prLimits lim 100) (prRoles rl) (prBanAll b))
+def banQueueProbe : Nat -> Nat -> Nat -> Nat :=
+  fun (lim : Nat) (b : Nat) (rl : Nat) => queueCode (bsEventsOf (unbannedEvents (prunedBanned (prLimits lim 100) (prRoles rl) (prBanAll b))
+    (banStateOf (prBanAll b) tbNil (quCons (evBanned (peerIdOf 9)) quNil))))
+def prCloseTable : PeerTable :=
+  ptCons (peerIdOf 1) (prPeer connConnected 1) (ptCons (peerIdOf 2) (prPeer (connBanned 3) 2)
+    (ptCons (peerIdOf 3) (prPeer (connDisconnected 4) 3) (ptCons (peerIdOf 4) (prPeer (connDisconnecting flagYes) 4)
+    (ptCons (peerIdOf 5) (prPeer (connBanned 6) 5) (ptCons (peerIdOf 6) (prPeer (connDisconnected 2) 6) ptNil)))))
+def prCloseAll : AllPeers := allPeersOf prCloseTable (bannedPeersOf 2 (icCons (ipAddrOf 2) 1 (icCons (ipAddrOf 5) 1 icNil))) 2
+def closePruneProbe : Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (mb : Nat) (md : Nat) (rl : Nat) (m : Nat) => map (fun (c : ScoreParams) =>
+    prBanCode w (registerDisconnected c (prLimits mb md) (prRoles rl) 9 (peerIdOf m) (banStateOf prCloseAll tbNil quNil))) stepScore
+def stepPrune : Nat -> Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (w : Nat) (mb : Nat) (md : Nat) (rl : Nat) (m : Nat) => map (fun (o : NetOut) => prBanCode w (netBanOf (outNetOf o)))
+    (bind stepBase (fun (p : Params) => map (fun (c : ScoreParams) =>
+      netStep (netConfigOf p c (prLimits mb md) (sourceLimitsOf 4 2 2 3 2) (peerIdOf 8)) (prRoles rl) 9 (inputAt 22 m)
+        (netOf (banStateOf prCloseAll tbNil quNil) (publicShareOf 4 2 heldNil) (reservedPoolOf 1 1 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil)) stepScore))
+
+-- Probes of the temp-ban laws and of the two Nat premises of the premise
+-- form. lawBans 0 is the cache with the keys 1, 2 and 3 and the insert
+-- ticks 5, 6 and 9 (the oldest entry first). Each other lawBans value is
+-- the cache with the keys 1 and 2 and the insert ticks 9 and 5.
+-- natEqSelfProbe and natPositiveProbe give a premise at one value: 1 if
+-- the premise holds. natPositiveProbe gives 2 if the condition of the
+-- premise does not apply (the value is 0). lawInsertHeadProbe gives the
+-- flag of the key 1 (the oldest entry) after an insert of the key n.
+-- lawExpireProbe w dur tick n gives a sum for the key n: 100 if the key is
+-- in the cache, 10 if the key is in the entries that left, 1 if the key is
+-- in the cache after the scan.
+def lawBans : Nat -> TempBans := fun (w : Nat) => flagIf (natEq w 0)
+  (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 (tbCons (peerIdOf 3) 9 tbNil)))
+  (tbCons (peerIdOf 1) 9 (tbCons (peerIdOf 2) 5 tbNil))
+def lawFlag : Flag -> Nat := fun (f : Flag) => flagIf f 1 0
+def natEqSelfProbe : Nat -> Nat := fun (n : Nat) => lawFlag (natEq n n)
+def natPositiveProbe : Nat -> Nat := fun (n : Nat) => flagIf (natEq n 0) 2 (lawFlag (natLe 1 n))
+def lawCapProbe : Nat -> Nat := fun (cap : Nat) => lawFlag (natLe 1 (tempBanCap cap))
+def lawLenProbe : Nat -> Nat := fun (n : Nat) => tempBanLen (tempBanPush (peerIdOf n) 7 (lawBans 0))
+def lawRemoveProbe : Nat -> Nat := fun (n : Nat) => lawFlag (tempBanHas (peerIdOf n) (tempBanRemove (peerIdOf n) (lawBans 0)))
+def lawPushProbe : Nat -> Nat := fun (n : Nat) => lawFlag (tempBanHas (peerIdOf n) (tempBanPush (peerIdOf n) 7 (lawBans 0)))
+def lawInsertProbe : Nat -> Nat -> Nat := fun (cap : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (insertCacheOf (tempBanInsert cap (peerIdOf n) 7 (lawBans 0))))
+def lawInsertHeadProbe : Nat -> Nat -> Nat := fun (cap : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf 1) (insertCacheOf (tempBanInsert cap (peerIdOf n) 7 (lawBans 0))))
+def lawInsertNilProbe : Nat -> Nat -> Nat := fun (cap : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (insertCacheOf (tempBanInsert cap (peerIdOf n) 7 tbNil)))
+def lawExpireProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) (n : Nat) =>
+  natAddSat (flagIf (tempBanHas (peerIdOf n) (lawBans w)) 100 0)
+    (natAddSat (flagIf (tempBanHas (peerIdOf n) (tempBanExpired dur tick (lawBans w))) 10 0)
+      (lawFlag (tempBanHas (peerIdOf n) (tempBanExpire dur tick (lawBans w)))))
+def lawExpireLenProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) =>
+  tempBanLen (tempBanExpire dur tick (lawBans w))
+-- Two uses of a law with closed arguments, then one closed instance by
+-- refl for each other law.
+def lawPushLenUse : Path Nat (tempBanLen (tempBanPush (peerIdOf 4) 7 (lawBans 0))) (natAddSat (tempBanLen (lawBans 0)) 1) :=
+  tempBanLawPushLen (peerIdOf 4) 7 (lawBans 0)
+def lawExpireHeadUse : Path TempBans (tempBanExpire 10 14 (tbCons (peerIdOf 1) 5 tbNil)) (tbCons (peerIdOf 1) 5 tbNil) :=
+  tempBanLawExpireHead 10 14 5 (peerIdOf 1) tbNil refl
+def lawRemoveHasAt : Path Flag (tempBanHas (peerIdOf 1) (tempBanRemove (peerIdOf 1) (lawBans 0))) flagNo := refl
+def lawPushHasAt : Path Flag (tempBanHas (peerIdOf 4) (tempBanPush (peerIdOf 4) 7 (lawBans 0))) flagYes := refl
+def lawCapOneAt : Path Flag (natLe 1 (tempBanCap 0)) flagYes := refl
+def lawTrimHasAt : Path Flag (tempBanHas (peerIdOf 4) (insertCacheOf (tempBanTrim 1 (tempBanPush (peerIdOf 4) 7 (lawBans 0))))) flagYes := refl
+def lawInsertHasAt : Path Flag (tempBanHas (peerIdOf 4) (insertCacheOf (tempBanInsert 0 (peerIdOf 4) 7 (lawBans 0)))) flagYes := refl
+def lawExpireKeepsAt : Path Flag (tempBanHas (peerIdOf 2) (tempBanExpire 10 15 (lawBans 0))) flagYes := refl
+
+-- Probes and closed instances for the laws of the temp-ban life (u4 part
+-- 2). lifeIds 0 is the empty list, lifeIds 1 has the key 1, and each other
+-- value gives the keys 1 and 3. lifeState w has the cache lawBans w, the
+-- table of probeAll 0 and no event.
+def natEqChainProbe : Nat -> Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) (c : Nat) =>
+  flagIf (natEq a c) (flagIf (natEq b c) (lawFlag (natEq a b)) 2) 2
+def lifeIds : Nat -> PeerIds := fun (w : Nat) => flagIf (natEq w 0) pidNil
+  (flagIf (natEq w 1) (pidCons (peerIdOf 1) pidNil) (pidCons (peerIdOf 1) (pidCons (peerIdOf 3) pidNil)))
+def lifeState : Nat -> BanState := fun (w : Nat) => banStateOf (probeAll 0) (lawBans w) quNil
+def lifeHas : Nat -> BanState -> Nat := fun (n : Nat) (s : BanState) => lawFlag (tempBanHas (peerIdOf n) (bsTempOf s))
+def lifeRemoveProbe : Nat -> Nat -> Nat := fun (j : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (tempBanRemove (peerIdOf j) (lawBans 0)))
+def lifePushProbe : Nat -> Nat -> Nat := fun (j : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (tempBanPush (peerIdOf j) 7 (lawBans 0)))
+def lifeEvictProbe : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (m : Nat) (n : Nat) =>
+  lawFlag (evictedHas (peerIdOf n) (insertEvictedOf (tempBanInsert cap (peerIdOf m) 7 (lawBans 0))))
+def lifeInsertProbe : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (m : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (insertCacheOf (tempBanInsert cap (peerIdOf m) 7 (lawBans 0))))
+def lifeMemberProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) => lawFlag (peerIdMember (peerIdOf n) (lifeIds w))
+def lifeForgiveProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (tempBanForgive (lifeIds w) (lawBans 0)))
+def lifeStartProbe : Nat -> Nat -> Nat := fun (cap : Nat) (n : Nat) => lifeHas n (banTemp cap 7 (peerIdOf n) (lifeState 0))
+def lifeBannedProbe : Nat -> Nat := fun (n : Nat) =>
+  option 9 (fun (c : ScoreParams) => lawFlag (isBanned c (peerIdOf n) (lifeState 0))) stepScore
+def lifeHeartbeatProbe : Nat -> Nat -> Nat -> Nat := fun (dur : Nat) (tick : Nat) (n : Nat) =>
+  lifeHas n (heartbeatTemp dur tick (lifeState 0))
+def lifeForgiveStateProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) => lifeHas n (forgiveTemp (lifeIds w) (lifeState 0))
+def lifeOtherProbe : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (m : Nat) (n : Nat) =>
+  lifeHas n (banTemp cap 7 (peerIdOf m) (lifeState 0))
+def lifeBannedUse : (c : ScoreParams) -> Path Flag (isBanned c (peerIdOf 1) (lifeState 0)) flagYes :=
+  fun (c : ScoreParams) => banLawTempBanned c (peerIdOf 1) (lifeState 0) refl
+def lifePushKeepsAt : Path Flag (tempBanHas (peerIdOf 1) (tempBanPush (peerIdOf 4) 7 (lawBans 0))) flagYes := refl
+def lifeRemoveKeepsAt : Path Flag (tempBanHas (peerIdOf 1) (tempBanRemove (peerIdOf 2) (lawBans 0))) flagYes := refl
+def lifeForgiveKeepsAt : Path Flag (tempBanHas (peerIdOf 2) (tempBanForgive (lifeIds 2) (lawBans 0))) flagYes := refl
+def lifeTrimKeepsAt : Path Flag (tempBanHas (peerIdOf 2) (insertCacheOf (tempBanTrim 3 (tempBanPush (peerIdOf 4) 7 (lawBans 0))))) flagYes := refl
+def lifeInsertKeepsAt : Path Flag (tempBanHas (peerIdOf 2) (insertCacheOf (tempBanInsert 3 (peerIdOf 4) 7 (lawBans 0)))) flagYes := refl
+def lifeStartAt : Path Flag (tempBanHas (peerIdOf 4) (bsTempOf (banTemp 3 7 (peerIdOf 4) (lifeState 0)))) flagYes := refl
+def lifeHeartbeatAt : Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (heartbeatTemp 10 15 (lifeState 0)))) flagYes := refl
+def lifeForgiveAt : Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (forgiveTemp (lifeIds 1) (lifeState 0)))) flagYes := refl
+def lifeOtherAt : Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (banTemp 3 7 (peerIdOf 4) (lifeState 0)))) flagYes := refl
+
+-- Closed instances for the laws of the table ban (u4 part 2b). probeAll 1
+-- has the key 1 with the address 4, and the count of the address 4 is 2
+-- (more than the threshold 1).
+def tbPeer : Peer := prPeer connConnected 4
+def tbPutAt : Path (Option Peer) (tableGet (peerIdOf 3) (tablePut (peerIdOf 3) tbPeer (apTableOf (probeAll 1)))) (some tbPeer) := refl
+def tbStatusAt : Path (Option Peer) (tableGet (peerIdOf 1) (apTableOf (apBanAdd 7 (peerIdOf 1) tbPeer (probeAll 1)))) (some (prPeer (connBanned 7) 4)) := refl
+def tbBumpAt : Path Nat (ipCount (ipAddrOf 4) (ipCountBump (ipAddrOf 4) (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil)))) 3 := refl
+def tbLockAt : (p : Params) -> (c : ScoreParams) ->
+    Path Score (scoreUpdateAt p c decaySlow 5 (scoreOf (sgnPlus 5) (sgnPlus 5) 9)) (scoreOf (sgnPlus 5) (sgnPlus 5) 9) :=
+  fun (p : Params) (c : ScoreParams) => refl
+def tbIpUse : (fe : FlagElim) -> (c : ScoreParams) -> Path Flag (peerBanned c (peerIdOf 1) (probeAll 1)) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) => banLawTableIp fe c (peerIdOf 1) (probeAll 1) (probePeer 1) refl refl
+def tbIsBannedUse : (fe : FlagElim) -> (c : ScoreParams) -> (tb : TempBans) ->
+    Path Flag (isBanned c (peerIdOf 1) (banStateOf (probeAll 1) tb quNil)) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (tb : TempBans) =>
+    banLawTableIsBanned fe c (peerIdOf 1) (banStateOf (probeAll 1) tb quNil) (tbIpUse fe c)
+-- Row probes for the table ban. tbAddrCode gives 0 for no record. For a
+-- record it gives the key of the first address plus 10.
+def tbAddrCode : Option Peer -> Nat := fun (o : Option Peer) =>
+  option 0 (fun (v : Peer) => natAddSat (elim (fun (t : IpList) => Nat) 0 (fun (h : IpAddr) (rest : IpList) (ih : Nat) => ipAddrKey h) (peerIpsOf v)) 10) o
+def tbTable : Nat -> PeerTable := fun (w : Nat) => flagIf (natEq w 0) ptNil (apTableOf (probeAll 1))
+-- tbPutProbe w k n: the code of the key n after a put of a record with the
+-- address 6 at the key k. The table is empty for w = 0. For a different w
+-- it is the table of probeAll 1.
+def tbPutProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (k : Nat) (n : Nat) =>
+  tbAddrCode (tableGet (peerIdOf n) (tablePut (peerIdOf k) (prPeer connConnected 6) (tbTable w)))
+-- tbBumpProbe n h g: the count of the address g after one bump of the
+-- address h. The address 4 has the count n and the address 3 has the count 1.
+def tbCounts : Nat -> IpCounts := fun (n : Nat) => icCons (ipAddrOf 4) n (icCons (ipAddrOf 3) 1 icNil)
+def tbBumpProbe : Nat -> Nat -> Nat -> Nat := fun (n : Nat) (h : Nat) (g : Nat) => ipCount (ipAddrOf g) (ipCountBump (ipAddrOf h) (tbCounts n))
+-- tbLockScore last tick: scoreUpdateAt at the tick for a score with the
+-- telcoin score 5, the aggregate score 7 and the last update `last`. An
+-- update sets the aggregate score to the telcoin score. A score in the
+-- lockout keeps the aggregate score 7.
+def tbLockScore : Nat -> Nat -> Option Score := fun (last : Nat) (tick : Nat) =>
+  bind stepBase (fun (p : Params) => map (fun (c : ScoreParams) => scoreUpdateAt p c decaySlow tick (scoreOf (sgnPlus 5) (sgnPlus 7) last)) stepScore)
+def tbLockProbe : Nat -> Nat -> Nat := fun (last : Nat) (tick : Nat) => option 77 (fun (s : Score) => lastUpdatedOf s) (tbLockScore last tick)
+def tbLockAggProbe : Nat -> Nat -> Nat := fun (last : Nat) (tick : Nat) =>
+  option 77 (fun (s : Score) => elim (fun (t : Signed) => Nat) (fun (m : Nat) => m) (fun (m : Nat) => natAddSat m 1000) (aggregateScoreOf s)) (tbLockScore last tick)
+-- tbStatusProbe tick k n: the status code of the key n after apBanAdd of the
+-- key k at the tick. The code is 0 for no record. The status Banned gives
+-- the tick plus 100.
+def tbStatusCode : ConnStatus -> Nat := fun (s : ConnStatus) =>
+  elim (fun (t : ConnStatus) => Nat) 1 2 3 (fun (f : Flag) => 4) (fun (n : Nat) => 5) (fun (n : Nat) => natAddSat n 100) s
+def tbStatusProbe : Nat -> Nat -> Nat -> Nat := fun (tick : Nat) (k : Nat) (n : Nat) =>
+  option 0 (fun (v : Peer) => tbStatusCode (peerStatusOf v)) (tableGet (peerIdOf n) (apTableOf (apBanAdd tick (peerIdOf k) tbPeer (probeAll 1))))
+-- tbBanCountProbe g: the banned count of the address g after apBanAdd of a
+-- record with the address 4.
+def tbBanCountProbe : Nat -> Nat := fun (g : Nat) => ipCount (ipAddrOf g) (bannedByIpOf (apBannedOf (apBanAdd 7 (peerIdOf 3) tbPeer (probeAll 1))))
+-- tbAll: the key 1 has the address 4 (count 2, banned). The key 2 has the
+-- address 3 (count 1, not banned). The key 5 has a Banned score and the
+-- address 3.
+def tbAll : AllPeers :=
+  allPeersOf (ptCons (peerIdOf 1) (prPeer connConnected 4) (ptCons (peerIdOf 2) (prPeer connConnected 3)
+    (ptCons (peerIdOf 5) (peerOf (scoreOf (sgnMinus 50000000) (sgnMinus 50000000) 0) histLoadOnly connConnected (ipCons (ipAddrOf 3) ipNil) flagNo) ptNil)))
+    (bannedPeersOf 2 (icCons (ipAddrOf 4) 2 (icCons (ipAddrOf 3) 1 icNil))) 2
+def tbBannedProbe : Nat -> Nat := fun (n : Nat) => option 9 (fun (c : ScoreParams) => lawFlag (peerBanned c (peerIdOf n) tbAll)) stepScore
+-- tbIsBannedProbe w n: isBanned of the key n with the key w in the temp-ban
+-- cache.
+def tbIsBannedProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) =>
+  option 9 (fun (c : ScoreParams) => lawFlag (isBanned c (peerIdOf n) (banStateOf tbAll (tbCons (peerIdOf w) 6 tbNil) quNil))) stepScore
+
+-- S7 u4 part 2c: closed instances of the tick form of the expiry law. The
+-- cache lvCache is sorted. At the duration 5 and the tick 20 the entry of
+-- the key 1 is due, and the entries of the keys 2 and 3 are not due.
+def lvRest : TempBans := tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil)
+def lvCache : TempBans := tbCons (peerIdOf 1) 10 lvRest
+def lvSortedAt : Path Flag (tempBanSorted lvCache) flagYes := refl
+def lvLiveAt : Path Flag (tempBanLive 5 20 (peerIdOf 2) lvCache) flagYes := refl
+def lvDueAt : Path Flag (tempBanLive 5 20 (peerIdOf 1) lvCache) flagNo := refl
+def lvExpireDueAt : Path TempBans (tempBanExpire 5 20 lvCache) (tempBanExpire 5 20 lvRest) :=
+  tempBanLawExpireDue 5 20 10 (peerIdOf 1) lvRest refl
+def lvLiveUse : (fe : FlagElim) -> Path Flag (tempBanHas (peerIdOf 2) (tempBanExpire 5 20 lvCache)) flagYes :=
+  fun (fe : FlagElim) => tempBanLawExpireLive fe 5 20 (peerIdOf 2) lvCache refl
+def lvSortedUse : (fe : FlagElim) -> (lt : NatLeTrans) -> (am : NatAddSatMono) ->
+    Path Flag (tempBanHas (peerIdOf 1) (tempBanExpire 5 20 lvCache)) flagNo :=
+  fun (fe : FlagElim) (lt : NatLeTrans) (am : NatAddSatMono) => tempBanLawExpireSorted fe lt am 5 20 (peerIdOf 1) lvCache refl refl
+-- Row probes of part 2c. lvBans w: the sorted cache lvCache for w = 0. For
+-- each other w the cache is not sorted: the key 1 at the insert tick 20,
+-- then the key 2 at the insert tick 10.
+def lvBans : Nat -> TempBans := fun (w : Nat) => flagIf (natEq w 0) lvCache
+  (tbCons (peerIdOf 1) 20 (tbCons (peerIdOf 2) 10 tbNil))
+def lvSortedProbe : Nat -> Nat := fun (w : Nat) => lawFlag (tempBanSorted (lvBans w))
+def lvFloorProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) => lawFlag (tempBanFloor n (lvBans w))
+def lvDueProbe : Nat -> Nat -> Nat -> Nat := fun (dur : Nat) (tick : Nat) (ins : Nat) =>
+  lawFlag (tempBanIsExpired dur tick ins)
+def lvLiveProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) (n : Nat) =>
+  lawFlag (tempBanLive dur tick (peerIdOf n) (lvBans w))
+-- lvScanProbe: 100 if the key is in the cache, + 10 if the key has an entry
+-- that is not due, + 1 if the key is in the cache after the scan. The value
+-- 101 shows the limit of the scan: an entry that is due stays if an older
+-- position of the cache has an entry that is not due (the cache is not
+-- sorted).
+def lvScanProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) (n : Nat) =>
+  natAddSat (flagIf (tempBanHas (peerIdOf n) (lvBans w)) 100 0)
+    (natAddSat (flagIf (tempBanLive dur tick (peerIdOf n) (lvBans w)) 10 0)
+      (lawFlag (tempBanHas (peerIdOf n) (tempBanExpire dur tick (lvBans w)))))
+-- lvGoneProbe: 1 if the key is in the entries that left.
+def lvGoneProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) (n : Nat) =>
+  lawFlag (tempBanHas (peerIdOf n) (tempBanExpired dur tick (lvBans w)))
+def lvLenProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) =>
+  tempBanLen (tempBanExpire dur tick (lvBans w))
+-- lvOrderProbe dur tick a b: 2 if a hypothesis of tempBanLawDueOrder is
+-- flagNo (natLe a b is flagYes, the insert tick a is not due). If not, 1 if
+-- the insert tick b is not due. The law says that the value 0 does not
+-- occur.
+def lvOrderProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (dur : Nat) (tick : Nat) (a : Nat) (b : Nat) =>
+  flagIf (natLe a b) (flagIf (tempBanIsExpired dur tick a) 2 (flagIf (tempBanIsExpired dur tick b) 0 1)) 2
+def lvBeatProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) (n : Nat) =>
+  lifeHas n (heartbeatTemp dur tick (banStateOf (probeAll 0) (lvBans w) quNil))
+-- Premise probes: 2 if a hypothesis of the premise is flagNo. If not, the
+-- flag of the end of the premise as 1 or 0.
+def natLeTransProbe : Nat -> Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) (c : Nat) =>
+  flagIf (natLe a b) (flagIf (natLe b c) (lawFlag (natLe a c)) 2) 2
+def natAddSatMonoProbe : Nat -> Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) (d : Nat) =>
+  flagIf (natLe a b) (lawFlag (natLe (natAddSat a d) (natAddSat b d))) 2
+
+-- Closed instances of the keep-order laws. lvCache has the insert ticks 10,
+-- 20 and 30. koPushLowAt shows the limit: a push at a tick that is less than
+-- an insert tick of the cache gives a cache that is not sorted.
+def koBothAt : Path Flag (flagIf (natLe 3 4) (natLe 4 5) flagNo) flagYes := flagLawBoth (natLe 3 4) (natLe 4 5) refl refl
+def koCeilAt : Path Flag (tempBanCeil 30 lvCache) flagYes := refl
+def koCeilLowAt : Path Flag (tempBanCeil 29 lvCache) flagNo := refl
+def koRemoveAt : Path Flag (tempBanSorted (tempBanRemove (peerIdOf 2) lvCache)) flagYes := refl
+def koExpireAt : Path Flag (tempBanSorted (tempBanExpire 5 20 lvCache)) flagYes := refl
+def koPushAt : Path Flag (tempBanSorted (tempBanPush (peerIdOf 4) 30 lvCache)) flagYes := refl
+def koPushLowAt : Path Flag (tempBanSorted (tempBanPush (peerIdOf 4) 29 lvCache)) flagNo := refl
+def koInsertAt : Path Flag (tempBanSorted (insertCacheOf (tempBanInsert 3 (peerIdOf 1) 40 lvCache))) flagYes := refl
+def koRemoveUse : (fe : FlagElim) -> Path Flag (tempBanSorted (tempBanRemove (peerIdOf 2) lvCache)) flagYes :=
+  fun (fe : FlagElim) => tempBanLawRemoveOrder fe (peerIdOf 2) lvCache refl
+def koPushUse : (fe : FlagElim) -> Path Flag (tempBanSorted (tempBanPush (peerIdOf 4) 30 lvCache)) flagYes :=
+  fun (fe : FlagElim) => tempBanLawPushOrder fe (peerIdOf 4) 30 lvCache refl refl
+def koInsertUse : (fe : FlagElim) -> Path Flag (tempBanSorted (insertCacheOf (tempBanInsert 3 (peerIdOf 1) 40 lvCache))) flagYes :=
+  fun (fe : FlagElim) => tempBanLawInsertOrder fe 3 (peerIdOf 1) 40 lvCache refl refl
+-- Row probes of part 2d. koOrderOf: 10 if the cache lvBans w is sorted, + 1
+-- if the cache ys (the cache after the operation) is sorted. The order laws
+-- say that the value 10 does not occur. koCeilOf: 100 if lvBans w is sorted,
+-- + 10 if each insert tick of lvBans w is at or before the new tick, + 1 if
+-- ys is sorted. The laws of the push, of the insert and of the start say
+-- that the value 110 does not occur. The value 100 shows the limit.
+def koBothProbe : Nat -> Nat -> Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) (c : Nat) (d : Nat) =>
+  lawFlag (flagIf (natLe a b) (natLe c d) flagNo)
+def koCeilProbe : Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) => lawFlag (tempBanCeil n (lvBans w))
+def koFloorRemoveProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) (key : Nat) =>
+  natAddSat (flagIf (tempBanFloor n (lvBans w)) 10 0) (lawFlag (tempBanFloor n (tempBanRemove (peerIdOf key) (lvBans w))))
+def koCeilRemoveProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) (key : Nat) =>
+  natAddSat (flagIf (tempBanCeil n (lvBans w)) 10 0) (lawFlag (tempBanCeil n (tempBanRemove (peerIdOf key) (lvBans w))))
+-- koFloorPushProbe: 100 if n is at or before the new tick, + 10 for the
+-- floor before the push, + 1 for the floor after it.
+def koFloorPushProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (n : Nat) (tick : Nat) =>
+  natAddSat (flagIf (natLe n tick) 100 0) (natAddSat (flagIf (tempBanFloor n (lvBans w)) 10 0)
+    (lawFlag (tempBanFloor n (tempBanPush (peerIdOf 4) tick (lvBans w)))))
+def koOrderOf : Nat -> TempBans -> Nat := fun (w : Nat) (ys : TempBans) =>
+  natAddSat (flagIf (tempBanSorted (lvBans w)) 10 0) (lawFlag (tempBanSorted ys))
+def koCeilOf : Nat -> Nat -> TempBans -> Nat := fun (w : Nat) (tick : Nat) (ys : TempBans) =>
+  natAddSat (flagIf (tempBanSorted (lvBans w)) 100 0)
+    (natAddSat (flagIf (tempBanCeil tick (lvBans w)) 10 0) (lawFlag (tempBanSorted ys)))
+def koRemoveProbe : Nat -> Nat -> Nat := fun (w : Nat) (key : Nat) =>
+  koOrderOf w (tempBanRemove (peerIdOf key) (lvBans w))
+def koForgiveProbe : Nat -> Nat -> Nat := fun (w : Nat) (key : Nat) =>
+  koOrderOf w (tempBanForgive (pidCons (peerIdOf key) pidNil) (lvBans w))
+def koTrimProbe : Nat -> Nat -> Nat := fun (w : Nat) (cap : Nat) =>
+  koOrderOf w (insertCacheOf (tempBanTrim cap (lvBans w)))
+def koExpireProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) =>
+  koOrderOf w (tempBanExpire dur tick (lvBans w))
+def koPushProbe : Nat -> Nat -> Nat := fun (w : Nat) (tick : Nat) =>
+  koCeilOf w tick (tempBanPush (peerIdOf 4) tick (lvBans w))
+def koInsertProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (cap : Nat) (tick : Nat) =>
+  koCeilOf w tick (insertCacheOf (tempBanInsert cap (peerIdOf 4) tick (lvBans w)))
+def koState : Nat -> BanState := fun (w : Nat) => banStateOf (probeAll 0) (lvBans w) quNil
+def koStartProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (cap : Nat) (tick : Nat) =>
+  koCeilOf w tick (bsTempOf (banTemp cap tick (peerIdOf 4) (koState w)))
+def koBeatProbe : Nat -> Nat -> Nat -> Nat := fun (w : Nat) (dur : Nat) (tick : Nat) =>
+  koOrderOf w (bsTempOf (heartbeatTemp dur tick (koState w)))
+def koForgiveStateProbe : Nat -> Nat -> Nat := fun (w : Nat) (key : Nat) =>
+  koOrderOf w (bsTempOf (forgiveTemp (pidCons (peerIdOf key) pidNil) (koState w)))

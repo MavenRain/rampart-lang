@@ -1,0 +1,2 @@
+-- An insert tick that is not before an insert tick that is not due is not due (tempBanLawDueOrder). The insert tick 20 is not due at the duration 5 and the tick 14. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (natLe 10 20) flagYes -> Path Flag (tempBanIsExpired 5 14 10) flagNo -> Path Flag (tempBanIsExpired 5 14 20) flagYes := fun (p : Path Flag (natLe 10 20) flagYes) (q : Path Flag (tempBanIsExpired 5 14 10) flagNo) => refl

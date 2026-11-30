@@ -1,0 +1,19 @@
+-- The key test gives flagYes for inCommittee, as the committee update can reset the score of each key (netKeyTest, copied from test/law/retain.lang:18). refl at flagNo is refused at the end site (PATH_END).
+def netKeyTest : PeerId -> NetInput -> Flag :=
+  fun (j : PeerId) (e : NetInput) => elim (fun (t : NetInput) => Flag)
+    (fun (k : PeerId) (x : Penalty) => peerIdSame j k)
+    (fun (k : BlsPublicKey) (tr : PeerTier) => flagNo)
+    (fun (k : BlsPublicKey) (src : PermitSource) => flagNo)
+    (fun (a : Nat) (px : Nat) (k : Nat) => flagNo)
+    flagNo
+    (fun (ks : PeerIds) => flagNo)
+    (fun (ks : PeerIds) => flagNo)
+    (fun (xs : Exchange) => flagNo)
+    (fun (c : Nat) (k : PeerId) => peerIdSame j k)
+    (fun (c : Nat) => flagNo)
+    (fun (k : PeerId) (d : Endpoint) (x : AddrIp) => peerIdSame j k)
+    (fun (ks : PeerIds) => flagYes)
+    (fun (k : PeerId) => peerIdSame j k)
+    e
+def wrong : (j : PeerId) -> (ks : PeerIds) -> Path Flag (netKeyTest j (inCommittee ks)) flagNo :=
+  fun (j : PeerId) (ks : PeerIds) => refl

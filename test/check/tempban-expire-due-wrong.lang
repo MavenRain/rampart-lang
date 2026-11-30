@@ -1,0 +1,2 @@
+-- The scan drops an oldest entry that is due (tempBanLawExpireDue). The entry of the key 1 is due at the duration 5 and the tick 20. refl at the full cache is refused at the end site (PATH_END).
+def wrong : Path TempBans (tempBanExpire 5 20 (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil)))) (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil))) := refl

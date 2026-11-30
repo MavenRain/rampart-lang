@@ -1,0 +1,106 @@
+-- Eval rows for the slot limits (S7, section 13 rows 12, 14, 15, 16, 20,
+-- 34 and 35; test/eval/expect.txt). A kit file. An entry with no argument
+-- prints its value. slotCfg has the target 3, the peer limit 4, the dial
+-- limit 5, the temp-ban cap 100 and at most 2 addresses for each peer.
+-- These are small test values, not the config defaults.
+def slotCfg : SlotLimits := slotLimitsOf 3 4 5 100 2 100 100
+def slotPeer : ConnStatus -> Peer := fun (s : ConnStatus) => peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 0) histLoadOnly s ipNil flagNo
+def slotTable : PeerTable := ptCons (peerIdOf 1) (slotPeer connConnected) (ptCons (peerIdOf 2) (slotPeer connConnected) (ptCons (peerIdOf 3) (slotPeer connDialing) (ptCons (peerIdOf 4) (slotPeer (connDisconnected 0)) (ptCons (peerIdOf 5) (slotPeer connConnected) ptNil))))
+
+-- Row 12: slotTable has 3 connected peers and 1 dialing peer.
+def connectedCount : Nat := tableConnected slotTable
+def dialingCount : Nat := tableConnectedOrDialing slotTable
+def limitDialer : Nat -> Flag := fun (m : Nat) => peerLimitReached (slotLimitsOf 3 4 m 100 2 100 100) endDialer slotTable
+def limitListener : Nat -> Flag := fun (m : Nat) => peerLimitReached (slotLimitsOf 3 m 5 100 2 100 100) endListener slotTable
+def dropAt : Nat -> Nat -> Flag := fun (m : Nat) (pv : Nat) => limitDrop (slotLimitsOf 3 4 m 100 2 100 100) endDialer (natEq pv 1) slotTable
+def privOperator : Flag := peerPrivileged (policyFromBases (basesOf flagNo flagYes flagNo)) flagNo
+def privValidator : Flag := peerPrivileged (policyFromBases (basesOf flagNo flagNo flagYes)) flagNo
+def privBootstrap : Flag := peerPrivileged (policyFromBases (basesOf flagYes flagNo flagNo)) flagNo
+def privAdmitted : Flag := peerPrivileged (policyFromBases (basesOf flagNo flagNo flagNo)) flagYes
+
+-- Row 16: the reserve at the S6 constants (50 of 128), then a share of 3
+-- slots with at most 2 for each peer.
+def reserveAt : Nat -> Option Nat := fun (total : Nat) => map (fun (p : Params) => privilegedReserve p total) (paramsAt 1 1800 600)
+def reserveZero : Nat := privilegedReserve (paramsOf 1 128 0 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600) 128
+def shareDefault : Option PublicShare := map (fun (p : Params) => publicShareAt p 128 8) (paramsAt 1 1800 600)
+def shareCeilOne : Option PublicShare := map (fun (p : Params) => publicShareAt p 12 1) (paramsAt 1 1800 600)
+def shareSmall : PublicShare := publicShareOf 3 2 heldNil
+def shareOne : ShareOut := shareReserve 10 (peerIdOf 1) shareSmall
+def shareTwo : ShareOut := shareReserve 11 (peerIdOf 1) (shareStateOf shareOne)
+def shareAgain : ShareResult := shareResultOf (shareReserve 10 (peerIdOf 1) (shareStateOf shareTwo))
+def shareAgainLen : Nat := heldLen (shareHeldOf (shareStateOf (shareReserve 10 (peerIdOf 1) (shareStateOf shareTwo))))
+def sharePerPeer : ShareOut := shareReserve 12 (peerIdOf 1) (shareStateOf shareTwo)
+def shareThree : ShareOut := shareReserve 12 (peerIdOf 2) (shareStateOf shareTwo)
+def shareAtCap : ShareResult := shareResultOf (shareReserve 13 (peerIdOf 3) (shareStateOf shareThree))
+def shareAtCapFirst : ShareResult := shareResultOf (shareReserve 13 (peerIdOf 1) (shareStateOf shareThree))
+def shareAtCapKnown : ShareResult := shareResultOf (shareReserve 11 (peerIdOf 9) (shareStateOf shareThree))
+def shareFreed : PublicShare := shareRelease 10 (shareStateOf shareThree)
+def shareFreedBy : Nat := heldBy (peerIdOf 1) (shareHeldOf shareFreed)
+def shareFreeNone : Nat := heldLen (shareHeldOf (shareRelease 99 (shareStateOf shareThree)))
+def shareAfterFree : ShareResult := shareResultOf (shareReserve 13 (peerIdOf 3) shareFreed)
+
+-- Row 20: a pool with 1 public permit and 1 permit in each reserve.
+def poolBase : ReservedPool := reservedPoolOf 1 1 rsvNil
+def poolC1 : PoolOut := poolTryAcquire (blsKeyOf 5) tierCommittee poolBase
+def poolC2 : PoolOut := poolTryAcquire (blsKeyOf 5) tierCommittee (poolStateOf poolC1)
+def poolC3 : PermitSource := poolPermitOf (poolTryAcquire (blsKeyOf 5) tierCommittee (poolStateOf poolC2))
+def poolOther : PermitSource := poolPermitOf (poolTryAcquire (blsKeyOf 6) tierCommittee (poolStateOf poolC2))
+def poolPublic : PoolOut := poolTryAcquire (blsKeyOf 7) tierPublic poolBase
+def poolPublicNone : PoolOut := poolTryAcquire (blsKeyOf 7) tierPublic (poolStateOf poolPublic)
+def poolReserveKept : PermitSource := poolPermitOf (poolTryAcquire (blsKeyOf 5) tierCommittee (poolStateOf poolPublic))
+def poolBack : ReservedPool := poolRelease (blsKeyOf 5) permitReserve (poolStateOf poolC2)
+def poolBackPublic : ReservedPool := poolRelease (blsKeyOf 5) permitPublic (poolStateOf poolC2)
+def poolBackNone : ReservedPool := poolRelease (blsKeyOf 5) permitNone (poolStateOf poolC2)
+def poolZero : PoolOut := poolTryAcquire (blsKeyOf 5) tierCommittee (reservedPoolOf 1 0 rsvNil)
+
+-- Row 34: source 0 is no source, source 1 has no resolved key, a larger
+-- source has that key. Topic 0 has no entry, topic 1 is open, a larger
+-- topic has the key list 5, 6.
+def topicKeys : BlsKeys := bkCons (blsKeyOf 5) (bkCons (blsKeyOf 6) bkNil)
+def srcAt : Nat -> GossipSource := fun (n : Nat) => flagIf (natEq n 0) srcNone (flagIf (natEq n 1) srcUnresolved (srcKey (blsKeyOf n)))
+def topicAt : Nat -> TopicAuth := fun (n : Nat) => flagIf (natEq n 0) topicAbsent (flagIf (natEq n 1) topicOpen (topicRestricted topicKeys))
+def gossipAt : Nat -> Nat -> Flag := fun (s : Nat) (n : Nat) => gossipAuthorized (srcAt s) (topicAt n)
+
+-- Row 35: at most 4 connections, 2 for each peer, 2 for each address, 3
+-- for each prefix and 2 addresses. admitAt a px k o gives the result only.
+def srcLimits : SourceLimits := sourceLimitsOf 4 2 2 3 2
+def occEmpty : Occupancy := occupancyOf 0 kcNil kcNil kcNil
+def occA : AdmitOut := budgetAcquire srcLimits 10 1 7 occEmpty
+def occB : AdmitOut := budgetAcquire srcLimits 10 1 7 (admitStateOf occA)
+def occPeerFull : AdmitOut := budgetAcquire srcLimits 11 1 7 (admitStateOf occB)
+def occAddressFull : AdmitResult := admitResultOf (budgetAcquire srcLimits 10 1 8 (admitStateOf occB))
+def occC : AdmitOut := budgetAcquire srcLimits 11 1 8 (admitStateOf occB)
+def occPrefixFull : AdmitResult := admitResultOf (budgetAcquire srcLimits 11 1 9 (admitStateOf occC))
+def occSourcesFull : AdmitResult := admitResultOf (budgetAcquire srcLimits 12 2 9 (admitStateOf occC))
+def occD : AdmitOut := budgetAcquire srcLimits 11 2 9 (admitStateOf occC)
+def occProcessFull : AdmitResult := admitResultOf (budgetAcquire srcLimits 11 2 9 (admitStateOf occD))
+def occProcessFirst : AdmitResult := admitResultOf (budgetAcquire srcLimits 10 1 7 (admitStateOf occD))
+
+-- Rows 14 and 15: adA has one address at the IP key 3. adNo has no IP
+-- address. adB has an address with no IP and an address at the IP key 7.
+-- adLong has 3 addresses. bannedIp3 has 2 banned peers at the IP key 3.
+-- cfgOne has the target 1, so the discovery cap is 2.
+def adA : Addrs := adCons (multiaddrOf 1) (addrIp (ipAddrOf 3)) adNil
+def adNo : Addrs := adCons (multiaddrOf 2) addrNoIp adNil
+def adB : Addrs := adCons (multiaddrOf 4) addrNoIp (adCons (multiaddrOf 5) (addrIp (ipAddrOf 7)) adNil)
+def adLong : Addrs := adCons (multiaddrOf 6) (addrIp (ipAddrOf 9)) adB
+def bannedNone : BannedPeers := bannedPeersOf 0 icNil
+def bannedIp3 : BannedPeers := bannedAdd (ipCons (ipAddrOf 3) ipNil) (bannedAdd (ipCons (ipAddrOf 3) ipNil) bannedNone)
+def validA : Flag := addrsValidUnbanned bannedNone adA
+def validNoIp : Flag := addrsValidUnbanned bannedNone adNo
+def validBanned : Flag := addrsValidUnbanned bannedIp3 adA
+def validB : Flag := addrsValidUnbanned bannedIp3 adB
+def validEmpty : Flag := addrsValidUnbanned bannedNone adNil
+def eligibleAt : Nat -> Nat -> Nat -> Flag := fun (k : Nat) (dial : Nat) (scope : Nat) => exchangeEligible slotCfg (peerIdOf 1) bannedNone (peerIdOf k) adA (natEq dial 1) (natEq scope 1)
+def eligibleLong : Flag := exchangeEligible slotCfg (peerIdOf 1) bannedNone (peerIdOf 2) adLong flagYes flagYes
+def eligibleBanned : Flag := exchangeEligible slotCfg (peerIdOf 1) bannedIp3 (peerIdOf 2) adA flagYes flagYes
+def cfgOne : SlotLimits := slotLimitsOf 1 4 5 100 2 100 100
+def exList : Exchange := exCons (peerIdOf 1) adA flagYes flagYes (exCons (peerIdOf 2) adA flagYes flagYes (exCons (peerIdOf 3) adNo flagYes flagYes (exCons (peerIdOf 4) adB flagYes flagYes (exCons (peerIdOf 5) adA flagYes flagYes exNil))))
+def exFits : Option Flag := map (fun (p : Params) => exchangeFits p exList) (paramsAt 1 1800 600)
+def exFilled : Discovery := processPeerExchange cfgOne (peerIdOf 1) bannedNone exList dsNil
+def exFilledLen : Nat := discoveryLen exFilled
+def exAtCap : Nat := discoveryLen (processPeerExchange cfgOne (peerIdOf 1) bannedNone exList exFilled)
+def exOneSlot : Discovery := processPeerExchange cfgOne (peerIdOf 1) bannedNone exList (dsCons (peerIdOf 9) adNo dsNil)
+def exKnownKey : Discovery := processPeerExchange cfgOne (peerIdOf 1) bannedNone exList (dsCons (peerIdOf 2) adNo dsNil)
+def exAllEligible : Nat := discoveryLen (processPeerExchange slotCfg (peerIdOf 1) bannedNone exList dsNil)
+def discMax : Nat -> Nat := fun (target : Nat) => maxDiscoveryPeers (slotLimitsOf target 39 42 100 2 100 100)

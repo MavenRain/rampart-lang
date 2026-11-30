@@ -1,0 +1,3 @@
+-- After tempBanPush the key is in the cache (tempBanLawPushHas). refl at flagNo is refused at the end site
+-- (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 4) (tempBanPush (peerIdOf 4) 7 (tbCons (peerIdOf 1) 5 tbNil))) flagNo := refl

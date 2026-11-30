@@ -1,0 +1,2 @@
+-- The forgive step keeps a key that is not in the list (tempBanLawForgiveKeeps). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 2) (tempBanForgive (pidCons (peerIdOf 1) pidNil) (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)))) flagNo := refl

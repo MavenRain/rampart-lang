@@ -1,0 +1,3 @@
+-- The heartbeat scan does not lose a key (tempBanLawExpireKeeps). At the tick 15 the entry of the key 1 leaves
+-- and the key 2 stays in the cache, and refl at flagNo is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 2) (tempBanExpire 10 15 (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)))) flagNo := refl

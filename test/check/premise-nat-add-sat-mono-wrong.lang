@@ -1,0 +1,2 @@
+-- The premise NatAddSatMono at 3, 5 and 7: natLe 10 12 is flagYes. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (natLe 3 5) flagYes -> Path Flag (natLe (natAddSat 3 7) (natAddSat 5 7)) flagNo := fun (p : Path Flag (natLe 3 5) flagYes) => refl

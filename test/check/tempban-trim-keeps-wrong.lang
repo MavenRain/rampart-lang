@@ -1,0 +1,2 @@
+-- The trim keeps a key that is not the entry that left (tempBanLawTrimKeeps). The key 1 leaves at the cap 2. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 2) (insertCacheOf (tempBanTrim 2 (tempBanPush (peerIdOf 4) 7 (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)))))) flagNo := refl

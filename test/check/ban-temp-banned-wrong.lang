@@ -1,0 +1,2 @@
+-- A key of the cache is banned (banLawTempBanned). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : (c : ScoreParams) -> (a : AllPeers) -> Path Flag (isBanned c (peerIdOf 1) (banStateOf a (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)) quNil)) flagNo := fun (c : ScoreParams) (a : AllPeers) => refl

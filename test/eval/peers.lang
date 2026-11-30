@@ -1,0 +1,217 @@
+-- Eval rows for the peer table, the ban flow and the temp-ban cache (S7,
+-- test/eval/expect.txt). A kit file. An entry with no argument prints its
+-- value. peersCfg is the default score config at 1 tick for each second
+-- and the scale 1,000,000. The addresses ipA, ipB, ipC have the keys 3, 7,
+-- 9. The peers keyP, keyQ, keyR have the keys 1, 2, 3.
+def peersCfg : Option ScoreParams := scoreParamsDefault 1 1000000
+def repBan : Option Reputation := map (fun (c : ScoreParams) => scoreReputation c (scoreOf (sgnMinus 50000000) (sgnMinus 50000000) 0)) peersCfg
+def repDisc : Option Reputation := map (fun (c : ScoreParams) => scoreReputation c (scoreOf (sgnMinus 20000000) (sgnMinus 20000000) 0)) peersCfg
+def repTrust : Option Reputation := map (fun (c : ScoreParams) => scoreReputation c (scoreOf (sgnMinus 19999999) (sgnMinus 19999999) 0)) peersCfg
+def repEq : Flag := reputationEq repDisconnected repDisconnected
+def repNe : Flag := reputationEq repBanned repDisconnected
+def policyOp : PeerPolicy := policyFromBases (basesOf flagNo flagYes flagNo)
+def policyNone : PeerPolicy := policyFromBases (basesOf flagNo flagNo flagNo)
+def policyBootVal : PeerPolicy := policyFromBases (basesOf flagYes flagNo flagYes)
+def ipA : IpAddr := ipAddrOf 3
+def ipB : IpAddr := ipAddrOf 7
+def ipC : IpAddr := ipAddrOf 9
+def ipsAB : IpList := ipCons ipA (ipCons ipB ipNil)
+def memberYes : Flag := ipMember ipB ipsAB
+def memberNo : Flag := ipMember ipC ipsAB
+def connYes : Flag := connIsConnectedOrDialing connDialing
+def connNo : Flag := connIsConnectedOrDialing (connDisconnecting flagYes)
+
+-- The banned counts (rows 9 and 10). bannedOne has one banned peer at ipA
+-- and ipB. bannedTwo has a second banned peer at ipA.
+def bannedEmpty : BannedPeers := bannedPeersOf 0 icNil
+def bannedOne : BannedPeers := bannedAdd ipsAB bannedEmpty
+def bannedTwo : BannedPeers := bannedAdd (ipCons ipA ipNil) bannedOne
+def bannedThree : BannedPeers := bannedAdd (ipCons ipA ipNil) bannedTwo
+def ipBannedAtTwo : Flag := ipBanned ipA bannedTwo
+def ipBannedAtOne : Flag := ipBanned ipA bannedOne
+def ipBannedOther : Flag := ipBanned ipB bannedTwo
+def ipBannedMiss : Flag := ipBanned ipC bannedTwo
+def newToBan : IpList := ipsNewToBan (ipCons ipA (ipCons ipB (ipCons ipC ipNil))) bannedTwo
+def anyBannedYes : Flag := ipsAnyBanned ipsAB bannedTwo
+def anyBannedNo : Flag := ipsAnyBanned ipsAB bannedOne
+def removeTwo : BannedPeers := bannedRemove ipsAB bannedTwo
+def freedTwo : IpList := bannedFreedIps ipsAB bannedTwo
+def freedThree : IpList := bannedFreedIps (ipCons ipA ipNil) bannedThree
+def freedMiss : IpList := bannedFreedIps (ipCons ipC ipNil) bannedTwo
+def removeFloor : BannedPeers := bannedRemove ipNil bannedEmpty
+
+-- The peer table. peerAt gives a peer with the score 0, the addresses ipA
+-- and ipB, and the given status. peerBare has no address.
+def keyP : PeerId := peerIdOf 1
+def keyQ : PeerId := peerIdOf 2
+def keyR : PeerId := peerIdOf 3
+def peerAt : ConnStatus -> Peer := fun (st : ConnStatus) => peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 0) histLoadOnly st ipsAB flagNo
+def peerBare : ConnStatus -> Peer := fun (st : ConnStatus) => peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 0) histLoadOnly st ipNil flagNo
+def tableTwo : PeerTable := ptCons keyP (peerAt connUnknown) (ptCons keyQ (peerAt connConnected) ptNil)
+def statusAt : PeerId -> PeerTable -> Option ConnStatus := fun (k : PeerId) (xs : PeerTable) => map (fun (v : Peer) => peerStatusOf v) (tableGet k xs)
+def tableHit : Option ConnStatus := statusAt keyQ tableTwo
+def tableMiss : Option ConnStatus := statusAt keyR tableTwo
+def tablePutOld : Option ConnStatus := statusAt keyP (tablePut keyP (peerAt connDialing) tableTwo)
+def tablePutKeep : Option ConnStatus := statusAt keyQ (tablePut keyP (peerAt connDialing) tableTwo)
+def tablePutNew : Option ConnStatus := statusAt keyR (tablePut keyR (peerAt connDialing) tableTwo)
+def tablePutOrder : PeerTable := tablePut keyQ (peerBare connDialing) (ptCons keyP (peerBare connUnknown) ptNil)
+
+-- The table steps on the peer keyP at the tick 50. Before each step the
+-- banned counts have one banned peer at ipA and the disconnected count is
+-- 5. outStatus, outTotal and outDisc give the status of keyP, the banned
+-- total and the disconnected count after the step.
+def bannedBase : BannedPeers := bannedAdd (ipCons ipA ipNil) bannedEmpty
+def peersAt : ConnStatus -> AllPeers := fun (st : ConnStatus) => allPeersOf (ptCons keyP (peerAt st) ptNil) bannedBase 5
+def outStatus : StepOut -> Option ConnStatus := fun (o : StepOut) => statusAt keyP (apTableOf (stepPeersOf o))
+def outTotal : StepOut -> Nat := fun (o : StepOut) => bannedTotalOf (apBannedOf (stepPeersOf o))
+def outDisc : StepOut -> Nat := fun (o : StepOut) => apDisconnectedOf (stepPeersOf o)
+def banFrom : ConnStatus -> StepOut := fun (st : ConnStatus) => toBannedStep 50 keyP (peerAt st) (peersAt st)
+def discingFrom : Flag -> ConnStatus -> StepOut := fun (b : Flag) (st : ConnStatus) => toDisconnectingAt b keyP (peerAt st) (peersAt st)
+def discFrom : ConnStatus -> StepOut := fun (st : ConnStatus) => toDisconnectedAt 50 keyP (peerAt st) (peersAt st)
+def banUnknownAct : PeerAction := stepActionOf (banFrom connUnknown)
+def banUnknownStatus : Option ConnStatus := outStatus (banFrom connUnknown)
+def banUnknownTotal : Nat := outTotal (banFrom connUnknown)
+def banUnknownDisc : Nat := outDisc (banFrom connUnknown)
+def banDiscAct : PeerAction := stepActionOf (banFrom (connDisconnected 9))
+def banDiscStatus : Option ConnStatus := outStatus (banFrom (connDisconnected 9))
+def banDiscTotal : Nat := outTotal (banFrom (connDisconnected 9))
+def banDiscDisc : Nat := outDisc (banFrom (connDisconnected 9))
+def banBannedAct : PeerAction := stepActionOf (banFrom (connBanned 9))
+def banBannedStatus : Option ConnStatus := outStatus (banFrom (connBanned 9))
+def banBannedTotal : Nat := outTotal (banFrom (connBanned 9))
+def banDiscingAct : PeerAction := stepActionOf (banFrom (connDisconnecting flagNo))
+def banDiscingStatus : Option ConnStatus := outStatus (banFrom (connDisconnecting flagNo))
+def banConnAct : PeerAction := stepActionOf (banFrom connConnected)
+def banConnStatus : Option ConnStatus := outStatus (banFrom connConnected)
+def banConnTotal : Nat := outTotal (banFrom connConnected)
+def banDialAct : PeerAction := stepActionOf (banFrom connDialing)
+def discingConnBanAct : PeerAction := stepActionOf (discingFrom flagYes connConnected)
+def discingConnPxAct : PeerAction := stepActionOf (discingFrom flagNo connConnected)
+def discingConnPxStatus : Option ConnStatus := outStatus (discingFrom flagNo connConnected)
+def discingDialPxAct : PeerAction := stepActionOf (discingFrom flagNo connDialing)
+def discingDiscAct : PeerAction := stepActionOf (discingFrom flagYes (connDisconnected 9))
+def discingDiscStatus : Option ConnStatus := outStatus (discingFrom flagYes (connDisconnected 9))
+def discingDiscDisc : Nat := outDisc (discingFrom flagYes (connDisconnected 9))
+def discingBannedAct : PeerAction := stepActionOf (discingFrom flagNo (connBanned 9))
+def discingBannedStatus : Option ConnStatus := outStatus (discingFrom flagNo (connBanned 9))
+def discingBannedTotal : Nat := outTotal (discingFrom flagNo (connBanned 9))
+def discingUnknownAct : PeerAction := stepActionOf (discingFrom flagYes connUnknown)
+def discingUnknownDisc : Nat := outDisc (discingFrom flagYes connUnknown)
+def discConnAct : PeerAction := stepActionOf (discFrom connConnected)
+def discConnStatus : Option ConnStatus := outStatus (discFrom connConnected)
+def discConnDisc : Nat := outDisc (discFrom connConnected)
+def discUnknownDisc : Nat := outDisc (discFrom connUnknown)
+def discDiscingBanAct : PeerAction := stepActionOf (discFrom (connDisconnecting flagYes))
+def discDiscingBanStatus : Option ConnStatus := outStatus (discFrom (connDisconnecting flagYes))
+def discDiscingBanTotal : Nat := outTotal (discFrom (connDisconnecting flagYes))
+def discDiscingBanDisc : Nat := outDisc (discFrom (connDisconnecting flagYes))
+def discDiscingPxStatus : Option ConnStatus := outStatus (discFrom (connDisconnecting flagNo))
+def discDiscingPxDisc : Nat := outDisc (discFrom (connDisconnecting flagNo))
+def discBannedStatus : Option ConnStatus := outStatus (discFrom (connBanned 9))
+def discBannedDisc : Nat := outDisc (discFrom (connBanned 9))
+def discDiscStatus : Option ConnStatus := outStatus (discFrom (connDisconnected 9))
+def discDiscDisc : Nat := outDisc (discFrom (connDisconnected 9))
+
+-- The temp-ban cache (row 11) with the cap 2, and the forgive step (row
+-- 8). tbTwo has keyP from the tick 10 and keyQ from the tick 20.
+def tbOne : TempBans := insertCacheOf (tempBanInsert 2 keyP 10 tbNil)
+def tbTwo : TempBans := insertCacheOf (tempBanInsert 2 keyQ 20 tbOne)
+def tbThirdCache : TempBans := insertCacheOf (tempBanInsert 2 keyR 30 tbTwo)
+def tbThirdEvicted : Evicted := insertEvictedOf (tempBanInsert 2 keyR 30 tbTwo)
+def tbKnownCache : TempBans := insertCacheOf (tempBanInsert 2 keyP 30 tbTwo)
+def tbKnownEvicted : Evicted := insertEvictedOf (tempBanInsert 2 keyP 30 tbTwo)
+def tbCapZeroCache : TempBans := insertCacheOf (tempBanInsert 0 keyQ 20 tbOne)
+def tbCapZeroEvicted : Evicted := insertEvictedOf (tempBanInsert 0 keyQ 20 tbOne)
+def tbHasYes : Flag := tempBanHas keyP tbTwo
+def tbHasNo : Flag := tempBanHas keyR tbTwo
+def tbRemove : TempBans := tempBanRemove keyP tbTwo
+def tbExpire : TempBans := tempBanExpire 15 25 tbTwo
+def tbExpired : TempBans := tempBanExpired 15 25 tbTwo
+def tbExpireEdge : TempBans := tempBanExpire 15 24 tbTwo
+def tbOutOfOrder : TempBans := tbCons keyP 20 (tbCons keyQ 10 tbNil)
+def tbExpireStop : TempBans := tempBanExpire 15 25 tbOutOfOrder
+def tbExpiredStop : TempBans := tempBanExpired 15 25 tbOutOfOrder
+def tbForgive : TempBans := tempBanForgive (pidCons keyP (pidCons keyR pidNil)) tbTwo
+
+-- The event queue. The head is the newest event.
+def quThree : EventQueue := quCons (evUnbanned keyP) (quCons (evDisconnect keyP) (quCons (evUnbanned keyQ) quNil))
+def quBan : EventQueue := queueBan keyP quThree
+def quExpired : EventQueue := expiredEvents tbTwo
+def quAppend : EventQueue := queueAppend (expiredEvents tbTwo) (quCons (evBanned keyR) quNil)
+
+-- The step to Banned with the ensure step, and row 7. peersBase gives the
+-- Params at 1 tick for each second. peerScored gives a peer with the given
+-- score and the addresses ipA and ipB. The score -19,999,999 is Trusted,
+-- and one Mild penalty makes it Disconnected. Each penalty row uses the
+-- policy with no trust basis and the tick 50.
+def peersBase : Option Params := paramsAt 1 1800 600
+def peerScored : Signed -> ConnStatus -> Peer := fun (m : Signed) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipsAB flagNo
+def peersWith : Peer -> AllPeers := fun (v : Peer) => allPeersOf (ptCons keyP v ptNil) bannedBase 5
+def repOf : Option Peer -> Option Reputation := fun (ov : Option Peer) => bind ov (fun (v : Peer) => map (fun (c : ScoreParams) => peerReputation c v) peersCfg)
+def ensured : Peer -> Option Peer := fun (v : Peer) => bind peersBase (fun (p : Params) => map (fun (c : ScoreParams) => peerEnsureBanned p c v) peersCfg)
+def ensureRep : Option Reputation := repOf (ensured (peerAt connUnknown))
+def ensureHist : Option PenaltyHistory := map (fun (v : Peer) => peerHistoryOf v) (ensured (peerAt connUnknown))
+def ensureKeep : Option Signed := map (fun (v : Peer) => telcoinScoreOf (peerScoreOf v)) (ensured (peerScored (sgnMinus 50000000) connUnknown))
+def banAt : Peer -> Option StepOut := fun (v : Peer) => bind peersBase (fun (p : Params) => map (fun (c : ScoreParams) => toBannedAt p c 50 keyP v (peersWith v)) peersCfg)
+def outPeer : Option StepOut -> Option Peer := fun (oo : Option StepOut) => bind oo (fun (o : StepOut) => tableGet keyP (apTableOf (stepPeersOf o)))
+def outAct : Option StepOut -> Option PeerAction := fun (oo : Option StepOut) => map (fun (o : StepOut) => stepActionOf o) oo
+def outPeerStatus : Option StepOut -> Option ConnStatus := fun (oo : Option StepOut) => map (fun (v : Peer) => peerStatusOf v) (outPeer oo)
+def banAtAct : Option PeerAction := outAct (banAt (peerAt connUnknown))
+def banAtStatus : Option ConnStatus := outPeerStatus (banAt (peerAt connUnknown))
+def banAtRep : Option Reputation := repOf (outPeer (banAt (peerAt connUnknown)))
+def banAtBannedRep : Option Reputation := repOf (outPeer (banAt (peerAt (connBanned 9))))
+def banAtBannedStatus : Option ConnStatus := outPeerStatus (banAt (peerAt (connBanned 9)))
+def banAtConnRep : Option Reputation := repOf (outPeer (banAt (peerAt connConnected)))
+def penaltyOn : Penalty -> PeerId -> Peer -> Option StepOut := fun (x : Penalty) (k : PeerId) (v : Peer) => bind peersBase (fun (p : Params) => map (fun (c : ScoreParams) => processPenalty p c policyNone x 50 k (peersWith v)) peersCfg)
+def edgeScore : Signed := sgnMinus 19999999
+def penFatalConnAct : Option PeerAction := outAct (penaltyOn penFatal keyP (peerAt connConnected))
+def penFatalConnStatus : Option ConnStatus := outPeerStatus (penaltyOn penFatal keyP (peerAt connConnected))
+def penFatalConnRep : Option Reputation := repOf (outPeer (penaltyOn penFatal keyP (peerAt connConnected)))
+def penFatalUnknownAct : Option PeerAction := outAct (penaltyOn penFatal keyP (peerAt connUnknown))
+def penFatalUnknownStatus : Option ConnStatus := outPeerStatus (penaltyOn penFatal keyP (peerAt connUnknown))
+def penFatalUnknownTotal : Option Nat := map (fun (o : StepOut) => outTotal o) (penaltyOn penFatal keyP (peerAt connUnknown))
+def penMildSameAct : Option PeerAction := outAct (penaltyOn penMild keyP (peerAt connConnected))
+def penMildSameStatus : Option ConnStatus := outPeerStatus (penaltyOn penMild keyP (peerAt connConnected))
+def penMildSameHist : Option PenaltyHistory := map (fun (v : Peer) => peerHistoryOf v) (outPeer (penaltyOn penMild keyP (peerAt connConnected)))
+def penMildDiscConnAct : Option PeerAction := outAct (penaltyOn penMild keyP (peerScored edgeScore connConnected))
+def penMildDiscConnStatus : Option ConnStatus := outPeerStatus (penaltyOn penMild keyP (peerScored edgeScore connConnected))
+def penMildDiscUnknownAct : Option PeerAction := outAct (penaltyOn penMild keyP (peerScored edgeScore connUnknown))
+def penMildDiscUnknownStatus : Option ConnStatus := outPeerStatus (penaltyOn penMild keyP (peerScored edgeScore connUnknown))
+def penMildDiscUnknownDisc : Option Nat := map (fun (o : StepOut) => outDisc o) (penaltyOn penMild keyP (peerScored edgeScore connUnknown))
+def penAbsentAct : Option PeerAction := outAct (penaltyOn penFatal keyR (peerAt connConnected))
+def penAbsentStatus : Option ConnStatus := outPeerStatus (penaltyOn penFatal keyR (peerAt connConnected))
+def penAbsentRep : Option Reputation := repOf (outPeer (penaltyOn penFatal keyR (peerAt connConnected)))
+
+-- The manager state: apply_peer_action, "is banned", the report path, the
+-- heartbeat and row 8. The cap of the temp-ban cache is 2. bsFull has a
+-- full cache and a queued Unbanned event of keyR.
+def bsEmpty : BanState := banStateOf (peersAt connConnected) tbNil quNil
+def bsFull : BanState := banStateOf (peersAt connConnected) tbTwo (quCons (evUnbanned keyR) quNil)
+def actBanTemp : TempBans := bsTempOf (applyAction 2 50 keyP (actBan ipNil) bsEmpty)
+def actBanEvents : EventQueue := bsEventsOf (applyAction 2 50 keyP (actBan ipNil) bsEmpty)
+def actDiscTemp : TempBans := bsTempOf (applyAction 2 50 keyP actDisconnect bsEmpty)
+def actDiscEvents : EventQueue := bsEventsOf (applyAction 2 50 keyP actDisconnect bsEmpty)
+def actPxEvents : EventQueue := bsEventsOf (applyAction 2 50 keyP actDisconnectPx bsEmpty)
+def actUnbanTemp : TempBans := bsTempOf (applyAction 2 50 keyP (actUnban ipNil) bsEmpty)
+def actUnbanEvents : EventQueue := bsEventsOf (applyAction 2 50 keyP (actUnban ipNil) bsEmpty)
+def actNoneTemp : TempBans := bsTempOf (applyAction 2 50 keyP actNone bsEmpty)
+def actNoneEvents : EventQueue := bsEventsOf (applyAction 2 50 keyP actNone bsEmpty)
+def actBanFullTemp : TempBans := bsTempOf (applyAction 2 50 keyR (actBan ipNil) bsFull)
+def actBanFullEvents : EventQueue := bsEventsOf (applyAction 2 50 keyR (actBan ipNil) bsFull)
+def bannedIn : PeerId -> BanState -> Option Flag := fun (k : PeerId) (s : BanState) => map (fun (c : ScoreParams) => isBanned c k s) peersCfg
+def isBannedTemp : Option Flag := bannedIn keyP (banStateOf (peersAt connConnected) tbOne quNil)
+def isBannedRep : Option Flag := bannedIn keyP (banStateOf (peersWith (peerScored (sgnMinus 50000000) connConnected)) tbNil quNil)
+def isBannedIp : Option Flag := bannedIn keyP (banStateOf (allPeersOf (ptCons keyP (peerAt connConnected) ptNil) bannedTwo 5) tbNil quNil)
+def isBannedNo : Option Flag := bannedIn keyP bsEmpty
+def isBannedAbsent : Option Flag := bannedIn keyR bsEmpty
+def reportOn : PeerId -> PeerId -> Option BanState := fun (localId : PeerId) (k : PeerId) => bind peersBase (fun (p : Params) => map (fun (c : ScoreParams) => reportPenalty p c policyNone penFatal 2 50 localId k bsEmpty) peersCfg)
+def reportTemp : Option TempBans := map (fun (s : BanState) => bsTempOf s) (reportOn keyR keyP)
+def reportEvents : Option EventQueue := map (fun (s : BanState) => bsEventsOf s) (reportOn keyR keyP)
+def reportStatus : Option ConnStatus := bind (reportOn keyR keyP) (fun (s : BanState) => statusAt keyP (apTableOf (bsPeersOf s)))
+def reportLocalEvents : Option EventQueue := map (fun (s : BanState) => bsEventsOf s) (reportOn keyP keyP)
+def reportLocalStatus : Option ConnStatus := bind (reportOn keyP keyP) (fun (s : BanState) => statusAt keyP (apTableOf (bsPeersOf s)))
+def heartbeatIn : BanState := heartbeatTemp 15 25 (banStateOf (peersAt connConnected) tbTwo (quCons (evBanned keyR) quNil))
+def heartbeatCache : TempBans := bsTempOf heartbeatIn
+def heartbeatEvents : EventQueue := bsEventsOf heartbeatIn
+def forgiveCache : TempBans := bsTempOf (forgiveTemp (pidCons keyP pidNil) bsFull)
+def forgiveEvents : EventQueue := bsEventsOf (forgiveTemp (pidCons keyP pidNil) bsFull)

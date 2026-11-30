@@ -1,0 +1,2 @@
+-- If the two flags together are flagYes, the first flag is flagYes (flagLawBothLeft). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (flagIf (natLe 3 4) (natLe 4 5) flagNo) flagYes -> Path Flag (natLe 3 4) flagNo := fun (p : Path Flag (flagIf (natLe 3 4) (natLe 4 5) flagNo) flagYes) => refl

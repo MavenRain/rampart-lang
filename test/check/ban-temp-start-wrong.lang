@@ -1,0 +1,2 @@
+-- After banTemp the key is in the cache (banLawTempStart). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : (a : AllPeers) -> Path Flag (tempBanHas (peerIdOf 4) (bsTempOf (banTemp 3 7 (peerIdOf 4) (banStateOf a (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)) quNil)))) flagNo := fun (a : AllPeers) => refl

@@ -21,6 +21,16 @@ void *arena_alloc(Arena *arena, size_t size);
 char *arena_strndup(Arena *arena, const char *text, size_t len);
 void arena_release(Arena *arena);
 
+/* A mark of the arena fill, and a release of each block made after it
+   (F1: the conv scope of the checker). A released part is zero again. */
+typedef struct {
+  ArenaChunk *head;
+  size_t used;
+  size_t used_bytes;
+} ArenaMark;
+ArenaMark arena_mark(const Arena *arena);
+void arena_release_to(Arena *arena, ArenaMark mark);
+
 /* The first failure wins. Later failures do not overwrite it. */
 typedef struct {
   int set;

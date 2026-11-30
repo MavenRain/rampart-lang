@@ -1,0 +1,2 @@
+-- The forgive step keeps a key that is not in its list (banLawTempForgive). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : (a : AllPeers) -> Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (forgiveTemp (pidCons (peerIdOf 1) pidNil) (banStateOf a (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)) quNil)))) flagNo := fun (a : AllPeers) => refl

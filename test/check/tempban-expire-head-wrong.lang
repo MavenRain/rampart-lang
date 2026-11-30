@@ -1,0 +1,3 @@
+-- The heartbeat scan keeps the full cache if the oldest entry stays (tempBanLawExpireHead). The entry of this
+-- cache stays at the tick 14, and refl at the empty cache is refused at the end site (PATH_END).
+def wrong : Path TempBans (tempBanExpire 10 14 (tbCons (peerIdOf 1) 5 tbNil)) tbNil := refl

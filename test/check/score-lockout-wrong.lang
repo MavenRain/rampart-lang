@@ -1,0 +1,2 @@
+-- A score in the lockout keeps its last update (scoreLawLockout). The last update stays 9 at the tick 5. refl at a different value is refused at the end site (PATH_END).
+def wrong : (p : Params) -> (c : ScoreParams) -> Path Nat (lastUpdatedOf (scoreUpdateAt p c decaySlow 5 (scoreOf (sgnPlus 5) (sgnPlus 5) 9))) 5 := fun (p : Params) (c : ScoreParams) => refl

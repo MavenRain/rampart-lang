@@ -435,3 +435,2125 @@ def paramsAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Optio
           maxConcurrentEpochStreams committeeReservedSyncStreams maxBatchDigestsPerRequest
           maxSyncRequestFrameSize gossipMaxTransmitSize kadMaxStoredRecords futureSkewSecs
           rate banTicks reconnectTicks)))
+
+-- The peer score (S7): rows 1 to 6. Each cite is telcoin-network at
+-- 6167184c0 (PLAN section 13).
+-- Flag and Nat helpers (R0: each def is total). flagSum gives a Flag in
+-- the form of the carrier equality defs: inl unit is yes, inr unit is no.
+-- natAddSat and natMulSat stay at natTop when the result is past the Nat
+-- range. natHalveUp is m - floor(m / 2), which is m / 2 rounded up.
+def flagSum : Flag -> Sum Unit Unit := fun (f : Flag) => flagIf f (inl unit) (inr unit)
+def natTop : Nat := 18446744073709551615
+def natMin : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => flagIf (natLe a b) a b
+def natAddSat : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => option natTop (fun (s : Nat) => s) (natAdd a b)
+def natMulSat : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => option natTop (fun (s : Nat) => s) (wideNarrow (wideMul a b))
+def natHalveDown : Nat -> Nat := fun (m : Nat) => option 0 (fun (two : NonZero Nat) => natDiv m two) (nonZero 2)
+def natHalveUp : Nat -> Nat := fun (m : Nat) => natSub m (natHalveDown m)
+
+-- Signed (OI-8, Q-S0-9 (a)): the kit has no signed number, so a score is a
+-- sign and a magnitude in scaled units. sgnMinus 0 and sgnPlus 0 are the
+-- same value. sgnNorm gives the sgnPlus form of it, and each def below
+-- gives a value in that form when its inputs are in that form.
+family Signed := sgnPlus (plusOf : Nat) | sgnMinus (minusOf : Nat)
+def sgnNorm : Signed -> Signed :=
+  fun (s : Signed) => elim (fun (t : Signed) => Signed) (fun (m : Nat) => sgnPlus m)
+    (fun (m : Nat) => flagIf (natEq m 0) (sgnPlus 0) (sgnMinus m)) s
+-- sgnLe a b: a <= b by value.
+def sgnLe : Signed -> Signed -> Flag :=
+  fun (a : Signed) (b : Signed) => elim (fun (t : Signed) => Flag)
+    (fun (m : Nat) => elim (fun (t : Signed) => Flag) (fun (n : Nat) => natLe m n)
+      (fun (n : Nat) => flagIf (natEq m 0) (natEq n 0) flagNo) b)
+    (fun (m : Nat) => elim (fun (t : Signed) => Flag) (fun (n : Nat) => flagYes) (fun (n : Nat) => natLe n m) b) a
+-- sgnSub s x: s - x. A magnitude past the Nat range stays at natTop. After
+-- sgnClamp the result is exact, because each bound is in the range.
+def sgnSub : Signed -> Nat -> Signed :=
+  fun (s : Signed) (x : Nat) => elim (fun (t : Signed) => Signed)
+    (fun (m : Nat) => flagIf (natLe x m) (sgnPlus (natSub m x)) (sgnMinus (natSub x m)))
+    (fun (m : Nat) => sgnNorm (sgnMinus (natAddSat m x))) s
+-- sgnClamp lo hi v: lo when v < lo, else hi when v > hi, else v. Total
+-- also when lo > hi (the Rust clamp stops there; the config check refuses
+-- such a config, crates/config/src/network.rs:1042-1047).
+def sgnClamp : Signed -> Signed -> Signed -> Signed :=
+  fun (lo : Signed) (hi : Signed) (v : Signed) => flagIf (sgnLe lo v) (flagIf (sgnLe v hi) v hi) lo
+-- sgnScale scale s: s whole units in scaled units, none past the Nat range.
+def sgnScale : Nat -> Signed -> Option Signed :=
+  fun (scale : Nat) (s : Signed) => elim (fun (t : Signed) => Option Signed)
+    (fun (m : Nat) => map (fun (k : Nat) => sgnPlus k) (wideNarrow (wideMul m scale)))
+    (fun (m : Nat) => map (fun (k : Nat) => sgnNorm (sgnMinus k)) (wideNarrow (wideMul m scale))) s
+
+-- ScoreParams (R-S7-1, Q-S6-1 (a) pattern): the config-fed score values,
+-- one record apart from Params. Each cite is crates/config/src/network.rs.
+--   scoreScaleOf: the fixed-point scale (Q-S7-2). One score unit of the
+--     Rust f64 is scoreScaleOf units here. Each law holds for each scale,
+--     with the premise scoreScaleOf > 0.
+--   defaultScoreOf: default_score, :956, default 0.0 at :980.
+--   maxScoreOf: max_score, :958, default 100.0 at :981.
+--   minScoreOf: min_score, :960, default -100.0 at :982.
+--   halflifeTicksOf: score_halflife in ticks, :962, default 300.0 s at
+--     :986 (Q-S7-1).
+--   minScoreBeforeDisconnectOf: min_score_before_disconnect, :969,
+--     default -20.0 at :992.
+--   minScoreBeforeBanOf: min_score_before_ban, :974, default -50.0 at :993.
+-- The config check (:1028-1054) gives only minScoreOf <= maxScoreOf and
+-- score_halflife > 0. It does not order the two thresholds, so a law that
+-- needs an order states it as a premise.
+family ScoreParams := scoreParamsOf (scoreScaleOf : Nat) (defaultScoreOf : Signed) (maxScoreOf : Signed)
+  (minScoreOf : Signed) (halflifeTicksOf : Nat) (minScoreBeforeDisconnectOf : Signed) (minScoreBeforeBanOf : Signed)
+-- scoreParamsAt rate scale halflifeSecs dflt top bottom disconnect ban:
+-- the record at the tick rate rate and the scale scale. The five scores
+-- are in whole score units. The builder gives none when a score in scaled
+-- units or the half-life in ticks is past the Nat range. It also gives
+-- none when 10 * scale is past the range (the largest penalty amount,
+-- crates/network-libp2p/src/peers/score.rs:75), so each penalty amount of
+-- a record from the builder is in the range.
+def scoreParamsAt : (rate : Nat) -> (scale : Nat) -> (halflifeSecs : Nat) -> Signed -> Signed -> Signed -> Signed -> Signed -> Option ScoreParams :=
+  fun (rate : Nat) (scale : Nat) (halflifeSecs : Nat) (dflt : Signed) (top : Signed) (bottom : Signed) (disconnect : Signed) (ban : Signed) =>
+    bind (wideNarrow (wideMul 10 scale)) (fun (severe : Nat) =>
+      bind (wideNarrow (wideMul halflifeSecs rate)) (fun (halflife : Nat) =>
+        bind (sgnScale scale dflt) (fun (d : Signed) =>
+          bind (sgnScale scale top) (fun (t : Signed) =>
+            bind (sgnScale scale bottom) (fun (b : Signed) =>
+              bind (sgnScale scale disconnect) (fun (x : Signed) =>
+                map (fun (n : Signed) => scoreParamsOf scale d t b halflife x n) (sgnScale scale ban)))))))
+-- scoreParamsDefault rate scale: the record of the default config (the
+-- default lines above).
+def scoreParamsDefault : (rate : Nat) -> (scale : Nat) -> Option ScoreParams :=
+  fun (rate : Nat) (scale : Nat) => scoreParamsAt rate scale 300 (sgnPlus 0) (sgnPlus 100) (sgnMinus 100) (sgnMinus 20) (sgnMinus 50)
+
+-- Penalty (row 4, crates/network-libp2p/src/peers/penalty.rs): LoadPenalty
+-- (:5-16), Penalty (:24-35), Severity (:39-48).
+family LoadPenalty := loadTimeout | loadSlowPeer | loadStreamRateLimit | loadKademliaRateLimit | loadKademliaFlood
+family Penalty := penMild | penMedium | penSevere | penFatal | penLoad (penLoadOf : LoadPenalty)
+family Severity := sevMild | sevMedium | sevSevere | sevFatal
+-- severity (penalty.rs:57-67) and is_load (penalty.rs:52-54).
+def penaltySeverity : Penalty -> Severity :=
+  fun (x : Penalty) => elim (fun (t : Penalty) => Severity) sevMild sevMedium sevSevere sevFatal
+    (fun (l : LoadPenalty) => elim (fun (t : LoadPenalty) => Severity) sevMild sevMild sevMedium sevMedium sevSevere l) x
+def penaltyIsLoad : Penalty -> Flag :=
+  fun (x : Penalty) => elim (fun (t : Penalty) => Flag) flagNo flagNo flagNo flagNo (fun (l : LoadPenalty) => flagYes) x
+-- PenaltyHistory (penalty.rs:72-78). record (:91-95): a penalty that is not
+-- a load penalty gives histProtocol, and no def here goes back to
+-- histLoadOnly. merge (:82-88): histProtocol wins.
+family PenaltyHistory := histLoadOnly | histProtocol
+def historyRecord : PenaltyHistory -> Penalty -> PenaltyHistory :=
+  fun (h : PenaltyHistory) (x : Penalty) => flagIf (penaltyIsLoad x) h histProtocol
+def historyMerge : PenaltyHistory -> PenaltyHistory -> PenaltyHistory :=
+  fun (a : PenaltyHistory) (b : PenaltyHistory) => elim (fun (t : PenaltyHistory) => PenaltyHistory) b histProtocol a
+-- Row 4, permits_forgiveness (penalty.rs:98-100): only histLoadOnly.
+def permitsForgiveness : PenaltyHistory -> Sum Unit Unit :=
+  fun (h : PenaltyHistory) => elim (fun (t : PenaltyHistory) => Sum Unit Unit) (inl unit) (inr unit) h
+
+-- PeerPolicy (rows 5 and 6, crates/network-libp2p/src/peers/policy.rs:75-86):
+-- five two-point fields. flagNo is the low point and flagYes is the high
+-- point of each field: admission (Discovery, Authorized), retention
+-- (Ordinary, Protected), load_scoring (Apply, Exempt), protocol_scoring
+-- (Apply, CommitteeExempt), shared_record_budget (Apply, Exempt).
+family PeerPolicy := policyOf (admissionAuthorizedOf : Flag) (retentionProtectedOf : Flag) (loadScoringExemptOf : Flag)
+  (protocolScoringExemptOf : Flag) (recordBudgetExemptOf : Flag)
+-- TrustBasis (policy.rs:63-70).
+family TrustBasis := basisBootstrap | basisOperator | basisValidator
+def policyDefault : PeerPolicy := policyOf flagNo flagNo flagNo flagNo flagNo
+-- Row 5, grant (policy.rs:95-117): Bootstrap sets admission and the record
+-- budget. Operator sets those two, retention and load scoring. Validator
+-- sets all five. So the grants are a chain (OI-9).
+def policyGrant : PeerPolicy -> TrustBasis -> PeerPolicy :=
+  fun (p : PeerPolicy) (b : TrustBasis) => elim (fun (t : TrustBasis) => PeerPolicy)
+    (policyOf flagYes (retentionProtectedOf p) (loadScoringExemptOf p) (protocolScoringExemptOf p) flagYes)
+    (policyOf flagYes flagYes flagYes (protocolScoringExemptOf p) flagYes)
+    (policyOf flagYes flagYes flagYes flagYes flagYes) b
+def policyOfBasis : TrustBasis -> PeerPolicy := fun (b : TrustBasis) => policyGrant policyDefault b
+-- Row 6, applies (policy.rs:140-143): protocol scoring applies, and the
+-- penalty is not a load penalty or load scoring applies.
+def policyAppliesFlag : PeerPolicy -> Penalty -> Flag :=
+  fun (p : PeerPolicy) (x : Penalty) => flagIf (protocolScoringExemptOf p) flagNo
+    (flagIf (penaltyIsLoad x) (flagIf (loadScoringExemptOf p) flagNo flagYes) flagYes)
+def policyApplies : PeerPolicy -> Penalty -> Sum Unit Unit :=
+  fun (p : PeerPolicy) (x : Penalty) => flagSum (policyAppliesFlag p x)
+
+-- Score (row 1, crates/network-libp2p/src/peers/score.rs:18-33): the
+-- telcoin score (:25), the aggregate score (:29) and the tick of the last
+-- update (:32). The config is the ScoreParams argument of each def.
+family Score := scoreOf (telcoinScoreOf : Signed) (aggregateScoreOf : Signed) (lastUpdatedOf : Nat)
+-- A tick count is trusted input of the trace (ticksPerSecondOf): no def
+-- reads a clock. new (score.rs:37-44) at the tick count tick.
+def scoreNew : ScoreParams -> Nat -> Score :=
+  fun (c : ScoreParams) (tick : Nat) => scoreOf (defaultScoreOf c) (defaultScoreOf c) tick
+-- Row 1, reset_to_max (score.rs:57-61) at the tick count tick. new_max
+-- (score.rs:47-54) gives the same value.
+def scoreResetToMax : ScoreParams -> Nat -> Score :=
+  fun (c : ScoreParams) (tick : Nat) => scoreOf (maxScoreOf c) (maxScoreOf c) tick
+-- is_banned (score.rs:134-136): the aggregate score is at or below
+-- min_score_before_ban.
+def scoreBanned : ScoreParams -> Score -> Flag :=
+  fun (c : ScoreParams) (s : Score) => sgnLe (aggregateScoreOf s) (minScoreBeforeBanOf c)
+def scoreIsBanned : ScoreParams -> Score -> Sum Unit Unit :=
+  fun (c : ScoreParams) (s : Score) => flagSum (scoreBanned c s)
+-- update_score (score.rs:119-131) from the score before, the new telcoin
+-- score and the tick last: the aggregate score is the telcoin score. The
+-- lockout: when the score before was not banned and the new score is
+-- banned, the last update moves banTicksOf ticks ahead (:127-130). The sum
+-- stays at natTop past the Nat range.
+def scoreSettle : Params -> ScoreParams -> Score -> Signed -> Nat -> Score :=
+  fun (p : Params) (c : ScoreParams) (before : Score) (telcoin : Signed) (last : Nat) =>
+    scoreOf telcoin telcoin (flagIf (scoreBanned c before) last
+      (flagIf (sgnLe telcoin (minScoreBeforeBanOf c)) (natAddSat last (banTicksOf p)) last))
+-- add (score.rs:86-88) of a penalty of units whole score units: the
+-- difference, clamped to [min_score, max_score].
+def scoreAdd : ScoreParams -> Signed -> Nat -> Signed :=
+  fun (c : ScoreParams) (s : Signed) (units : Nat) =>
+    sgnClamp (minScoreOf c) (maxScoreOf c) (sgnSub s (natMulSat units (scoreScaleOf c)))
+-- Row 2, apply_penalty (score.rs:69-83): Mild 1, Medium 5 and Severe 10
+-- units (:73-75); Fatal gives min_score (:76). Then update_score.
+def scoreApplyPenalty : Params -> ScoreParams -> Penalty -> Score -> Score :=
+  fun (p : Params) (c : ScoreParams) (x : Penalty) (s : Score) =>
+    scoreSettle p c s (elim (fun (t : Severity) => Signed) (scoreAdd c (telcoinScoreOf s) 1)
+      (scoreAdd c (telcoinScoreOf s) 5) (scoreAdd c (telcoinScoreOf s) 10) (minScoreOf c) (penaltySeverity x)) (lastUpdatedOf s)
+-- The decay (row 3, Q-S7-1 (a)): whole half-life bounds of the Rust
+-- exponential (score.rs:108-110). With q = d / halflifeTicksOf, decaySlow
+-- halves the magnitude q times and rounds up, and decayFast halves it
+-- q + 1 times and rounds down. The true magnitude is between the two. Each
+-- law names its side. 64 halvings take each Nat to its limit (0, or 1 on
+-- the slow side), so q stops at 64. With halflifeTicksOf 0 the def gives
+-- q = 0 (a law has the premise halflifeTicksOf > 0).
+family DecaySide := decaySlow | decayFast
+def decayQuot : ScoreParams -> Nat -> Nat :=
+  fun (c : ScoreParams) (d : Nat) => natMin (option 0 (fun (h : NonZero Nat) => natDiv d h) (nonZero (halflifeTicksOf c))) 64
+def decayHalvings : ScoreParams -> DecaySide -> Nat -> Nat :=
+  fun (c : ScoreParams) (side : DecaySide) (d : Nat) =>
+    elim (fun (t : DecaySide) => Nat) (decayQuot c d) (natAddSat (decayQuot c d) 1) side
+def decayMag : DecaySide -> Nat -> Nat -> Nat :=
+  fun (side : DecaySide) (n : Nat) (m : Nat) => elim (fun (t : DecaySide) => Nat)
+    (fold (fun (acc : Nat) => natHalveUp acc) m n) (fold (fun (acc : Nat) => natHalveDown acc) m n) side
+def sgnDecay : DecaySide -> Nat -> Signed -> Signed :=
+  fun (side : DecaySide) (n : Nat) (s : Signed) => elim (fun (t : Signed) => Signed)
+    (fun (m : Nat) => sgnPlus (decayMag side n m)) (fun (m : Nat) => sgnNorm (sgnMinus (decayMag side n m))) s
+-- Row 3, update_at (score.rs:105-114) at the tick count tick: only when
+-- tick is not before the last update. So a score in the lockout does not
+-- decay (:100-102). Then the last update is tick, and update_score.
+def scoreUpdateAt : Params -> ScoreParams -> DecaySide -> Nat -> Score -> Score :=
+  fun (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) =>
+    flagIf (natLe (lastUpdatedOf s) tick)
+      (scoreSettle p c s (sgnDecay side (decayHalvings c side (natSub tick (lastUpdatedOf s))) (telcoinScoreOf s)) tick) s
+
+-- Reputation (score.rs:191-200) and reputation_for (score.rs:151-157):
+-- Banned at or below min_score_before_ban, then Disconnected at or below
+-- min_score_before_disconnect, else Trusted. The first test wins, so the
+-- def is total for each order of the two thresholds.
+family Reputation := repTrusted | repDisconnected | repBanned
+def scoreReputation : ScoreParams -> Score -> Reputation :=
+  fun (c : ScoreParams) (s : Score) => flagIf (scoreBanned c s) repBanned
+    (flagIf (sgnLe (aggregateScoreOf s) (minScoreBeforeDisconnectOf c)) repDisconnected repTrusted)
+def reputationEq : Reputation -> Reputation -> Flag :=
+  fun (a : Reputation) (b : Reputation) => elim (fun (t : Reputation) => Flag)
+    (elim (fun (t : Reputation) => Flag) flagYes flagNo flagNo b)
+    (elim (fun (t : Reputation) => Flag) flagNo flagYes flagNo b)
+    (elim (fun (t : Reputation) => Flag) flagNo flagNo flagYes b) a
+
+-- from_bases (policy.rs:90-92): the fold of grant over the bases of one
+-- peer. Each grant only moves a field to its high point, so the result is
+-- the same for each order and each count of the bases. TrustBases has one
+-- Flag for each basis. The bases of a peer are trusted input of the trace
+-- (Q-S7-5).
+family TrustBases := basesOf (hasBootstrapOf : Flag) (hasOperatorOf : Flag) (hasValidatorOf : Flag)
+def policyWith : Flag -> TrustBasis -> PeerPolicy -> PeerPolicy :=
+  fun (f : Flag) (b : TrustBasis) (p : PeerPolicy) => flagIf f (policyGrant p b) p
+def policyFromBases : TrustBases -> PeerPolicy :=
+  fun (b : TrustBases) => policyWith (hasValidatorOf b) basisValidator
+    (policyWith (hasOperatorOf b) basisOperator (policyWith (hasBootstrapOf b) basisBootstrap policyDefault))
+
+-- ConnectionStatus (crates/network-libp2p/src/peers/status.rs:11). The
+-- instant of Disconnected and of Banned is a tick count. The connection
+-- counts of Connected are not in this family.
+family ConnStatus := connUnknown | connConnected | connDialing | connDisconnecting (disconnectingBannedOf : Flag) | connDisconnected (disconnectedSinceOf : Nat) | connBanned (bannedSinceOf : Nat)
+def connIsConnectedOrDialing : ConnStatus -> Flag :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Flag) flagNo flagYes flagYes
+    (fun (b : Flag) => flagNo) (fun (k : Nat) => flagNo) (fun (k : Nat) => flagNo) s
+
+-- The observed IP addresses of one peer (peer.rs:293-295), a list.
+family IpList := ipNil | ipCons (ipHeadOf : IpAddr) (ipTailOf : IpList)
+def ipMember : IpAddr -> IpList -> Flag :=
+  fun (a : IpAddr) (xs : IpList) => elim (fun (t : IpList) => Flag) flagNo
+    (fun (h : IpAddr) (rest : IpList) (ih : Flag) => flagIf (natEq (ipAddrKey a) (ipAddrKey h)) flagYes ih) xs
+
+-- Peer: the score, the penalty history, the connection status, the
+-- observed IP addresses and the routable flag of one table entry (survey
+-- of all_peers.rs:690-701). The routable flag
+-- (crates/network-libp2p/src/peers/peer.rs:137) is set for a peer that
+-- takes part in kad as a routable peer (update_routability, peer.rs:546-548).
+family Peer := peerOf (peerScoreOf : Score) (peerHistoryOf : PenaltyHistory) (peerStatusOf : ConnStatus) (peerIpsOf : IpList)
+  (peerRoutableOf : Flag)
+def peerReputation : ScoreParams -> Peer -> Reputation :=
+  fun (c : ScoreParams) (v : Peer) => scoreReputation c (peerScoreOf v)
+-- apply_penalty (peer.rs:324-336): when the policy applies, the history
+-- records the penalty and the score applies it. If not, the peer does not
+-- change. The Rust result is peerReputation of the peer that this def gives.
+def peerApplyPenalty : Params -> ScoreParams -> PeerPolicy -> Penalty -> Peer -> Peer :=
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (v : Peer) =>
+    flagIf (policyAppliesFlag pol x)
+      (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x) (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v
+
+-- BannedPeers (banned.rs:25-30): the count of banned peers and a count for
+-- each IP address. IpCounts has one entry for each key of the Rust map. An
+-- address with no entry has the count 0.
+family IpCounts := icNil | icCons (icIpOf : IpAddr) (icCountOf : Nat) (icTailOf : IpCounts)
+family BannedPeers := bannedPeersOf (bannedTotalOf : Nat) (bannedByIpOf : IpCounts)
+def ipAddrSame : IpAddr -> IpAddr -> Flag := fun (a : IpAddr) (b : IpAddr) => natEq (ipAddrKey a) (ipAddrKey b)
+def peerIdSame : PeerId -> PeerId -> Flag := fun (a : PeerId) (b : PeerId) => natEq (peerIdKey a) (peerIdKey b)
+def ipCount : IpAddr -> IpCounts -> Nat :=
+  fun (a : IpAddr) (xs : IpCounts) => elim (fun (t : IpCounts) => Nat) 0
+    (fun (h : IpAddr) (n : Nat) (rest : IpCounts) (ih : Nat) => flagIf (ipAddrSame a h) n ih) xs
+def ipCountHas : IpAddr -> IpCounts -> Flag :=
+  fun (a : IpAddr) (xs : IpCounts) => elim (fun (t : IpCounts) => Flag) flagNo
+    (fun (h : IpAddr) (n : Nat) (rest : IpCounts) (ih : Flag) => flagIf (ipAddrSame a h) flagYes ih) xs
+-- One count + 1 (banned.rs:97). A new address starts at 0. The Rust add is
+-- a plain `+= 1`; natAddSat keeps the count at the top of the Nat range.
+def ipCountBump : IpAddr -> IpCounts -> IpCounts :=
+  fun (a : IpAddr) (xs : IpCounts) => elim (fun (t : IpCounts) => IpCounts) (icCons a 1 icNil)
+    (fun (h : IpAddr) (n : Nat) (rest : IpCounts) (ih : IpCounts) =>
+      flagIf (ipAddrSame a h) (icCons h (natAddSat n 1) rest) (icCons h n ih)) xs
+-- One count - 1 (banned.rs:49-62). The count stays at 0, and an address
+-- leaves the map at 0.
+def ipCountDrop : IpAddr -> IpCounts -> IpCounts :=
+  fun (a : IpAddr) (xs : IpCounts) => elim (fun (t : IpCounts) => IpCounts) icNil
+    (fun (h : IpAddr) (n : Nat) (rest : IpCounts) (ih : IpCounts) =>
+      flagIf (ipAddrSame a h) (flagIf (natLe n 1) rest (icCons h (natSub n 1) rest)) (icCons h n ih)) xs
+-- ip_banned (banned.rs:126-128, row 9): the count is more than the
+-- threshold (row 10). banned_ips (banned.rs:107-120) is the set of the
+-- addresses for which ipBanned gives flagYes.
+def ipBanned : IpAddr -> BannedPeers -> Flag :=
+  fun (a : IpAddr) (b : BannedPeers) => flagIf (natLe (ipCount a (bannedByIpOf b)) bannedPeersPerIpThreshold) flagNo flagYes
+-- add_banned_peer (banned.rs:93-99): the total + 1 (it stays at the top of
+-- the range) and one bump for each address in the list.
+def bannedAdd : IpList -> BannedPeers -> BannedPeers :=
+  fun (ips : IpList) (b : BannedPeers) => bannedPeersOf (natAddSat (bannedTotalOf b) 1)
+    (elim (fun (t : IpList) => IpCounts) (bannedByIpOf b) (fun (h : IpAddr) (rest : IpList) (ih : IpCounts) => ipCountBump h ih) ips)
+-- filter_new_ips_to_ban (peer.rs:485-490): the observed addresses that are
+-- not in banned_ips.
+def ipsNewToBan : IpList -> BannedPeers -> IpList :=
+  fun (ips : IpList) (b : BannedPeers) => elim (fun (t : IpList) => IpList) ipNil
+    (fun (h : IpAddr) (rest : IpList) (ih : IpList) => flagIf (ipBanned h b) ih (ipCons h ih)) ips
+def ipsAnyBanned : IpList -> BannedPeers -> Flag :=
+  fun (ips : IpList) (b : BannedPeers) => elim (fun (t : IpList) => Flag) flagNo
+    (fun (h : IpAddr) (rest : IpList) (ih : Flag) => flagIf (ipBanned h b) flagYes ih) ips
+-- remove_banned_peer (banned.rs:40-66): the total - 1 (it stays at 0) and
+-- one drop for each address in the list. The Rust result is the list of
+-- the addresses that had an entry and whose count after the drop is not
+-- more than the threshold. The fold starts at the end of the list; the
+-- counts are the same for each order.
+family IpsRemoved := ipsRemovedOf (removedCountsOf : IpCounts) (removedFreedOf : IpList)
+def ipsRemoveStep : IpAddr -> IpsRemoved -> IpsRemoved :=
+  fun (a : IpAddr) (r : IpsRemoved) => flagIf (ipCountHas a (removedCountsOf r))
+    (ipsRemovedOf (ipCountDrop a (removedCountsOf r))
+      (flagIf (natLe (natSub (ipCount a (removedCountsOf r)) 1) bannedPeersPerIpThreshold) (ipCons a (removedFreedOf r)) (removedFreedOf r))) r
+def ipsRemove : IpList -> IpCounts -> IpsRemoved :=
+  fun (ips : IpList) (cs : IpCounts) => elim (fun (t : IpList) => IpsRemoved) (ipsRemovedOf cs ipNil)
+    (fun (h : IpAddr) (rest : IpList) (ih : IpsRemoved) => ipsRemoveStep h ih) ips
+def bannedRemove : IpList -> BannedPeers -> BannedPeers :=
+  fun (ips : IpList) (b : BannedPeers) => bannedPeersOf (natSub (bannedTotalOf b) 1) (removedCountsOf (ipsRemove ips (bannedByIpOf b)))
+def bannedFreedIps : IpList -> BannedPeers -> IpList :=
+  fun (ips : IpList) (b : BannedPeers) => removedFreedOf (ipsRemove ips (bannedByIpOf b))
+
+-- The peer table (all_peers.rs:363-395). The Rust key is an identity that
+-- all_peers.rs:368 resolves from the PeerId; this model uses the PeerId as
+-- the key. Each key is in the table one time. tablePut replaces the entry
+-- of a known key in its position and puts a new key at the end.
+family PeerTable := ptNil | ptCons (ptKeyOf : PeerId) (ptPeerOf : Peer) (ptTailOf : PeerTable)
+def tableGet : PeerId -> PeerTable -> Option Peer :=
+  fun (k : PeerId) (xs : PeerTable) => elim (fun (t : PeerTable) => Option Peer) none
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Option Peer) => flagIf (peerIdSame k h) (some w) ih) xs
+def tablePut : PeerId -> Peer -> PeerTable -> PeerTable :=
+  fun (k : PeerId) (v : Peer) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) (ptCons k v ptNil)
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) => flagIf (peerIdSame k h) (ptCons h v rest) (ptCons h w ih)) xs
+
+-- AllPeers: the table, the banned counts and the count of disconnected
+-- peers. PeerAction is the result of one table step. The Rust manager
+-- writes the address list of actBan and of actUnban only to a log line.
+family AllPeers := allPeersOf (apTableOf : PeerTable) (apBannedOf : BannedPeers) (apDisconnectedOf : Nat)
+family PeerAction := actNone | actBan (actBanIpsOf : IpList) | actDisconnect | actDisconnectPx | actUnban (actUnbanIpsOf : IpList)
+family StepOut := stepOutOf (stepPeersOf : AllPeers) (stepActionOf : PeerAction)
+def peerWithStatus : ConnStatus -> Peer -> Peer :=
+  fun (s : ConnStatus) (v : Peer) => peerOf (peerScoreOf v) (peerHistoryOf v) s (peerIpsOf v) (peerRoutableOf v)
+def apSetStatus : PeerId -> Peer -> ConnStatus -> AllPeers -> AllPeers :=
+  fun (k : PeerId) (v : Peer) (s : ConnStatus) (a : AllPeers) =>
+    allPeersOf (tablePut k (peerWithStatus s v) (apTableOf a)) (apBannedOf a) (apDisconnectedOf a)
+-- The Rust add of the disconnected count is a plain `+= 1`; natAddSat
+-- keeps the count at the top of the Nat range. The Rust drop stays at 0.
+def apDisconnectedUp : AllPeers -> AllPeers :=
+  fun (a : AllPeers) => allPeersOf (apTableOf a) (apBannedOf a) (natAddSat (apDisconnectedOf a) 1)
+def apDisconnectedDown : AllPeers -> AllPeers :=
+  fun (a : AllPeers) => allPeersOf (apTableOf a) (apBannedOf a) (natSub (apDisconnectedOf a) 1)
+-- The status Banned at the tick, and the banned counts take the peer.
+def apBanAdd : Nat -> PeerId -> Peer -> AllPeers -> AllPeers :=
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) =>
+    allPeersOf (tablePut k (peerWithStatus (connBanned tick) v) (apTableOf a)) (bannedAdd (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a)
+def stepBanNew : Peer -> AllPeers -> StepOut :=
+  fun (v : Peer) (a : AllPeers) => stepOutOf a (actBan (ipsNewToBan (peerIpsOf v) (apBannedOf a)))
+def stepDisconnecting : Flag -> PeerId -> Peer -> PeerAction -> AllPeers -> StepOut :=
+  fun (banned : Flag) (k : PeerId) (v : Peer) (act : PeerAction) (a : AllPeers) =>
+    stepOutOf (apSetStatus k v (connDisconnecting banned) a) act
+def stepDisconnected : Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) =>
+    stepOutOf (apDisconnectedUp (apSetStatus k v (connDisconnected tick) a)) actNone
+
+-- Each step def below is for a peer `v` that the table has at the key `k`.
+-- For a key that the table does not have, the Rust step first puts a
+-- default peer in the table (all_peers.rs:382-394); that path is not in
+-- these defs.
+-- The step to Banned (all_peers.rs:792-843) after the ensure step (see
+-- toBannedAt). The cases are in the order of ConnStatus.
+-- Unknown: the banned counts take the peer, the status is Banned at the
+-- tick, and the action is Ban of the addresses that are not in banned_ips
+-- after the add. Connected, Dialing: the status is Disconnecting with the
+-- banned flag, and the action is Disconnect. Disconnecting: the banned
+-- flag is set, no action. Disconnected: the same as Unknown, and the
+-- disconnected count - 1. Banned: the state does not change; the action is
+-- Ban of the addresses that are not in banned_ips.
+def toBannedStep : Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) => elim (fun (t : ConnStatus) => StepOut)
+    (stepBanNew v (apBanAdd tick k v a))
+    (stepDisconnecting flagYes k v actDisconnect a)
+    (stepDisconnecting flagYes k v actDisconnect a)
+    (fun (b : Flag) => stepDisconnecting flagYes k v actNone a)
+    (fun (since : Nat) => stepBanNew v (apBanAdd tick k v (apDisconnectedDown a)))
+    (fun (since : Nat) => stepBanNew v a)
+    (peerStatusOf v)
+-- The step to Disconnecting with a banned flag (all_peers.rs:757-789). The
+-- status is Disconnecting with the flag for each prior status. Connected,
+-- Dialing: the action is Disconnect if the flag is set, DisconnectWithPX
+-- if not. Disconnected: the disconnected count - 1. Banned: the status
+-- leaves Banned and the banned counts do not change (the same as Rust).
+def toDisconnectingAt : Flag -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (banned : Flag) (k : PeerId) (v : Peer) (a : AllPeers) => elim (fun (t : ConnStatus) => StepOut)
+    (stepDisconnecting banned k v actNone a)
+    (stepDisconnecting banned k v (flagIf banned actDisconnect actDisconnectPx) a)
+    (stepDisconnecting banned k v (flagIf banned actDisconnect actDisconnectPx) a)
+    (fun (b : Flag) => stepDisconnecting banned k v actNone a)
+    (fun (since : Nat) => stepDisconnecting banned k v actNone (apDisconnectedDown a))
+    (fun (since : Nat) => stepDisconnecting banned k v actNone a)
+    (peerStatusOf v)
+-- The step to Disconnected (all_peers.rs:685-743). Banned, Disconnected:
+-- no change. Disconnecting with the banned flag: the action is Ban of the
+-- addresses that are not in banned_ips BEFORE the add; then the status is
+-- Banned at the tick and the banned counts take the peer. Each other
+-- status: the disconnected count + 1 and the status Disconnected at the
+-- tick.
+def toDisconnectedAt : Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) => elim (fun (t : ConnStatus) => StepOut)
+    (stepDisconnected tick k v a)
+    (stepDisconnected tick k v a)
+    (stepDisconnected tick k v a)
+    (fun (b : Flag) => flagIf b
+      (stepOutOf (apBanAdd tick k v a) (actBan (ipsNewToBan (peerIpsOf v) (apBannedOf a))))
+      (stepDisconnected tick k v a))
+    (fun (since : Nat) => stepOutOf a actNone)
+    (fun (since : Nat) => stepOutOf a actNone)
+    (peerStatusOf v)
+-- ensure_banned (peer.rs:346-356): a peer whose reputation is not Banned
+-- takes the Fatal penalty on its score. The history and the policy have no
+-- effect on this penalty. all_peers.rs:397-401 does this before each step
+-- to Banned, and toBannedAt puts the peer in the table before the step.
+def peerEnsureBanned : Params -> ScoreParams -> Peer -> Peer :=
+  fun (p : Params) (c : ScoreParams) (v : Peer) => flagIf (reputationEq (peerReputation c v) repBanned) v
+    (peerOf (scoreApplyPenalty p c penFatal (peerScoreOf v)) (peerHistoryOf v) (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v))
+def apPutPeer : PeerId -> Peer -> AllPeers -> AllPeers :=
+  fun (k : PeerId) (v : Peer) (a : AllPeers) => allPeersOf (tablePut k v (apTableOf a)) (apBannedOf a) (apDisconnectedOf a)
+def toBannedEnsured : Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) => toBannedStep tick k v (apPutPeer k v a)
+def toBannedAt : Params -> ScoreParams -> Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) =>
+    toBannedEnsured tick k (peerEnsureBanned p c v) a
+
+-- process_penalty (all_peers.rs:311-354, row 7). A key that the table does
+-- not have: no change and no action. The peer takes the penalty with the
+-- policy; the policy is trusted input. If the reputation is the same as
+-- before, there is no action (the score and the history did change). A new
+-- reputation Banned: the step to Banned. A new reputation Disconnected:
+-- the step to Disconnecting with the banned flag if the status is
+-- Connected or Dialing, and the step to Disconnected if not. A new
+-- reputation Trusted: no action. In penaltyRoute and penaltyAfter, `v` is
+-- the peer after the penalty and the table of `a` has it.
+def penaltyRoute : Params -> ScoreParams -> Nat -> PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) => elim (fun (t : Reputation) => StepOut)
+    (stepOutOf a actNone)
+    (flagIf (connIsConnectedOrDialing (peerStatusOf v)) (toDisconnectingAt flagYes k v a) (toDisconnectedAt tick k v a))
+    (toBannedAt p c tick k v a)
+    (peerReputation c v)
+def penaltyAfter : Params -> ScoreParams -> Nat -> PeerId -> Reputation -> Peer -> AllPeers -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (prior : Reputation) (v : Peer) (a : AllPeers) =>
+    flagIf (reputationEq prior (peerReputation c v)) (stepOutOf a actNone) (penaltyRoute p c tick k v a)
+-- penaltyOnPeer: the step for the peer `v` that the table of `a` has at
+-- key `k`. processPenalty and the laws use this one def.
+def penaltyOnPeer : Params -> ScoreParams -> PeerPolicy -> Penalty -> Nat -> PeerId -> AllPeers -> Peer -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat) (k : PeerId) (a : AllPeers) (v : Peer) =>
+    penaltyAfter p c tick k (peerReputation c v) (peerApplyPenalty p c pol x v) (apPutPeer k (peerApplyPenalty p c pol x v) a)
+def processPenalty : Params -> ScoreParams -> PeerPolicy -> Penalty -> Nat -> PeerId -> AllPeers -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat) (k : PeerId) (a : AllPeers) => option (stepOutOf a actNone)
+    (penaltyOnPeer p c pol x tick k a)
+    (tableGet k (apTableOf a))
+
+-- The temp-ban cache (cache.rs, row 11): PeerIds with the tick of the
+-- insert. The head is the oldest entry.
+family TempBans := tbNil | tbCons (tbKeyOf : PeerId) (tbTickOf : Nat) (tbTailOf : TempBans)
+family Evicted := evictedNone | evictedOne (evictedKeyOf : PeerId)
+family TempInsert := tempInsertOf (insertCacheOf : TempBans) (insertEvictedOf : Evicted)
+-- contains (cache.rs:213-215) and remove (cache.rs:175-183).
+def tempBanHas : PeerId -> TempBans -> Flag :=
+  fun (k : PeerId) (xs : TempBans) => elim (fun (t : TempBans) => Flag) flagNo
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Flag) => flagIf (peerIdSame k h) flagYes ih) xs
+def tempBanRemove : PeerId -> TempBans -> TempBans :=
+  fun (k : PeerId) (xs : TempBans) => elim (fun (t : TempBans) => TempBans) tbNil
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : TempBans) => flagIf (peerIdSame k h) ih (tbCons h ins ih)) xs
+def tempBanPush : PeerId -> Nat -> TempBans -> TempBans :=
+  fun (k : PeerId) (tick : Nat) (xs : TempBans) => elim (fun (t : TempBans) => TempBans) (tbCons k tick tbNil)
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : TempBans) => tbCons h ins ih) xs
+def tempBanLen : TempBans -> Nat :=
+  fun (xs : TempBans) => elim (fun (t : TempBans) => Nat) 0
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Nat) => natAddSat ih 1) xs
+-- new (cache.rs:99-107): a cap of 0 becomes 1.
+def tempBanCap : Nat -> Nat := fun (cap : Nat) => flagIf (natEq cap 0) 1 cap
+-- If the cache is longer than the cap, the oldest entry leaves.
+def tempBanTrim : Nat -> TempBans -> TempInsert :=
+  fun (cap : Nat) (xs : TempBans) => flagIf (natLe (tempBanLen xs) cap) (tempInsertOf xs evictedNone)
+    (elim (fun (t : TempBans) => TempInsert) (tempInsertOf tbNil evictedNone)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : TempInsert) => tempInsertOf rest (evictedOne h)) xs)
+-- insert (cache.rs:137-170): a new key goes to the end; if the cache is
+-- then longer than the cap, the oldest entry leaves and is the result. A
+-- known key moves to the end with the new tick, and no entry leaves.
+def tempBanInsert : Nat -> PeerId -> Nat -> TempBans -> TempInsert :=
+  fun (cap : Nat) (k : PeerId) (tick : Nat) (xs : TempBans) => flagIf (tempBanHas k xs)
+    (tempInsertOf (tempBanPush k tick (tempBanRemove k xs)) evictedNone)
+    (tempBanTrim (tempBanCap cap) (tempBanPush k tick xs))
+-- heartbeat (cache.rs:189-210): from the oldest entry, an entry leaves
+-- while its insert tick + the duration is not more than the tick. The
+-- scan stops at the first entry that stays. tempBanExpire gives the cache
+-- after the scan, and tempBanExpired gives the entries that left. The
+-- duration is reconnectTicksOf; the sum stays at the top of the Nat range.
+def tempBanIsExpired : Nat -> Nat -> Nat -> Flag :=
+  fun (dur : Nat) (tick : Nat) (ins : Nat) => natLe (natAddSat ins dur) tick
+def tempBanExpire : Nat -> Nat -> TempBans -> TempBans :=
+  fun (dur : Nat) (tick : Nat) (xs : TempBans) => elim (fun (t : TempBans) => TempBans) tbNil
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : TempBans) => flagIf (tempBanIsExpired dur tick ins) ih (tbCons h ins rest)) xs
+def tempBanExpired : Nat -> Nat -> TempBans -> TempBans :=
+  fun (dur : Nat) (tick : Nat) (xs : TempBans) => elim (fun (t : TempBans) => TempBans) tbNil
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : TempBans) => flagIf (tempBanIsExpired dur tick ins) (tbCons h ins ih) tbNil) xs
+-- forgive_temporarily_banned (manager.rs:1823-1831, row 8): each PeerId of
+-- the committee leaves the cache. The list is trusted input.
+family PeerIds := pidNil | pidCons (pidHeadOf : PeerId) (pidTailOf : PeerIds)
+def tempBanForgive : PeerIds -> TempBans -> TempBans :=
+  fun (ks : PeerIds) (xs : TempBans) => elim (fun (t : PeerIds) => TempBans) xs
+    (fun (h : PeerId) (rest : PeerIds) (ih : TempBans) => tempBanRemove h ih) ks
+
+-- The events that the manager queues (manager.rs:1216-1240). The head of
+-- EventQueue is the newest event.
+-- evPeerConnected is PeerEvent::PeerConnected (the push of
+-- on_connection_established, behavior.rs:373) and evPeerDisconnected is
+-- PeerEvent::PeerDisconnected (the push of on_connection_closed,
+-- behavior.rs:400). The address of PeerConnected is not in the model.
+family PeerEvent := evBanned (evBannedOf : PeerId) | evUnbanned (evUnbannedOf : PeerId) | evDisconnect (evDisconnectOf : PeerId) | evDisconnectPx (evDisconnectPxOf : PeerId) | evPeerConnected (evPeerConnectedOf : PeerId) | evPeerDisconnected (evPeerDisconnectedOf : PeerId)
+family EventQueue := quNil | quCons (quHeadOf : PeerEvent) (quTailOf : EventQueue)
+def eventIsUnbanned : PeerId -> PeerEvent -> Flag :=
+  fun (k : PeerId) (e : PeerEvent) => elim (fun (t : PeerEvent) => Flag) (fun (j : PeerId) => flagNo)
+    (fun (j : PeerId) => peerIdSame k j) (fun (j : PeerId) => flagNo) (fun (j : PeerId) => flagNo)
+    (fun (j : PeerId) => flagNo) (fun (j : PeerId) => flagNo) e
+-- process_ban (manager.rs:1380-1393): each queued Unbanned event of the
+-- peer leaves the queue, then the Banned event of the peer is the newest.
+def queueBan : PeerId -> EventQueue -> EventQueue :=
+  fun (k : PeerId) (q : EventQueue) => quCons (evBanned k) (elim (fun (t : EventQueue) => EventQueue) quNil
+    (fun (e : PeerEvent) (rest : EventQueue) (ih : EventQueue) => flagIf (eventIsUnbanned k e) ih (quCons e ih)) q)
+-- The Unbanned events of the entries that left the cache in one heartbeat
+-- (manager.rs:1540-1544): the oldest entry gives the oldest event.
+def queueSnoc : PeerEvent -> EventQueue -> EventQueue :=
+  fun (e : PeerEvent) (q : EventQueue) => elim (fun (t : EventQueue) => EventQueue) (quCons e quNil)
+    (fun (h : PeerEvent) (rest : EventQueue) (ih : EventQueue) => quCons h ih) q
+def queueAppend : EventQueue -> EventQueue -> EventQueue :=
+  fun (newer : EventQueue) (older : EventQueue) => elim (fun (t : EventQueue) => EventQueue) older
+    (fun (h : PeerEvent) (rest : EventQueue) (ih : EventQueue) => quCons h ih) newer
+def expiredEvents : TempBans -> EventQueue :=
+  fun (xs : TempBans) => elim (fun (t : TempBans) => EventQueue) quNil
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : EventQueue) => queueSnoc (evUnbanned h) ih) xs
+
+-- BanState: the table state, the temp-ban cache and the event queue of the
+-- manager.
+family BanState := banStateOf (bsPeersOf : AllPeers) (bsTempOf : TempBans) (bsEventsOf : EventQueue)
+def bsPush : PeerEvent -> BanState -> BanState :=
+  fun (e : PeerEvent) (s : BanState) => banStateOf (bsPeersOf s) (bsTempOf s) (quCons e (bsEventsOf s))
+-- temporarily_ban (manager.rs:1206-1211): the cache insert at the tick. An
+-- entry that leaves the cache gives the event Unbanned. The cap is the
+-- config value max_temporarily_banned_peers.
+def evictedEvents : Evicted -> EventQueue -> EventQueue :=
+  fun (e : Evicted) (q : EventQueue) => elim (fun (t : Evicted) => EventQueue) q (fun (j : PeerId) => quCons (evUnbanned j) q) e
+def banTempWith : TempInsert -> BanState -> BanState :=
+  fun (r : TempInsert) (s : BanState) => banStateOf (bsPeersOf s) (insertCacheOf r) (evictedEvents (insertEvictedOf r) (bsEventsOf s))
+def banTemp : Nat -> Nat -> PeerId -> BanState -> BanState :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (s : BanState) => banTempWith (tempBanInsert cap k tick (bsTempOf s)) s
+def bsQueueBan : PeerId -> BanState -> BanState :=
+  fun (k : PeerId) (s : BanState) => banStateOf (bsPeersOf s) (bsTempOf s) (queueBan k (bsEventsOf s))
+-- apply_peer_action (manager.rs:1216-1240). No action: no change. Ban: the
+-- temp ban, then process_ban. Disconnect and DisconnectWithPX: the temp
+-- ban, then the event. Unban: the event Unbanned.
+def applyAction : Nat -> Nat -> PeerId -> PeerAction -> BanState -> BanState :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (act : PeerAction) (s : BanState) => elim (fun (t : PeerAction) => BanState)
+    s
+    (fun (ips : IpList) => bsQueueBan k (banTemp cap tick k s))
+    (bsPush (evDisconnect k) (banTemp cap tick k s))
+    (bsPush (evDisconnectPx k) (banTemp cap tick k s))
+    (fun (ips : IpList) => bsPush (evUnbanned k) s)
+    act
+-- The report path (manager.rs:1360-1376): a penalty for the local PeerId
+-- has no effect. For each other PeerId: process_penalty, then
+-- apply_peer_action.
+def reportApply : Nat -> Nat -> PeerId -> StepOut -> BanState -> BanState :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (o : StepOut) (s : BanState) =>
+    applyAction cap tick k (stepActionOf o) (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+def reportPenalty : Params -> ScoreParams -> PeerPolicy -> Penalty -> Nat -> Nat -> PeerId -> PeerId -> BanState -> BanState :=
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (cap : Nat) (tick : Nat) (localId : PeerId) (k : PeerId) (s : BanState) =>
+    flagIf (peerIdSame localId k) s (reportApply cap tick k (processPenalty p c pol x tick k (bsPeersOf s)) s)
+-- The table part of "is banned" (all_peers.rs:956-960): the table has the
+-- peer, and its reputation is Banned or one of its addresses is banned.
+def peerBanned : ScoreParams -> PeerId -> AllPeers -> Flag :=
+  fun (c : ScoreParams) (k : PeerId) (a : AllPeers) => option flagNo
+    (fun (v : Peer) => flagIf (reputationEq (peerReputation c v) repBanned) flagYes (ipsAnyBanned (peerIpsOf v) (apBannedOf a)))
+    (tableGet k (apTableOf a))
+-- "Is banned" (manager.rs:1297): the PeerId is in the temp-ban cache, or
+-- peerBanned gives flagYes.
+def isBanned : ScoreParams -> PeerId -> BanState -> Flag :=
+  fun (c : ScoreParams) (k : PeerId) (s : BanState) => flagIf (tempBanHas k (bsTempOf s)) flagYes (peerBanned c k (bsPeersOf s))
+-- The temp-ban part of the heartbeat (manager.rs:1540-1544): each entry
+-- that leaves the cache gives the event Unbanned.
+def heartbeatTemp : Nat -> Nat -> BanState -> BanState :=
+  fun (dur : Nat) (tick : Nat) (s : BanState) => banStateOf (bsPeersOf s) (tempBanExpire dur tick (bsTempOf s))
+    (queueAppend (expiredEvents (tempBanExpired dur tick (bsTempOf s))) (bsEventsOf s))
+-- Row 8 on the manager state: the committee PeerIds leave the cache. There
+-- is no event.
+def forgiveTemp : PeerIds -> BanState -> BanState :=
+  fun (ks : PeerIds) (s : BanState) => banStateOf (bsPeersOf s) (tempBanForgive ks (bsTempOf s)) (bsEventsOf s)
+
+-- Slots (S7): the limits of section 13 rows 12, 14, 15, 16, 20, 34 and 35.
+-- SlotLimits (Q-S6-1 (a) pattern): limits that the node config gives.
+--   targetPeersOf: target_num_peers; crates/config/src/network.rs:843.
+--   maxPeersOf: max_peers(); crates/config/src/network.rs:913-915.
+--   maxOutboundDialingOf: max_outbound_dialing_peers();
+--     crates/config/src/network.rs:939.
+--   tempBanCapOf: max_temporarily_banned_peers;
+--     crates/config/src/network.rs:884, default 100 at :905.
+--   maxMultiaddrsOf: MAX_MULTIADDRS_PER_PEER;
+--     crates/network-libp2p/src/peers/peer.rs:41.
+--   maxBannedOf: max_banned_peers;
+--     crates/config/src/network.rs:874, default 100 at :903.
+--   maxDisconnectedOf: max_disconnected_peers;
+--     crates/config/src/network.rs:876, default 100 at :904.
+-- The Rust code calculates max_peers from the target with an f32 product.
+-- The model takes the two max values as fields and does not calculate them.
+family SlotLimits := slotLimitsOf (targetPeersOf : Nat) (maxPeersOf : Nat) (maxOutboundDialingOf : Nat)
+  (tempBanCapOf : Nat) (maxMultiaddrsOf : Nat) (maxBannedOf : Nat) (maxDisconnectedOf : Nat)
+
+-- Row 12, peer_limit_reached
+-- (crates/network-libp2p/src/peers/manager.rs:1301-1310). A dialer end:
+-- the connected count is at or above the dial limit. A listener end: the
+-- connected-or-dialing count is at or above the peer limit. The two
+-- counts include privileged peers.
+family Endpoint := endDialer | endListener
+def connIsConnected : ConnStatus -> Flag :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Flag) flagNo flagYes flagNo
+    (fun (b : Flag) => flagNo) (fun (n : Nat) => flagNo) (fun (n : Nat) => flagNo) s
+def tableConnected : PeerTable -> Nat :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) =>
+      flagIf (connIsConnected (peerStatusOf w)) (natAddSat ih 1) ih) xs
+def tableConnectedOrDialing : PeerTable -> Nat :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) =>
+      flagIf (connIsConnectedOrDialing (peerStatusOf w)) (natAddSat ih 1) ih) xs
+def peerLimitReached : SlotLimits -> Endpoint -> PeerTable -> Flag :=
+  fun (l : SlotLimits) (e : Endpoint) (t : PeerTable) => elim (fun (x : Endpoint) => Flag)
+    (natLe (maxOutboundDialingOf l) (tableConnected t))
+    (natLe (maxPeersOf l) (tableConnectedOrDialing t)) e
+-- peer_is_privileged (manager.rs:709-711): a policy that protects
+-- retention, or admission privilege. The flag admitted is the result of
+-- the admission check. It comes from the operator config and the
+-- admission mode, not from a peer event.
+def peerPrivileged : PeerPolicy -> Flag -> Flag :=
+  fun (p : PeerPolicy) (admitted : Flag) => flagIf (retentionProtectedOf p) flagYes admitted
+-- The limit drop (crates/network-libp2p/src/peers/behavior.rs:366): at
+-- the limit, the new connection of a peer that is not privileged is
+-- dropped. The connection of a privileged peer stays.
+def limitDrop : SlotLimits -> Endpoint -> Flag -> PeerTable -> Flag :=
+  fun (l : SlotLimits) (e : Endpoint) (privileged : Flag) (t : PeerTable) =>
+    flagIf privileged flagNo (peerLimitReached l e t)
+
+-- Row 16, the public share
+-- (crates/network-libp2p/src/peers/public_share.rs).
+-- privileged_reserve (25-32): floor(total * reserve / established), with
+-- the two S6 fields of Params. The model divides first: with q = total /
+-- established and m = total - q * established, the value is q * reserve +
+-- floor(m * reserve / established). With the S6 constants no product is
+-- past the Nat range. An established field of 0 gives the reserve 0 (the
+-- Rust constant is 128, so the Rust division has no zero divisor).
+def privilegedReserve : Params -> Nat -> Nat :=
+  fun (p : Params) (total : Nat) => option 0 (fun (e : NonZero Nat) =>
+    natAddSat (natMulSat (natDiv total e) (privilegedReserveOf p))
+      (natDiv (natMulSat (natSub total (natMulSat (natDiv total e) (establishedOf p))) (privilegedReserveOf p)) e))
+    (nonZero (establishedOf p))
+-- Held: the connection ids that hold a slot, each with its peer. The head
+-- is the newest. The Rust code keeps the count for each holder in a second
+-- map; the model counts from this list.
+family Held := heldNil | heldCons (heldConnOf : Nat) (heldPeerOf : PeerId) (heldTailOf : Held)
+family PublicShare := publicShareOf (shareCapOf : Nat) (sharePerPeerOf : Nat) (shareHeldOf : Held)
+-- of (61-68): the share is the total less the reserve. The limit for each
+-- peer is the S6 field perPublicPeerOf, and not more than the ceiling.
+def publicShareAt : Params -> Nat -> Nat -> PublicShare :=
+  fun (p : Params) (total : Nat) (ceiling : Nat) =>
+    publicShareOf (natSub total (privilegedReserve p total)) (natMin (perPublicPeerOf p) ceiling) heldNil
+def heldHas : Nat -> Held -> Flag :=
+  fun (c : Nat) (xs : Held) => elim (fun (t : Held) => Flag) flagNo
+    (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Flag) => flagIf (natEq c h) flagYes ih) xs
+def heldLen : Held -> Nat :=
+  fun (xs : Held) => elim (fun (t : Held) => Nat) 0
+    (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Nat) => natAddSat ih 1) xs
+def heldBy : PeerId -> Held -> Nat :=
+  fun (p : PeerId) (xs : Held) => elim (fun (t : Held) => Nat) 0
+    (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Nat) => flagIf (peerIdSame p k) (natAddSat ih 1) ih) xs
+def heldDrop : Nat -> Held -> Held :=
+  fun (c : Nat) (xs : Held) => elim (fun (t : Held) => Held) heldNil
+    (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Held) => flagIf (natEq c h) rest (heldCons h k ih)) xs
+family ShareResult := shareOk | shareFull | sharePerPeerFull
+family ShareOut := shareOutOf (shareStateOf : PublicShare) (shareResultOf : ShareResult)
+-- reserve (75-91), in this order: a connection id that holds a slot is
+-- accepted with no second count; a full share refuses; a peer at its
+-- limit is refused; if not, the id takes a slot.
+def shareReserve : Nat -> PeerId -> PublicShare -> ShareOut :=
+  fun (c : Nat) (k : PeerId) (s : PublicShare) =>
+    flagIf (heldHas c (shareHeldOf s)) (shareOutOf s shareOk)
+      (flagIf (natLe (shareCapOf s) (heldLen (shareHeldOf s))) (shareOutOf s shareFull)
+        (flagIf (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) (shareOutOf s sharePerPeerFull)
+          (shareOutOf (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s))) shareOk)))
+-- release (94-97): the slot of the connection id is free again. An id
+-- with no slot changes nothing.
+def shareRelease : Nat -> PublicShare -> PublicShare :=
+  fun (c : Nat) (s : PublicShare) => publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldDrop c (shareHeldOf s))
+
+-- Row 20, ReservedPool::try_acquire
+-- (crates/network-libp2p/src/sync/admission.rs:119-126). PeerTier
+-- (46-52): the committee state gives the tier, not a peer event.
+family PeerTier := tierCommittee | tierPublic
+-- Reserves: the free permits in the reserve of each key that asked for a
+-- permit. A key that is not in the list has its full reserve free
+-- (135-140).
+family Reserves := rsvNil | rsvCons (rsvKeyOf : BlsPublicKey) (rsvFreeOf : Nat) (rsvTailOf : Reserves)
+family ReservedPool := reservedPoolOf (poolPublicFreeOf : Nat) (poolPerKeyOf : Nat) (poolReservesOf : Reserves)
+family PermitSource := permitNone | permitReserve | permitPublic
+family PoolOut := poolOutOf (poolStateOf : ReservedPool) (poolPermitOf : PermitSource)
+def blsKeySame : BlsPublicKey -> BlsPublicKey -> Flag :=
+  fun (a : BlsPublicKey) (b : BlsPublicKey) => natEq (blsKeyKey a) (blsKeyKey b)
+def reserveFree : Nat -> BlsPublicKey -> Reserves -> Nat :=
+  fun (full : Nat) (k : BlsPublicKey) (xs : Reserves) => elim (fun (t : Reserves) => Nat) full
+    (fun (h : BlsPublicKey) (n : Nat) (rest : Reserves) (ih : Nat) => flagIf (blsKeySame k h) n ih) xs
+def reserveSet : BlsPublicKey -> Nat -> Reserves -> Reserves :=
+  fun (k : BlsPublicKey) (v : Nat) (xs : Reserves) => elim (fun (t : Reserves) => Reserves) (rsvCons k v rsvNil)
+    (fun (h : BlsPublicKey) (n : Nat) (rest : Reserves) (ih : Reserves) =>
+      flagIf (blsKeySame k h) (rsvCons h v rest) (rsvCons h n ih)) xs
+def poolTakePublic : ReservedPool -> PoolOut :=
+  fun (s : ReservedPool) => flagIf (natEq (poolPublicFreeOf s) 0) (poolOutOf s permitNone)
+    (poolOutOf (reservedPoolOf (natSub (poolPublicFreeOf s) 1) (poolPerKeyOf s) (poolReservesOf s)) permitPublic)
+-- reserve_of (143-149) makes the reserve of a key on first use, so the
+-- key is in the list after each committee call.
+def poolTouch : BlsPublicKey -> ReservedPool -> ReservedPool :=
+  fun (k : BlsPublicKey) (s : ReservedPool) => reservedPoolOf (poolPublicFreeOf s) (poolPerKeyOf s)
+    (reserveSet k (reserveFree (poolPerKeyOf s) k (poolReservesOf s)) (poolReservesOf s))
+def poolTakeReserve : BlsPublicKey -> ReservedPool -> PoolOut :=
+  fun (k : BlsPublicKey) (s : ReservedPool) =>
+    flagIf (natEq (reserveFree (poolPerKeyOf s) k (poolReservesOf s)) 0) (poolTakePublic (poolTouch k s))
+      (poolOutOf (reservedPoolOf (poolPublicFreeOf s) (poolPerKeyOf s)
+        (reserveSet k (natSub (reserveFree (poolPerKeyOf s) k (poolReservesOf s)) 1) (poolReservesOf s))) permitReserve)
+-- A committee key takes from its own reserve first, then from the public
+-- share. A public key takes only from the public share.
+def poolTryAcquire : BlsPublicKey -> PeerTier -> ReservedPool -> PoolOut :=
+  fun (k : BlsPublicKey) (tr : PeerTier) (s : ReservedPool) =>
+    elim (fun (t : PeerTier) => PoolOut) (poolTakeReserve k s) (poolTakePublic s) tr
+-- A permit goes back to the share it came from (the doc at 116-118).
+def poolRelease : BlsPublicKey -> PermitSource -> ReservedPool -> ReservedPool :=
+  fun (k : BlsPublicKey) (src : PermitSource) (s : ReservedPool) => elim (fun (t : PermitSource) => ReservedPool) s
+    (reservedPoolOf (poolPublicFreeOf s) (poolPerKeyOf s)
+      (reserveSet k (natAddSat (reserveFree (poolPerKeyOf s) k (poolReservesOf s)) 1) (poolReservesOf s)))
+    (reservedPoolOf (natAddSat (poolPublicFreeOf s) 1) (poolPerKeyOf s) (poolReservesOf s)) src
+
+-- Row 34, the authority part of verify_gossip
+-- (crates/network-libp2p/src/consensus.rs:2741-2766). The size cap
+-- at the start of the function and the handler are S10 work.
+family BlsKeys := bkNil | bkCons (bkHeadOf : BlsPublicKey) (bkTailOf : BlsKeys)
+def blsKeyMember : BlsPublicKey -> BlsKeys -> Flag :=
+  fun (k : BlsPublicKey) (xs : BlsKeys) => elim (fun (t : BlsKeys) => Flag) flagNo
+    (fun (h : BlsPublicKey) (rest : BlsKeys) (ih : Flag) => flagIf (blsKeySame k h) flagYes ih) xs
+-- GossipSource: no source, a source with no resolved BLS key, or a source
+-- with its key. TopicAuth: the entry of the topic in the publisher map:
+-- no entry, an open topic, or a topic with a key list. The key lists come
+-- from the committee state, not from a peer event.
+family GossipSource := srcNone | srcUnresolved | srcKey (srcKeyOf : BlsPublicKey)
+family TopicAuth := topicAbsent | topicOpen | topicRestricted (topicKeysOf : BlsKeys)
+def gossipAuthorized : GossipSource -> TopicAuth -> Flag :=
+  fun (src : GossipSource) (auth : TopicAuth) => elim (fun (t : TopicAuth) => Flag) flagNo
+    (elim (fun (x : GossipSource) => Flag) flagNo flagYes (fun (k : BlsPublicKey) => flagYes) src)
+    (fun (keys : BlsKeys) => elim (fun (x : GossipSource) => Flag) flagNo flagNo
+      (fun (k : BlsPublicKey) => blsKeyMember k keys) src) auth
+
+-- Row 35, Budget::acquire
+-- (crates/network-libp2p/src/source_admission/core.rs:162-198).
+-- KeyCounts: a count for each Nat key. A new key goes to the end.
+family KeyCounts := kcNil | kcCons (kcKeyOf : Nat) (kcCountOf : Nat) (kcTailOf : KeyCounts)
+def kcGet : Nat -> KeyCounts -> Nat :=
+  fun (a : Nat) (xs : KeyCounts) => elim (fun (t : KeyCounts) => Nat) 0
+    (fun (h : Nat) (n : Nat) (rest : KeyCounts) (ih : Nat) => flagIf (natEq a h) n ih) xs
+def kcHas : Nat -> KeyCounts -> Flag :=
+  fun (a : Nat) (xs : KeyCounts) => elim (fun (t : KeyCounts) => Flag) flagNo
+    (fun (h : Nat) (n : Nat) (rest : KeyCounts) (ih : Flag) => flagIf (natEq a h) flagYes ih) xs
+def kcLen : KeyCounts -> Nat :=
+  fun (xs : KeyCounts) => elim (fun (t : KeyCounts) => Nat) 0
+    (fun (h : Nat) (n : Nat) (rest : KeyCounts) (ih : Nat) => natAddSat ih 1) xs
+def kcBump : Nat -> KeyCounts -> KeyCounts :=
+  fun (a : Nat) (xs : KeyCounts) => elim (fun (t : KeyCounts) => KeyCounts) (kcCons a 1 kcNil)
+    (fun (h : Nat) (n : Nat) (rest : KeyCounts) (ih : KeyCounts) =>
+      flagIf (natEq a h) (kcCons h (natAddSat n 1) rest) (kcCons h n ih)) xs
+-- SourceLimits: the five limits of the config (the fields that the span
+-- reads). Occupancy: the connection count and the counts for each peer
+-- key, each address and each prefix.
+family SourceLimits := sourceLimitsOf (limConnectionsOf : Nat) (limPerPeerOf : Nat) (limPerAddressOf : Nat)
+  (limPerPrefixOf : Nat) (limSourcesOf : Nat)
+family Occupancy := occupancyOf (occConnectionsOf : Nat) (occPeersOf : KeyCounts) (occAddressesOf : KeyCounts)
+  (occPrefixesOf : KeyCounts)
+family AdmitResult := admitOk | admitProcessFull | admitPeerFull | admitAddressFull | admitPrefixFull | admitSourcesFull
+family AdmitOut := admitOutOf (admitStateOf : Occupancy) (admitResultOf : AdmitResult)
+-- budgetAcquire l a px k o: a is the key of the canonical address, px is
+-- the key of its prefix and k is the key of the peer (163-164; the two
+-- address functions are not in the model). The checks are in the Rust
+-- order: process (167), peer (170), address (175), prefix (180), then a
+-- new address when the address table is at the sources limit (185). If no
+-- check refuses, each of the four counts goes up by 1 (191-194). A refusal
+-- changes nothing. The lock error (165) is not in the model.
+def budgetAcquire : SourceLimits -> Nat -> Nat -> Nat -> Occupancy -> AdmitOut :=
+  fun (l : SourceLimits) (a : Nat) (px : Nat) (k : Nat) (o : Occupancy) =>
+    flagIf (natLe (limConnectionsOf l) (occConnectionsOf o)) (admitOutOf o admitProcessFull)
+      (flagIf (natLe (limPerPeerOf l) (kcGet k (occPeersOf o))) (admitOutOf o admitPeerFull)
+        (flagIf (natLe (limPerAddressOf l) (kcGet a (occAddressesOf o))) (admitOutOf o admitAddressFull)
+          (flagIf (natLe (limPerPrefixOf l) (kcGet px (occPrefixesOf o))) (admitOutOf o admitPrefixFull)
+            (flagIf (flagIf (kcHas a (occAddressesOf o)) flagNo (natLe (limSourcesOf l) (kcLen (occAddressesOf o))))
+              (admitOutOf o admitSourcesFull)
+              (admitOutOf (occupancyOf (natAddSat (occConnectionsOf o) 1) (kcBump k (occPeersOf o))
+                (kcBump a (occAddressesOf o)) (kcBump px (occPrefixesOf o))) admitOk)))))
+
+-- Rows 14 and 15, process_peer_exchange
+-- (crates/network-libp2p/src/peers/manager.rs:1555-1593).
+-- Addrs: the addresses of one entry. Each address has its IP address, if
+-- it has one.
+family AddrIp := addrNoIp | addrIp (addrIpOf : IpAddr)
+family Addrs := adNil | adCons (adAddrOf : Multiaddr) (adIpOf : AddrIp) (adTailOf : Addrs)
+def addrsLen : Addrs -> Nat :=
+  fun (xs : Addrs) => elim (fun (t : Addrs) => Nat) 0
+    (fun (m : Multiaddr) (i : AddrIp) (rest : Addrs) (ih : Nat) => natAddSat ih 1) xs
+def addrsAnyIp : Addrs -> Flag :=
+  fun (xs : Addrs) => elim (fun (t : Addrs) => Flag) flagNo
+    (fun (m : Multiaddr) (i : AddrIp) (rest : Addrs) (ih : Flag) =>
+      elim (fun (x : AddrIp) => Flag) ih (fun (ip : IpAddr) => flagYes) i) xs
+def addrsAnyBanned : BannedPeers -> Addrs -> Flag :=
+  fun (b : BannedPeers) (xs : Addrs) => elim (fun (t : Addrs) => Flag) flagNo
+    (fun (m : Multiaddr) (i : AddrIp) (rest : Addrs) (ih : Flag) =>
+      elim (fun (x : AddrIp) => Flag) ih (fun (ip : IpAddr) => flagIf (ipBanned ip b) flagYes ih) i) xs
+-- has_valid_unbanned_ips (manager.rs:2706-2719): one address or more has
+-- an IP address, and no IP address is banned (row 9).
+def addrsValidUnbanned : BannedPeers -> Addrs -> Flag :=
+  fun (b : BannedPeers) (xs : Addrs) => flagIf (addrsAnyBanned b xs) flagNo (addrsAnyIp xs)
+-- Exchange: the entries of one exchange message in the order of the
+-- random sample (trusted input of the trace). The two flags of an entry
+-- are the result of the dial check and of the admission scope check for
+-- its key. Row 15: the S6 field peerExchangeOf is the cap on the entries
+-- of one message; the decode step that applies it is not in this block.
+family Exchange := exNil | exCons (exKeyOf : PeerId) (exAddrsOf : Addrs) (exDialOf : Flag) (exScopeOf : Flag)
+  (exTailOf : Exchange)
+def exchangeLen : Exchange -> Nat :=
+  fun (xs : Exchange) => elim (fun (t : Exchange) => Nat) 0
+    (fun (k : PeerId) (a : Addrs) (dial : Flag) (scope : Flag) (rest : Exchange) (ih : Nat) => natAddSat ih 1) xs
+def exchangeFits : Params -> Exchange -> Flag :=
+  fun (p : Params) (xs : Exchange) => natLe (exchangeLen xs) (peerExchangeOf p)
+-- eligible_for_discovery (manager.rs:2741-2747): not the local peer, not
+-- more addresses than the limit, valid IP addresses that are not banned,
+-- a peer that can be dialed, and a peer in the admission scope.
+def exchangeEligible : SlotLimits -> PeerId -> BannedPeers -> PeerId -> Addrs -> Flag -> Flag -> Flag :=
+  fun (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (k : PeerId) (a : Addrs) (dial : Flag) (scope : Flag) =>
+    flagIf (peerIdSame localId k) flagNo
+      (flagIf (natLe (addrsLen a) (maxMultiaddrsOf l))
+        (flagIf (addrsValidUnbanned b a) (flagIf dial scope flagNo) flagNo) flagNo)
+-- Discovery: the discovery set. A known key gets the new addresses; a new
+-- key goes to the end.
+family Discovery := dsNil | dsCons (dsKeyOf : PeerId) (dsAddrsOf : Addrs) (dsTailOf : Discovery)
+def discoveryLen : Discovery -> Nat :=
+  fun (xs : Discovery) => elim (fun (t : Discovery) => Nat) 0
+    (fun (k : PeerId) (a : Addrs) (rest : Discovery) (ih : Nat) => natAddSat ih 1) xs
+def discoveryPut : PeerId -> Addrs -> Discovery -> Discovery :=
+  fun (k : PeerId) (a : Addrs) (xs : Discovery) => elim (fun (t : Discovery) => Discovery) (dsCons k a dsNil)
+    (fun (h : PeerId) (w : Addrs) (rest : Discovery) (ih : Discovery) =>
+      flagIf (peerIdSame k h) (dsCons h a rest) (dsCons h w ih)) xs
+-- max_discovery_peers (crates/config/src/network.rs:946-947): two times
+-- the target. natAddSat keeps the value at the top of the Nat range.
+def maxDiscoveryPeers : SlotLimits -> Nat := fun (l : SlotLimits) => natAddSat (targetPeersOf l) (targetPeersOf l)
+-- exchangeNext: the first eligible entry and the entries after it.
+family ExPick := pickNone | pickOne (pickKeyOf : PeerId) (pickAddrsOf : Addrs) (pickRestOf : Exchange)
+def exchangeNext : SlotLimits -> PeerId -> BannedPeers -> Exchange -> ExPick :=
+  fun (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (xs : Exchange) => elim (fun (t : Exchange) => ExPick) pickNone
+    (fun (k : PeerId) (a : Addrs) (dial : Flag) (scope : Flag) (rest : Exchange) (ih : ExPick) =>
+      flagIf (exchangeEligible l localId b k a dial scope) (pickOne k a rest) ih) xs
+family ExFill := exFillOf (fillExchangeOf : Exchange) (fillDiscoveryOf : Discovery)
+def exchangeFillStep : SlotLimits -> PeerId -> BannedPeers -> ExFill -> ExFill :=
+  fun (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (s : ExFill) =>
+    elim (fun (t : ExPick) => ExFill) (exFillOf exNil (fillDiscoveryOf s))
+      (fun (k : PeerId) (a : Addrs) (rest : Exchange) => exFillOf rest (discoveryPut k a (fillDiscoveryOf s)))
+      (exchangeNext l localId b (fillExchangeOf s))
+-- processPeerExchange (row 14): a set at or above the cap does not
+-- change. If not, the first eligible entries go in, and their count is
+-- not more than the cap less the current count.
+-- So the count of the set after the step is not more than the cap, for
+-- each order of the entries.
+def processPeerExchange : SlotLimits -> PeerId -> BannedPeers -> Exchange -> Discovery -> Discovery :=
+  fun (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (xs : Exchange) (d : Discovery) =>
+    flagIf (natLe (maxDiscoveryPeers l) (discoveryLen d)) d
+      (fillDiscoveryOf (fold (fun (acc : ExFill) => exchangeFillStep l localId b acc) (exFillOf xs d)
+        (natSub (maxDiscoveryPeers l) (discoveryLen d))))
+
+-- The prune and the absent-key steps (S7): section 13 row 13.
+-- Roles (Q-S7-5): the policy and the admission flag of each peer are
+-- trusted input of the trace. The Rust manager calculates them from the
+-- trust state (peer_policy,
+-- crates/network-libp2p/src/peers/manager.rs:1609-1614;
+-- admission_is_privileged, manager.rs:591-594), not from the peer record.
+-- A PeerId that the list does not have has the default policy and no
+-- admission privilege. The first entry of a PeerId is the entry in use.
+family Roles := rlNil | rlCons (rlKeyOf : PeerId) (rlPolicyOf : PeerPolicy) (rlAdmittedOf : Flag) (rlTailOf : Roles)
+def rolePolicy : PeerId -> Roles -> PeerPolicy :=
+  fun (k : PeerId) (xs : Roles) => elim (fun (t : Roles) => PeerPolicy) policyDefault
+    (fun (h : PeerId) (pol : PeerPolicy) (adm : Flag) (rest : Roles) (ih : PeerPolicy) => flagIf (peerIdSame k h) pol ih) xs
+def roleAdmitted : PeerId -> Roles -> Flag :=
+  fun (k : PeerId) (xs : Roles) => elim (fun (t : Roles) => Flag) flagNo
+    (fun (h : PeerId) (pol : PeerPolicy) (adm : Flag) (rest : Roles) (ih : Flag) => flagIf (peerIdSame k h) adm ih) xs
+def rolePrivileged : PeerId -> Roles -> Flag :=
+  fun (k : PeerId) (r : Roles) => peerPrivileged (rolePolicy k r) (roleAdmitted k r)
+
+-- The default peer (Peer::new_unidentified,
+-- crates/network-libp2p/src/peers/peer.rs:183-196): the default score at
+-- the tick, the history LoadOnly
+-- (crates/network-libp2p/src/peers/penalty.rs:74-75), the status Unknown
+-- (crates/network-libp2p/src/peers/status.rs:40-41), no observed IP
+-- address, not routable.
+def peerUnidentified : ScoreParams -> Nat -> Peer :=
+  fun (c : ScoreParams) (tick : Nat) => peerOf (scoreNew c tick) histLoadOnly connUnknown ipNil flagNo
+-- The absent-key path of update_connection_status
+-- (crates/network-libp2p/src/peers/all_peers.rs:382-395): a PeerId that
+-- the table does not have gets the default peer, then the step runs. The
+-- identity repair (all_peers.rs:368-381) is not in the model.
+def tablePeerOr : ScoreParams -> Nat -> PeerId -> PeerTable -> Peer :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (t : PeerTable) =>
+    option (peerUnidentified c tick) (fun (v : Peer) => v) (tableGet k t)
+def toBannedKey : Params -> ScoreParams -> Nat -> PeerId -> AllPeers -> StepOut :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) =>
+    toBannedAt p c tick k (tablePeerOr c tick k (apTableOf a)) a
+def toDisconnectingKey : ScoreParams -> Nat -> Flag -> PeerId -> AllPeers -> StepOut :=
+  fun (c : ScoreParams) (tick : Nat) (banned : Flag) (k : PeerId) (a : AllPeers) =>
+    toDisconnectingAt banned k (tablePeerOr c tick k (apTableOf a)) a
+def toDisconnectedKey : ScoreParams -> Nat -> PeerId -> AllPeers -> StepOut :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) =>
+    toDisconnectedAt tick k (tablePeerOr c tick k (apTableOf a)) a
+
+-- disconnect_peer (manager.rs:1404-1421): the event first (DisconnectPeerX
+-- if the caller supports discovery, DisconnectPeer if not), then the step
+-- to Disconnecting with no banned flag, then apply_peer_action on the
+-- result of the step. For a peer that is Connected or Dialing the action
+-- is DisconnectWithPX: the temp ban and a second event. The exchange list
+-- of the DisconnectPeerX event is not in the model.
+def disconnectPeer : ScoreParams -> Nat -> Nat -> Flag -> PeerId -> BanState -> BanState :=
+  fun (c : ScoreParams) (cap : Nat) (tick : Nat) (px : Flag) (k : PeerId) (s : BanState) =>
+    reportApply cap tick k (toDisconnectingKey c tick flagNo k (bsPeersOf s))
+      (bsPush (flagIf px (evDisconnectPx k) (evDisconnect k)) s)
+
+-- Row 13, prune_connected_peers (manager.rs:1504-1535). The list is
+-- connected_peers_by_score_and_routability (all_peers.rs:1020-1033): the
+-- connected peers, a shuffle, then a stable sort on the key (score,
+-- routable). The score order compares only the aggregate score
+-- (crates/network-libp2p/src/peers/score.rs:175-181). The lowest score is
+-- first. On equal scores a peer that is not routable is first. The
+-- shuffle is the tie order of the event (Q-S7-6 (a)): a PeerId of the
+-- order that has no connected peer is ignored, a second copy of a PeerId
+-- is ignored, and a connected peer that the order does not have follows
+-- in table order. Thus the step is total for each order.
+def peerIdMember : PeerId -> PeerIds -> Flag :=
+  fun (k : PeerId) (xs : PeerIds) => elim (fun (t : PeerIds) => Flag) flagNo
+    (fun (h : PeerId) (rest : PeerIds) (ih : Flag) => flagIf (peerIdSame k h) flagYes ih) xs
+def tableDrop : PeerId -> PeerTable -> PeerTable :=
+  fun (k : PeerId) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) => flagIf (peerIdSame k h) ih (ptCons h w ih)) xs
+def tableAppend : PeerTable -> PeerTable -> PeerTable :=
+  fun (xs : PeerTable) (ys : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ys
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) => ptCons h w ih) xs
+def tableConnectedOnly : PeerTable -> PeerTable :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (connIsConnected (peerStatusOf w)) (ptCons h w ih) ih) xs
+def pruneFront : PeerIds -> PeerTable -> PeerTable :=
+  fun (ks : PeerIds) (c : PeerTable) => elim (fun (t : PeerIds) => PeerTable) ptNil
+    (fun (h : PeerId) (rest : PeerIds) (ih : PeerTable) =>
+      option ih (fun (v : Peer) => ptCons h v (tableDrop h ih)) (tableGet h c)) ks
+def pruneRest : PeerIds -> PeerTable -> PeerTable :=
+  fun (ks : PeerIds) (c : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (peerIdMember h ks) ih (ptCons h w ih)) c
+def pruneTieOf : PeerIds -> PeerTable -> PeerTable :=
+  fun (ks : PeerIds) (c : PeerTable) => tableAppend (pruneFront ks c) (pruneRest ks c)
+def pruneTieOrder : PeerIds -> PeerTable -> PeerTable :=
+  fun (ks : PeerIds) (t : PeerTable) => pruneTieOf ks (tableConnectedOnly t)
+-- The sort key order: pruneKeyLe a b tells that the key of a is at or
+-- below the key of b. pruneSort is an insertion sort. A peer goes before
+-- the first peer that has a key at or above its key, so the sort is stable.
+def pruneKeyLe : Peer -> Peer -> Flag :=
+  fun (a : Peer) (b : Peer) =>
+    flagIf (sgnLe (aggregateScoreOf (peerScoreOf b)) (aggregateScoreOf (peerScoreOf a)))
+      (flagIf (sgnLe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b)))
+        (flagIf (peerRoutableOf a) (peerRoutableOf b) flagYes) flagNo)
+      flagYes
+def pruneInsert : PeerId -> Peer -> PeerTable -> PeerTable :=
+  fun (k : PeerId) (v : Peer) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) (ptCons k v ptNil)
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (pruneKeyLe v w) (ptCons k v (ptCons h w rest)) (ptCons h w ih)) xs
+def pruneSort : PeerTable -> PeerTable :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) => pruneInsert h w ih) xs
+-- The candidates are the peers of the sorted list that are not privileged
+-- (no admission privilege and no retention protection). The excess is the
+-- connected count less the target; the count includes privileged peers.
+-- Each of the first excess candidates gets disconnect_peer with discovery
+-- support. A privileged peer is never a candidate (law E1, Q-S7-4 (a)).
+def pruneCandidates : Roles -> PeerTable -> PeerTable :=
+  fun (r : Roles) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (rolePrivileged h r) ih (ptCons h w ih)) xs
+def pruneExcess : SlotLimits -> PeerTable -> Nat :=
+  fun (l : SlotLimits) (t : PeerTable) => natSub (tableConnected t) (targetPeersOf l)
+-- The walk is an elim on the candidate list. The motive takes the count n
+-- and the state. While n > 0, a step disconnects the head and gives n - 1
+-- to the rest. At n = 0, a step keeps the state.
+def pruneWalk : ScoreParams -> SlotLimits -> Nat -> PeerTable -> Nat -> BanState -> BanState :=
+  fun (c : ScoreParams) (l : SlotLimits) (tick : Nat) (xs : PeerTable) =>
+    elim (fun (t : PeerTable) => Nat -> BanState -> BanState) (fun (n : Nat) (s : BanState) => s)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat -> BanState -> BanState) =>
+        fun (n : Nat) (s : BanState) =>
+          ih (natSub n 1) (flagIf (natLe n 0) s (disconnectPeer c (tempBanCapOf l) tick flagYes h s))) xs
+def pruneConnected : ScoreParams -> SlotLimits -> Roles -> Nat -> PeerIds -> BanState -> BanState :=
+  fun (c : ScoreParams) (l : SlotLimits) (r : Roles) (tick : Nat) (ks : PeerIds) (s : BanState) =>
+    pruneWalk c l tick (pruneCandidates r (pruneSort (pruneTieOrder ks (apTableOf (bsPeersOf s)))))
+      (pruneExcess l (apTableOf (bsPeersOf s))) s
+
+-- The Mealy step of the peer manager, part 1. One input family, one state
+-- record and one reply family. NetConfig has the config-fed records and
+-- the local PeerId. The roles and the tick are trusted inputs of each
+-- step (Q-S7-5 (b)); they are not parts of the state. The step gives
+-- tempBanCapOf to each ban def and the role policy of the peer to the
+-- penalty report. The duration of a temp ban is reconnectTicksOf.
+-- Inputs from peers: inPenalty (the penalty report), inPermitAcquire and
+-- inPermitRelease (row 20), inBudgetAcquire (row 35), inExchange (row 14),
+-- inConnHook and inConnFree (the public share), inConnected (row 12).
+-- The tier of inPermitAcquire is the result of the committee lookup of
+-- the caller: it is a trusted field, not a value that the peer selects.
+-- inExchange has the entries of one exchange message. The step takes the
+-- dial flag of each entry from the peer table and does not use the dial
+-- flag of the input. The scope flag of an entry is the result of the
+-- admission scope check for its key: it is a trusted field. The order of
+-- the entries is the order of the random sample: it is a trusted value
+-- also.
+-- The swarm gives three callbacks for one connection, and the step has
+-- one input for each callback. The first is the established hook
+-- (inConnHook): the checks and the share reserve. The second is the
+-- ConnectionEstablished event: the step to Connected and the limit drop.
+-- It is the input inConnected. The third is the release
+-- (inConnFree): it comes with DialFailure, ListenFailure or
+-- ConnectionClosed. Thus the share reserve is before the limit drop, and
+-- the limit drop does not release the slot. The connection id is a
+-- trusted field: the swarm gives one id to each connection. The step to
+-- Dialing is the dial path of this node: it is not an input from a peer.
+-- Trusted inputs: inHeartbeat (the temp-ban part of the heartbeat),
+-- inPrune (row 13, with the tie order of Q-S7-6 (a)), inForgive (row 8) and
+-- inCommittee (the committee update: forgive, the step to Unbanned and
+-- the score reset for each PeerId of the list).
+-- inClosed is the ConnectionClosed event with no remaining connection of
+-- the peer (behavior.rs:395): register_disconnected. The remaining count
+-- is trusted, as the connection id is. The release of the same callback
+-- is the input inConnFree. The step queues evPeerDisconnected first for
+-- a peer that is Connected or Disconnecting (closedEvent).
+-- The reply has the permit source of an acquire, the result of the
+-- established hook (inConnHook), the result of inConnected or the result of a
+-- budget acquire. Each other input gives replyNone. The peer events of a
+-- step are in the event queue of the state.
+family NetConfig := netConfigOf (cfgParamsOf : Params) (cfgScoreOf : ScoreParams) (cfgLimitsOf : SlotLimits)
+  (cfgSourceOf : SourceLimits) (cfgLocalOf : PeerId)
+family NetState := netOf (netBanOf : BanState) (netShareOf : PublicShare) (netPoolOf : ReservedPool)
+  (netOccupancyOf : Occupancy) (netDiscoveryOf : Discovery)
+family NetInput := inPenalty (inPenaltyPeerOf : PeerId) (inPenaltyOf : Penalty) | inPermitAcquire (inAcquireKeyOf : BlsPublicKey) (inAcquireTierOf : PeerTier) | inPermitRelease (inReleaseKeyOf : BlsPublicKey) (inReleaseSourceOf : PermitSource) | inBudgetAcquire (inBudgetAddressOf : Nat) (inBudgetPrefixOf : Nat) (inBudgetPeerOf : Nat) | inHeartbeat | inPrune (inPruneOrderOf : PeerIds) | inForgive (inForgiveOf : PeerIds) | inExchange (inExchangeOf : Exchange) | inConnHook (inHookConnOf : Nat) (inHookPeerOf : PeerId) | inConnFree (inFreeConnOf : Nat) | inConnected (inConnectedPeerOf : PeerId) (inConnectedEndOf : Endpoint) (inConnectedIpOf : AddrIp) | inCommittee (inCommitteeOf : PeerIds) | inClosed (inClosedOf : PeerId)
+family HookResult := hookOk | hookLocal | hookBanned | hookShareFull | hookPerPeerFull
+family ConnectResult := connectOk | connectDropped
+family NetReply := replyNone | replyPermit (replyPermitOf : PermitSource) | replyAdmit (replyAdmitOf : AdmitResult) | replyHook (replyHookOf : HookResult) | replyConnect (replyConnectOf : ConnectResult)
+family NetOut := netOutOf (outNetOf : NetState) (outReplyOf : NetReply)
+def netWithBan : BanState -> NetState -> NetState :=
+  fun (b : BanState) (s : NetState) => netOf b (netShareOf s) (netPoolOf s) (netOccupancyOf s) (netDiscoveryOf s)
+def netWithShare : PublicShare -> NetState -> NetState :=
+  fun (h : PublicShare) (s : NetState) => netOf (netBanOf s) h (netPoolOf s) (netOccupancyOf s) (netDiscoveryOf s)
+def netWithPool : ReservedPool -> NetState -> NetState :=
+  fun (q : ReservedPool) (s : NetState) => netOf (netBanOf s) (netShareOf s) q (netOccupancyOf s) (netDiscoveryOf s)
+def netWithOccupancy : Occupancy -> NetState -> NetState :=
+  fun (o : Occupancy) (s : NetState) => netOf (netBanOf s) (netShareOf s) (netPoolOf s) o (netDiscoveryOf s)
+def netWithDiscovery : Discovery -> NetState -> NetState :=
+  fun (d : Discovery) (s : NetState) => netOf (netBanOf s) (netShareOf s) (netPoolOf s) (netOccupancyOf s) d
+-- The dial check. Peer::can_dial
+-- (crates/network-libp2p/src/peers/peer.rs:474-482): a peer with the
+-- status Unknown or Disconnected can be dialed. A peer with the status
+-- Connected, Dialing or Banned cannot. A peer with the status
+-- Disconnecting can be dialed only if its banned flag is not set.
+-- AllPeers::can_dial (all_peers.rs:1375-1378): a PeerId that the table
+-- does not have can be dialed.
+def statusCanDial : ConnStatus -> Flag :=
+  fun (c : ConnStatus) => elim (fun (t : ConnStatus) => Flag) flagYes flagNo flagNo
+    (fun (banned : Flag) => flagIf banned flagNo flagYes) (fun (since : Nat) => flagYes) (fun (since : Nat) => flagNo) c
+def tableCanDial : PeerId -> PeerTable -> Flag :=
+  fun (k : PeerId) (t : PeerTable) => option flagYes (fun (v : Peer) => statusCanDial (peerStatusOf v)) (tableGet k t)
+-- exchangeWithDial: each entry gets the dial flag of the table
+-- (eligible_for_discovery, manager.rs:2757). This dial check does not use
+-- the temp bans.
+def exchangeWithDial : PeerTable -> Exchange -> Exchange :=
+  fun (t : PeerTable) (xs : Exchange) => elim (fun (x : Exchange) => Exchange) exNil
+    (fun (k : PeerId) (a : Addrs) (dial : Flag) (scope : Flag) (rest : Exchange) (ih : Exchange) =>
+      exCons k a (tableCanDial k t) scope ih) xs
+-- netExchange: process_peer_exchange (manager.rs:1555-1591) with the
+-- banned IP counts and the peer table of the state.
+def netExchange : NetConfig -> Exchange -> NetState -> NetState :=
+  fun (g : NetConfig) (xs : Exchange) (s : NetState) => netWithDiscovery (processPeerExchange (cfgLimitsOf g) (cfgLocalOf g)
+    (apBannedOf (bsPeersOf (netBanOf s))) (exchangeWithDial (apTableOf (bsPeersOf (netBanOf s))) xs) (netDiscoveryOf s)) s
+def netBanStep : BanState -> NetState -> NetOut :=
+  fun (b : BanState) (s : NetState) => netOutOf (netWithBan b s) replyNone
+def netPermitStep : PoolOut -> NetState -> NetOut :=
+  fun (o : PoolOut) (s : NetState) => netOutOf (netWithPool (poolStateOf o) s) (replyPermit (poolPermitOf o))
+def netAdmitStep : AdmitOut -> NetState -> NetOut :=
+  fun (o : AdmitOut) (s : NetState) => netOutOf (netWithOccupancy (admitStateOf o) s) (replyAdmit (admitResultOf o))
+-- netConnHook: the established hooks of the swarm.
+-- handle_established_inbound_connection
+-- (crates/network-libp2p/src/peers/behavior.rs:162-186) has this order:
+-- the local PeerId is refused; a banned peer is refused (the manager
+-- method peer_banned, manager.rs:1290-1298: the def isBanned, with the
+-- temp-ban cache); check_admission; reserve_public_connection
+-- (manager.rs:720-742: a privileged peer is accepted and takes no slot,
+-- each other peer does the share reserve); reserve_source. The outbound
+-- hook (behavior.rs:188-215) has the same order, with sanitize_ip_addr
+-- before check_admission. The model does not have check_admission and
+-- sanitize_ip_addr: a refusal of one of them is before the share reserve
+-- and takes no slot. reserve_source is the input inBudgetAcquire: one
+-- hook of the Rust code is inConnHook, then inBudgetAcquire.
+def hookOfShare : ShareResult -> HookResult :=
+  fun (x : ShareResult) => elim (fun (t : ShareResult) => HookResult) hookOk hookShareFull hookPerPeerFull x
+def netShareStep : ShareOut -> NetState -> NetOut :=
+  fun (o : ShareOut) (s : NetState) => netOutOf (netWithShare (shareStateOf o) s) (replyHook (hookOfShare (shareResultOf o)))
+def netConnHook : NetConfig -> Roles -> Nat -> PeerId -> NetState -> NetOut :=
+  fun (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState) =>
+    flagIf (peerIdSame k (cfgLocalOf g)) (netOutOf s (replyHook hookLocal))
+      (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+        (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+          (netShareStep (shareReserve c k (netShareOf s)) s)))
+-- The bound of the observed IP set of one peer
+-- (MAX_OBSERVED_IPS_PER_PEER, crates/network-libp2p/src/peers/peer.rs:82).
+def maxObservedIpsPerPeer : Nat := 16
+def ipLen : IpList -> Nat :=
+  fun (xs : IpList) => elim (fun (t : IpList) => Nat) 0 (fun (h : IpAddr) (rest : IpList) (ih : Nat) => natAddSat ih 1) xs
+-- note_observed_ip (peer.rs:304-309): the IP address of the connection
+-- address goes into the observed set if the set has less than the bound.
+-- An address with no IP gives no change. The Rust container is a set,
+-- thus an address that the list has gives no change.
+def peerObserveIp : AddrIp -> Peer -> Peer :=
+  fun (x : AddrIp) (v : Peer) => elim (fun (t : AddrIp) => Peer) v
+    (fun (a : IpAddr) => flagIf (natLe maxObservedIpsPerPeer (ipLen (peerIpsOf v))) v
+      (flagIf (ipMember a (peerIpsOf v)) v
+        (peerOf (peerScoreOf v) (peerHistoryOf v) (peerStatusOf v) (ipCons a (peerIpsOf v)) (peerRoutableOf v)))) x
+-- The step to Connected (handle_connected_transition,
+-- all_peers.rs:612-646). Prior status Disconnected: the disconnected
+-- count - 1. Banned: remove_banned_peer with the addresses that the peer
+-- has BEFORE this connection. Each other status: no count change. Then
+-- register_incoming or register_outgoing (peer.rs:408-453): the observed
+-- IP, and the status Connected for each prior status. The two functions
+-- are different only in the connection counts and the direction, and the
+-- model does not have these. The Rust action is NoAction.
+def toConnectedAt : AddrIp -> PeerId -> Peer -> AllPeers -> AllPeers :=
+  fun (x : AddrIp) (k : PeerId) (v : Peer) (a : AllPeers) =>
+    apSetStatus k (peerObserveIp x v) connConnected (elim (fun (t : ConnStatus) => AllPeers) a a a
+      (fun (b : Flag) => a) (fun (since : Nat) => apDisconnectedDown a)
+      (fun (since : Nat) => allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+      (peerStatusOf v))
+-- register_peer_connection (manager.rs:1427-1472): a peer that the table
+-- part of "is banned" refuses gets no status change. Each other peer gets
+-- the step to Connected; a PeerId that the table does not have gets the
+-- default peer first. The dial result, the dial backoff and the trusted
+-- lookups of the Rust function are not in the model.
+def registerConnection : ScoreParams -> Nat -> AddrIp -> PeerId -> AllPeers -> AllPeers :=
+  fun (c : ScoreParams) (tick : Nat) (x : AddrIp) (k : PeerId) (a : AllPeers) =>
+    flagIf (peerBanned c k a) a (toConnectedAt x k (tablePeerOr c tick k (apTableOf a)) a)
+-- netConnected: on_connection_established (behavior.rs:336-381).
+-- register_peer_connection first; the Rust code does not use its result.
+-- Then the limit check on the table AFTER the register (behavior.rs:366):
+-- at the limit, a peer that is not privileged gets disconnect_peer with
+-- the discovery flag, and the reply is connectDropped. If not, the Rust
+-- code queues the event PeerConnected (behavior.rs:373): the model gives
+-- the reply connectOk and adds the event evPeerConnected. The limit
+-- check, the reply and the event are the same for a banned peer that got
+-- no status change. The share slot of the connection stays: the release
+-- is the input inConnFree.
+def netConnectedAt : NetConfig -> Roles -> Nat -> PeerId -> Endpoint -> BanState -> NetState -> NetOut :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (e : Endpoint) (b : BanState) (s : NetState) =>
+    flagIf (limitDrop (cfgLimitsOf g) e (rolePrivileged k r) (apTableOf (bsPeersOf b)))
+      (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s) (replyConnect connectDropped))
+      (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk))
+def netConnected : NetConfig -> Roles -> Nat -> PeerId -> Endpoint -> AddrIp -> NetState -> NetOut :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (e : Endpoint) (x : AddrIp) (s : NetState) =>
+    netConnectedAt g r tick k e (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))
+      (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s))) s
+-- remove_validator_ip (banned.rs:78-90): each address of the list leaves
+-- the banned counts; the count of the address is not important. The
+-- total does not change.
+def ipCountClear : IpAddr -> IpCounts -> IpCounts :=
+  fun (a : IpAddr) (xs : IpCounts) => elim (fun (t : IpCounts) => IpCounts) icNil
+    (fun (h : IpAddr) (n : Nat) (rest : IpCounts) (ih : IpCounts) => flagIf (ipAddrSame a h) rest (icCons h n ih)) xs
+def bannedClearIps : IpList -> BannedPeers -> BannedPeers :=
+  fun (ips : IpList) (b : BannedPeers) => bannedPeersOf (bannedTotalOf b)
+    (elim (fun (t : IpList) => IpCounts) (bannedByIpOf b) (fun (h : IpAddr) (rest : IpList) (ih : IpCounts) => ipCountClear h ih) ips)
+-- The step to Unbanned (all_peers.rs:846-893). Banned: the status is
+-- Disconnected with the same tick count, remove_banned_peer with the
+-- addresses of the peer, the disconnected count + 1, and the action is
+-- Unban of the addresses. Disconnecting: the banned flag goes away, no
+-- action. Each other status: no change, no action.
+def toUnbannedAt : PeerId -> Peer -> AllPeers -> StepOut :=
+  fun (k : PeerId) (v : Peer) (a : AllPeers) => elim (fun (t : ConnStatus) => StepOut)
+    (stepOutOf a actNone) (stepOutOf a actNone) (stepOutOf a actNone)
+    (fun (b : Flag) => stepDisconnecting flagNo k v actNone a)
+    (fun (since : Nat) => stepOutOf a actNone)
+    (fun (since : Nat) => stepOutOf (apDisconnectedUp (apSetStatus k v (connDisconnected since)
+      (allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a)))) (actUnban (peerIpsOf v)))
+    (peerStatusOf v)
+-- reset_score_to_max (peer.rs:540-543): the score goes to the maximum at
+-- the tick count, and the penalty history goes back to its first value.
+def peerPrimed : ScoreParams -> Nat -> Peer -> Peer :=
+  fun (c : ScoreParams) (tick : Nat) (v : Peer) => peerOf (scoreResetToMax c tick) histLoadOnly (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)
+-- apply_committee_membership (all_peers.rs:1332-1369) for one PeerId of
+-- the committee list. A PeerId that the table does not have gets no
+-- change: the Rust code skips a member with no known network identity.
+-- If the table has it: the step to Unbanned first (the Rust code calls
+-- it only for Banned and for Disconnecting with the banned flag, and
+-- toUnbannedAt changes nothing for each other status). Then
+-- reset_score_to_max for each status, and remove_validator_ip with the
+-- addresses of the peer.
+def memberPrime : ScoreParams -> Nat -> PeerId -> AllPeers -> AllPeers :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) => option a
+    (fun (v : Peer) => allPeersOf (tablePut k (peerPrimed c tick v) (apTableOf a)) (bannedClearIps (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+    (tableGet k (apTableOf a))
+def committeeMember : ScoreParams -> Nat -> PeerId -> AllPeers -> StepOut :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) => option (stepOutOf a actNone)
+    (fun (v : Peer) => stepOutOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k v a))) (stepActionOf (toUnbannedAt k v a)))
+    (tableGet k (apTableOf a))
+-- committeeUpdate: update_committees (manager.rs:1638) on the ban state.
+-- forgive_temporarily_banned first (forgiveTemp), then the member step
+-- for each PeerId of the list, then apply_peer_action for each action:
+-- an Unban action gives the event Unbanned. The step starts at the end
+-- of the list. prepare_committee_dial (manager.rs) makes the same three
+-- calls. The list is trusted input: it has the PeerIds of the members of
+-- the three committee sets. The sets, the lookup events and the
+-- known-peer records of the Rust function are not in the model.
+def committeeUpdate : ScoreParams -> Nat -> Nat -> PeerIds -> BanState -> BanState :=
+  fun (c : ScoreParams) (cap : Nat) (tick : Nat) (ks : PeerIds) (s : BanState) => elim (fun (t : PeerIds) => BanState) (forgiveTemp ks s)
+    (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => reportApply cap tick h (committeeMember c tick h (bsPeersOf ih)) ih) ks
+-- The two table prunes of register_disconnected (all_peers.rs:1046-1047;
+-- Q-S7-11): prune_disconnected_peers (all_peers.rs:1135-1153) and
+-- prune_banned_peers (all_peers.rs:1101-1125). The two use
+-- collect_excess_peers (all_peers.rs:1065-1098). The excess is the counter
+-- less the limit (natSub gives 0 for a counter below the limit). A
+-- candidate is a record that has the status of the prune and is not
+-- exempt. The oldest candidates by the status instant go, and not more
+-- than the excess. The counter includes the exempt records.
+-- Exempt (Q-S7-13): the role policy of the key has retention protection.
+-- The Rust code keeps an operator entry (peer.rs:521-523) and a committee
+-- record (all_peers.rs:1264-1269). The model has no such field: an
+-- unidentified record of a validator key is exempt in the model and not
+-- in the Rust code.
+-- Rank rule: the rank of a candidate with the instant i is the count of
+-- candidates of the full table with an instant less than i, plus the
+-- count of candidates after this record with the instant i. A candidate
+-- goes if its rank is less than the excess. If two candidates have the
+-- same instant, the record nearer the end of the table goes first. The
+-- Rust code does not specify this case (the result follows the order of
+-- a hash map).
+def instantNone : Option Nat := none
+def disconnectedInstant : ConnStatus -> Option Nat :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Option Nat) none none none
+    (fun (b : Flag) => none) (fun (n : Nat) => some n) (fun (n : Nat) => none) s
+def bannedInstant : ConnStatus -> Option Nat :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Option Nat) none none none
+    (fun (b : Flag) => none) (fun (n : Nat) => none) (fun (n : Nat) => some n) s
+def natLess : Nat -> Nat -> Flag :=
+  fun (a : Nat) (b : Nat) => flagIf (natLe a b) (flagIf (natEq a b) flagNo flagYes) flagNo
+def pruneExempt : Roles -> PeerId -> Flag :=
+  fun (r : Roles) (k : PeerId) => retentionProtectedOf (rolePolicy k r)
+def pruneInstant : (ConnStatus -> Option Nat) -> Roles -> PeerId -> Peer -> Option Nat :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (k : PeerId) (v : Peer) =>
+    flagIf (pruneExempt r k) instantNone (f (peerStatusOf v))
+def pruneOlder : (ConnStatus -> Option Nat) -> Roles -> Nat -> PeerTable -> Nat :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (i : Nat) (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) =>
+      option ih (fun (n : Nat) => flagIf (natLess n i) (natAddSat ih 1) ih) (pruneInstant f r h w)) xs
+def pruneSame : (ConnStatus -> Option Nat) -> Roles -> Nat -> PeerTable -> Nat :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (i : Nat) (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) =>
+      option ih (fun (n : Nat) => flagIf (natEq n i) (natAddSat ih 1) ih) (pruneInstant f r h w)) xs
+def pruneGoes : (ConnStatus -> Option Nat) -> Roles -> Nat -> PeerTable -> PeerId -> Peer -> PeerTable -> Flag :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat) (ys : PeerTable) (k : PeerId) (v : Peer) (zs : PeerTable) =>
+    option flagNo (fun (i : Nat) => natLess (natAddSat (pruneOlder f r i ys) (pruneSame f r i zs)) x) (pruneInstant f r k v)
+def pruneKept : (ConnStatus -> Option Nat) -> Roles -> Nat -> PeerTable -> PeerTable :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (pruneGoes f r x xs h w rest) ih (ptCons h w ih)) xs
+def prunePicked : (ConnStatus -> Option Nat) -> Roles -> Nat -> PeerTable -> PeerTable :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat) (xs : PeerTable) => elim (fun (t : PeerTable) => PeerTable) ptNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : PeerTable) =>
+      flagIf (pruneGoes f r x xs h w rest) (ptCons h w ih) ih) xs
+def tableLen : PeerTable -> Nat :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) => natAddSat ih 1) xs
+def disconnectedExcess : SlotLimits -> AllPeers -> Nat :=
+  fun (l : SlotLimits) (a : AllPeers) => natSub (apDisconnectedOf a) (maxDisconnectedOf l)
+def bannedExcess : SlotLimits -> AllPeers -> Nat :=
+  fun (l : SlotLimits) (a : AllPeers) => natSub (bannedTotalOf (apBannedOf a)) (maxBannedOf l)
+-- pruneDisconnected: each record that goes takes 1 from the counter
+-- (all_peers.rs:1148-1151). No event.
+def pruneDisconnected : SlotLimits -> Roles -> AllPeers -> AllPeers :=
+  fun (l : SlotLimits) (r : Roles) (a : AllPeers) =>
+    allPeersOf (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a)) (apBannedOf a)
+      (natSub (apDisconnectedOf a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a))))
+-- prunedBanned: the Banned records that go, in the table order.
+-- pruneBanned: each record that goes gets remove_banned_peer on its IP
+-- addresses (all_peers.rs:1115-1121; bannedRemove).
+def prunedBanned : SlotLimits -> Roles -> AllPeers -> PeerTable :=
+  fun (l : SlotLimits) (r : Roles) (a : AllPeers) => prunePicked bannedInstant r (bannedExcess l a) (apTableOf a)
+def bannedRemoveEach : PeerTable -> BannedPeers -> BannedPeers :=
+  fun (xs : PeerTable) (b : BannedPeers) => elim (fun (t : PeerTable) => BannedPeers) b
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : BannedPeers) => bannedRemove (peerIpsOf w) ih) xs
+def pruneBanned : SlotLimits -> Roles -> AllPeers -> AllPeers :=
+  fun (l : SlotLimits) (r : Roles) (a : AllPeers) =>
+    allPeersOf (pruneKept bannedInstant r (bannedExcess l a) (apTableOf a))
+      (bannedRemoveEach (prunedBanned l r a) (apBannedOf a)) (apDisconnectedOf a)
+-- unbannedEvents: one event Unbanned for each pruned Banned record
+-- (manager.rs:1496-1497). The record nearer the start of the table gives
+-- the older event. The Rust code does not specify this order.
+def prunedQueue : PeerTable -> EventQueue :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => EventQueue) quNil
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : EventQueue) => queueSnoc (evUnbanned h) ih) xs
+def unbannedEvents : PeerTable -> BanState -> BanState :=
+  fun (xs : PeerTable) (s : BanState) => banStateOf (bsPeersOf s) (bsTempOf s) (queueAppend (prunedQueue xs) (bsEventsOf s))
+-- registerDisconnected: register_disconnected (manager.rs:1482-1498) on
+-- the ban state. The step to Disconnected is first (all_peers.rs:1044),
+-- then the prune of the Disconnected records, then the prune of the
+-- Banned records (all_peers.rs:1046-1047). apply_peer_action runs only
+-- for a Ban action (manager.rs:1490-1493): a peer that was Disconnecting
+-- with the banned flag gets the temp ban and the event Banned. Then each
+-- pruned Banned record gives the event Unbanned. A pruned Disconnected
+-- record gives no event. The ban arm of apply_peer_action
+-- (manager.rs:1218-1222; temporarily_ban 1206-1211, process_ban
+-- 1380-1393) does not read the peer table: if the closed peer is a
+-- pruned record, it gets the temp ban and the event Banned, then the
+-- event Unbanned. Not in the model: the bls_by_peer_id index, the log
+-- lines and the address list of a pruned record (the event has only the
+-- PeerId). on_connection_closed (behavior.rs:387-410) calls
+-- register_disconnected when no connection remains. Its PeerDisconnected
+-- event is not in this def.
+def banOnlyApply : Nat -> Nat -> PeerId -> StepOut -> BanState -> BanState :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (o : StepOut) (s : BanState) => elim (fun (t : PeerAction) => BanState)
+    (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+    (fun (ips : IpList) => reportApply cap tick k o s)
+    (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+    (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+    (fun (ips : IpList) => banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+    (stepActionOf o)
+def registerPruned : SlotLimits -> Roles -> Nat -> PeerId -> StepOut -> BanState -> BanState :=
+  fun (l : SlotLimits) (r : Roles) (tick : Nat) (k : PeerId) (o : StepOut) (s : BanState) =>
+    unbannedEvents (prunedBanned l r (pruneDisconnected l r (stepPeersOf o)))
+      (banOnlyApply (tempBanCapOf l) tick k
+        (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) s)
+def registerDisconnected : ScoreParams -> SlotLimits -> Roles -> Nat -> PeerId -> BanState -> BanState :=
+  fun (c : ScoreParams) (l : SlotLimits) (r : Roles) (tick : Nat) (k : PeerId) (s : BanState) =>
+    registerPruned l r tick k (toDisconnectedKey c tick k (bsPeersOf s)) s
+-- is_peer_connected_or_disconnecting (all_peers.rs:988-995): the peer has
+-- a record with the status Connected or Disconnecting.
+def connIsConnectedOrDisconnecting : ConnStatus -> Flag :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Flag) flagNo flagYes flagNo
+    (fun (b : Flag) => flagYes) (fun (n : Nat) => flagNo) (fun (n : Nat) => flagNo) s
+def peerConnectedOrDisconnecting : PeerId -> AllPeers -> Flag :=
+  fun (k : PeerId) (a : AllPeers) => option flagNo
+    (fun (v : Peer) => connIsConnectedOrDisconnecting (peerStatusOf v)) (tableGet k (apTableOf a))
+-- closedEvent: on_connection_closed queues PeerDisconnected
+-- (behavior.rs:400) before register_disconnected, and only for a peer that
+-- is Connected or Disconnecting. The dial failure path of the Rust code
+-- calls register_disconnected with no such event: thus the push is here
+-- and not in registerDisconnected.
+def closedEvent : PeerId -> BanState -> BanState :=
+  fun (k : PeerId) (s : BanState) => flagIf (peerConnectedOrDisconnecting k (bsPeersOf s)) (bsPush (evPeerDisconnected k) s) s
+-- netStep. The inConnFree case is release_public_connection
+-- (manager.rs:745-747). The swarm event handler calls it for DialFailure
+-- and ListenFailure (behavior.rs:222-257), and on_connection_closed calls
+-- it first (behavior.rs:387-394). The other effects of these callbacks
+-- are not in this input.
+def netStep : NetConfig -> Roles -> Nat -> NetInput -> NetState -> NetOut :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (e : NetInput) (s : NetState) => elim (fun (t : NetInput) => NetOut)
+    (fun (k : PeerId) (x : Penalty) => netBanStep (reportPenalty (cfgParamsOf g) (cfgScoreOf g) (rolePolicy k r) x
+      (tempBanCapOf (cfgLimitsOf g)) tick (cfgLocalOf g) k (netBanOf s)) s)
+    (fun (k : BlsPublicKey) (tr : PeerTier) => netPermitStep (poolTryAcquire k tr (netPoolOf s)) s)
+    (fun (k : BlsPublicKey) (src : PermitSource) => netOutOf (netWithPool (poolRelease k src (netPoolOf s)) s) replyNone)
+    (fun (a : Nat) (px : Nat) (k : Nat) => netAdmitStep (budgetAcquire (cfgSourceOf g) a px k (netOccupancyOf s)) s)
+    (netBanStep (heartbeatTemp (reconnectTicksOf (cfgParamsOf g)) tick (netBanOf s)) s)
+    (fun (ks : PeerIds) => netBanStep (pruneConnected (cfgScoreOf g) (cfgLimitsOf g) r tick ks (netBanOf s)) s)
+    (fun (ks : PeerIds) => netBanStep (forgiveTemp ks (netBanOf s)) s)
+    (fun (xs : Exchange) => netOutOf (netExchange g xs s) replyNone)
+    (fun (c : Nat) (k : PeerId) => netConnHook g r c k s)
+    (fun (c : Nat) => netOutOf (netWithShare (shareRelease c (netShareOf s)) s) replyNone)
+    (fun (k : PeerId) (d : Endpoint) (x : AddrIp) => netConnected g r tick k d x s)
+    (fun (ks : PeerIds) => netBanStep (committeeUpdate (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick ks (netBanOf s)) s)
+    (fun (k : PeerId) => netBanStep (registerDisconnected (cfgScoreOf g) (cfgLimitsOf g) r tick k (closedEvent k (netBanOf s))) s)
+    e
+
+-- Laws in the premise form. The checker has no case split on a Flag that
+-- is not a constructor, and it has no fact for natEq or natLe on a
+-- variable. A law of this section is a full proof term. Its type names
+-- each premise that the proof uses:
+--   FlagElim: the case split on a Flag (one case for flagYes, one case
+--     for flagNo);
+--   NatEqSelf: natEq n n is flagYes for each n;
+--   NatPositive: if natEq n 0 is flagNo, then natLe 1 n is flagYes.
+-- A law of this section holds relative to its premises. The proof of a
+-- premise is not in this file. The kit rows give each Nat premise at the
+-- edge values 0 and 18446744073709551615.
+-- The dial failure path of the Rust code is not an input of the model.
+-- No law of this section applies to that path.
+def FlagElim : Type 1 := (P : Flag -> Type 0) -> P flagYes -> P flagNo -> (f : Flag) -> P f
+def NatEqSelf : Type 0 := (n : Nat) -> Path Flag (natEq n n) flagYes
+def NatPositive : Type 0 := (n : Nat) -> Path Flag (natEq n 0) flagNo -> Path Flag (natLe 1 n) flagYes
+
+-- Laws of the temp-ban cache.
+-- tempBanLawPushLen: a push adds 1 to the length (the sum stays at the top
+-- of the Nat range). No premise.
+def tempBanLawPushLen : (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Nat (tempBanLen (tempBanPush k tick xs)) (natAddSat (tempBanLen xs) 1) :=
+  fun (k : PeerId) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Nat (tempBanLen (tempBanPush k tick t)) (natAddSat (tempBanLen t) 1)) refl
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Path Nat (tempBanLen (tempBanPush k tick rest)) (natAddSat (tempBanLen rest) 1)) =>
+        cong (fun (n : Nat) => natAddSat n 1) ih) xs
+-- tempBanLawExpireHead: if the oldest entry stays, the heartbeat scan
+-- keeps the full cache. The premise is the flag of that entry.
+def tempBanLawExpireHead : (dur : Nat) -> (tick : Nat) -> (ins : Nat) -> (h : PeerId) -> (rest : TempBans) ->
+    Path Flag (tempBanIsExpired dur tick ins) flagNo ->
+    Path TempBans (tempBanExpire dur tick (tbCons h ins rest)) (tbCons h ins rest) :=
+  fun (dur : Nat) (tick : Nat) (ins : Nat) (h : PeerId) (rest : TempBans) (e : Path Flag (tempBanIsExpired dur tick ins) flagNo) =>
+    cong (fun (c : Flag) => flagIf c (tempBanExpire dur tick rest) (tbCons h ins rest)) e
+-- tempBanLawRemoveHas: after tempBanRemove the key is not in the cache.
+def tempBanLawRemoveHas : (fe : FlagElim) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k (tempBanRemove k xs)) flagNo :=
+  fun (fe : FlagElim) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k (tempBanRemove k t)) flagNo) refl
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Path Flag (tempBanHas k (tempBanRemove k rest)) flagNo) =>
+        fe (fun (c : Flag) => Path Flag (peerIdSame k h) c ->
+            Path Flag (tempBanHas k (flagIf c (tempBanRemove k rest) (tbCons h ins (tempBanRemove k rest)))) flagNo)
+          (fun (e : Path Flag (peerIdSame k h) flagYes) => ih)
+          (fun (e : Path Flag (peerIdSame k h) flagNo) =>
+            trans Flag (flagIf (peerIdSame k h) flagYes (tempBanHas k (tempBanRemove k rest))) (tempBanHas k (tempBanRemove k rest)) flagNo
+              (cong (fun (c : Flag) => flagIf c flagYes (tempBanHas k (tempBanRemove k rest))) e) ih)
+          (peerIdSame k h) refl) xs
+-- tempBanLawPushHas: after tempBanPush the key is in the cache.
+def tempBanLawPushHas : (fe : FlagElim) -> (nq : NatEqSelf) -> (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k (tempBanPush k tick xs)) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (k : PeerId) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k (tempBanPush k tick t)) flagYes)
+      (cong (fun (c : Flag) => flagIf c flagYes flagNo) (nq (peerIdKey k)))
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Path Flag (tempBanHas k (tempBanPush k tick rest)) flagYes) =>
+        trans Flag (flagIf (peerIdSame k h) flagYes (tempBanHas k (tempBanPush k tick rest))) (flagIf (peerIdSame k h) flagYes flagYes) flagYes
+          (cong (fun (x : Flag) => flagIf (peerIdSame k h) flagYes x) ih)
+          (fe (fun (c : Flag) => Path Flag (flagIf c flagYes flagYes) flagYes) refl refl (peerIdSame k h))) xs
+-- tempBanLawCapOne: the cap that tempBanInsert uses is 1 or more.
+def tempBanLawCapOne : (fe : FlagElim) -> (np : NatPositive) -> (cap : Nat) -> Path Flag (natLe 1 (tempBanCap cap)) flagYes :=
+  fun (fe : FlagElim) (np : NatPositive) (cap : Nat) =>
+    fe (fun (c : Flag) => Path Flag (natEq cap 0) c -> Path Flag (natLe 1 (flagIf c 1 cap)) flagYes)
+      (fun (e : Path Flag (natEq cap 0) flagYes) => refl)
+      (fun (e : Path Flag (natEq cap 0) flagNo) => np cap e)
+      (natEq cap 0) refl
+-- tempBanLawTrimHas: with a cap of 1 or more, the trim after a push of k
+-- keeps k. The trim takes the oldest entry, and the entry of the push is
+-- the newest entry.
+def tempBanLawTrimHas : (fe : FlagElim) -> (nq : NatEqSelf) -> (cap : Nat) -> (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (natLe 1 cap) flagYes ->
+    Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush k tick xs)))) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (cap : Nat) (k : PeerId) (tick : Nat) (xs : TempBans) (one : Path Flag (natLe 1 cap) flagYes) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush k tick t)))) flagYes)
+      (trans Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush k tick tbNil)))) (tempBanHas k (tempBanPush k tick tbNil)) flagYes
+        (cong (fun (c : Flag) => tempBanHas k (insertCacheOf
+          (flagIf c (tempInsertOf (tbCons k tick tbNil) evictedNone) (tempInsertOf tbNil (evictedOne k))))) one)
+        (tempBanLawPushHas fe nq k tick tbNil))
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush k tick rest)))) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanHas k (insertCacheOf
+            (flagIf c (tempInsertOf (tempBanPush k tick (tbCons h ins rest)) evictedNone) (tempInsertOf (tempBanPush k tick rest) (evictedOne h))))) flagYes)
+          (tempBanLawPushHas fe nq k tick (tbCons h ins rest))
+          (tempBanLawPushHas fe nq k tick rest)
+          (natLe (tempBanLen (tempBanPush k tick (tbCons h ins rest))) cap)) xs
+-- tempBanLawInsertHas: after tempBanInsert the key is in the cache.
+def tempBanLawInsertHas : (fe : FlagElim) -> (nq : NatEqSelf) -> (np : NatPositive) -> (cap : Nat) -> (k : PeerId) -> (tick : Nat) ->
+    (xs : TempBans) -> Path Flag (tempBanHas k (insertCacheOf (tempBanInsert cap k tick xs))) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (np : NatPositive) (cap : Nat) (k : PeerId) (tick : Nat) (xs : TempBans) =>
+    fe (fun (c : Flag) => Path Flag (tempBanHas k (insertCacheOf
+        (flagIf c (tempInsertOf (tempBanPush k tick (tempBanRemove k xs)) evictedNone) (tempBanTrim (tempBanCap cap) (tempBanPush k tick xs))))) flagYes)
+      (tempBanLawPushHas fe nq k tick (tempBanRemove k xs))
+      (tempBanLawTrimHas fe nq (tempBanCap cap) k tick xs (tempBanLawCapOne fe np cap))
+      (tempBanHas k xs)
+-- tempBanLawExpireKeeps: the heartbeat scan does not lose a key. A key of
+-- the cache that is not in the entries that left is in the cache after
+-- the scan.
+def tempBanLawExpireKeeps : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k xs) flagYes -> Path Flag (tempBanHas k (tempBanExpired dur tick xs)) flagNo ->
+    Path Flag (tempBanHas k (tempBanExpire dur tick xs)) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k t) flagYes -> Path Flag (tempBanHas k (tempBanExpired dur tick t)) flagNo ->
+        Path Flag (tempBanHas k (tempBanExpire dur tick t)) flagYes)
+      (fun (p : Path Flag (tempBanHas k tbNil) flagYes) (q : Path Flag (tempBanHas k tbNil) flagNo) => p)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanHas k rest) flagYes -> Path Flag (tempBanHas k (tempBanExpired dur tick rest)) flagNo ->
+            Path Flag (tempBanHas k (tempBanExpire dur tick rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanHas k (tbCons h ins rest)) flagYes ->
+            Path Flag (tempBanHas k (flagIf c (tbCons h ins (tempBanExpired dur tick rest)) tbNil)) flagNo ->
+            Path Flag (tempBanHas k (flagIf c (tempBanExpire dur tick rest) (tbCons h ins rest))) flagYes)
+          (fun (p : Path Flag (tempBanHas k (tbCons h ins rest)) flagYes)
+              (q : Path Flag (tempBanHas k (tbCons h ins (tempBanExpired dur tick rest))) flagNo) =>
+            fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes ->
+                Path Flag (flagIf c flagYes (tempBanHas k (tempBanExpired dur tick rest))) flagNo ->
+                Path Flag (tempBanHas k (tempBanExpire dur tick rest)) flagYes)
+              (fun (p2 : Path Flag flagYes flagYes) (q2 : Path Flag flagYes flagNo) =>
+                subst Flag (fun (t : Flag) => flagIf t Unit (Path Flag (tempBanHas k (tempBanExpire dur tick rest)) flagYes)) flagYes flagNo q2 unit)
+              (fun (p2 : Path Flag (tempBanHas k rest) flagYes) (q2 : Path Flag (tempBanHas k (tempBanExpired dur tick rest)) flagNo) => ih p2 q2)
+              (peerIdSame k h) p q)
+          (fun (p : Path Flag (tempBanHas k (tbCons h ins rest)) flagYes) (q : Path Flag (tempBanHas k tbNil) flagNo) => p)
+          (tempBanIsExpired dur tick ins)) xs
+
+-- More laws of the temp-ban cache: a key stays in the cache through an
+-- operation on a different key. One more premise:
+--   NatEqChain: if natEq a c and natEq b c are flagYes, then natEq a b is
+--     flagYes.
+-- The kit rows give this premise at the edge values 0 and
+-- 18446744073709551615. Each of these laws holds relative to its premises.
+-- The dial failure path of the Rust code is not an input of the model. None
+-- of these laws applies to that path.
+def NatEqChain : Type 0 := (a : Nat) -> (b : Nat) -> (c : Nat) ->
+    Path Flag (natEq a c) flagYes -> Path Flag (natEq b c) flagYes -> Path Flag (natEq a b) flagYes
+-- evictedHas: the entry that left the cache at an insert has the key.
+def evictedHas : PeerId -> Evicted -> Flag :=
+  fun (k : PeerId) (e : Evicted) => elim (fun (t : Evicted) => Flag) flagNo (fun (j : PeerId) => peerIdSame k j) e
+-- tempBanLawPushKeeps: a push of each key keeps a key of the cache.
+def tempBanLawPushKeeps : (fe : FlagElim) -> (k : PeerId) -> (j : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k xs) flagYes -> Path Flag (tempBanHas k (tempBanPush j tick xs)) flagYes :=
+  fun (fe : FlagElim) (k : PeerId) (j : PeerId) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k t) flagYes -> Path Flag (tempBanHas k (tempBanPush j tick t)) flagYes)
+      (fun (p : Path Flag (tempBanHas k tbNil) flagYes) =>
+        subst Flag (fun (t : Flag) => flagIf t (Path Flag (tempBanHas k (tempBanPush j tick tbNil)) flagYes) Unit) flagNo flagYes p unit)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanHas k rest) flagYes -> Path Flag (tempBanHas k (tempBanPush j tick rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes ->
+            Path Flag (flagIf c flagYes (tempBanHas k (tempBanPush j tick rest))) flagYes)
+          (fun (p : Path Flag flagYes flagYes) => p)
+          ih
+          (peerIdSame k h)) xs
+-- tempBanLawRemoveKeeps: tempBanRemove of a different key keeps a key of
+-- the cache.
+def tempBanLawRemoveKeeps : (fe : FlagElim) -> (nc : NatEqChain) -> (k : PeerId) -> (j : PeerId) -> (xs : TempBans) ->
+    Path Flag (peerIdSame k j) flagNo -> Path Flag (tempBanHas k xs) flagYes ->
+    Path Flag (tempBanHas k (tempBanRemove j xs)) flagYes :=
+  fun (fe : FlagElim) (nc : NatEqChain) (k : PeerId) (j : PeerId) (xs : TempBans) (ne : Path Flag (peerIdSame k j) flagNo) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k t) flagYes -> Path Flag (tempBanHas k (tempBanRemove j t)) flagYes)
+      (fun (p : Path Flag (tempBanHas k tbNil) flagYes) => p)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanHas k rest) flagYes -> Path Flag (tempBanHas k (tempBanRemove j rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (peerIdSame j h) c -> Path Flag (tempBanHas k (tbCons h ins rest)) flagYes ->
+            Path Flag (tempBanHas k (flagIf c (tempBanRemove j rest) (tbCons h ins (tempBanRemove j rest)))) flagYes)
+          (fun (e1 : Path Flag (peerIdSame j h) flagYes) (p : Path Flag (tempBanHas k (tbCons h ins rest)) flagYes) =>
+            fe (fun (c : Flag) => Path Flag (peerIdSame k h) c -> Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes ->
+                Path Flag (tempBanHas k (tempBanRemove j rest)) flagYes)
+              (fun (e2 : Path Flag (peerIdSame k h) flagYes) (p2 : Path Flag flagYes flagYes) =>
+                subst Flag (fun (t : Flag) => flagIf t Unit (Path Flag (tempBanHas k (tempBanRemove j rest)) flagYes)) flagYes flagNo
+                  (trans Flag flagYes (peerIdSame k j) flagNo (sym (nc (peerIdKey k) (peerIdKey j) (peerIdKey h) e2 e1)) ne) unit)
+              (fun (e2 : Path Flag (peerIdSame k h) flagNo) (p2 : Path Flag (tempBanHas k rest) flagYes) => ih p2)
+              (peerIdSame k h) refl p)
+          (fun (e1 : Path Flag (peerIdSame j h) flagNo) (p : Path Flag (tempBanHas k (tbCons h ins rest)) flagYes) =>
+            fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes ->
+                Path Flag (flagIf c flagYes (tempBanHas k (tempBanRemove j rest))) flagYes)
+              (fun (p2 : Path Flag flagYes flagYes) => p2)
+              ih
+              (peerIdSame k h) p)
+          (peerIdSame j h) refl) xs
+-- tempBanLawForgiveKeeps: the forgive step keeps a key of the cache that is
+-- not in the list.
+def tempBanLawForgiveKeeps : (fe : FlagElim) -> (nc : NatEqChain) -> (k : PeerId) -> (ks : PeerIds) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k xs) flagYes -> Path Flag (peerIdMember k ks) flagNo ->
+    Path Flag (tempBanHas k (tempBanForgive ks xs)) flagYes :=
+  fun (fe : FlagElim) (nc : NatEqChain) (k : PeerId) (ks : PeerIds) (xs : TempBans) (p : Path Flag (tempBanHas k xs) flagYes) =>
+    elim (fun (t : PeerIds) => Path Flag (peerIdMember k t) flagNo -> Path Flag (tempBanHas k (tempBanForgive t xs)) flagYes)
+      (fun (q : Path Flag (peerIdMember k pidNil) flagNo) => p)
+      (fun (h : PeerId) (rest : PeerIds)
+          (ih : Path Flag (peerIdMember k rest) flagNo -> Path Flag (tempBanHas k (tempBanForgive rest xs)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (peerIdSame k h) c -> Path Flag (flagIf c flagYes (peerIdMember k rest)) flagNo ->
+            Path Flag (tempBanHas k (tempBanRemove h (tempBanForgive rest xs))) flagYes)
+          (fun (e : Path Flag (peerIdSame k h) flagYes) (q : Path Flag flagYes flagNo) =>
+            subst Flag (fun (t : Flag) => flagIf t Unit (Path Flag (tempBanHas k (tempBanRemove h (tempBanForgive rest xs))) flagYes))
+              flagYes flagNo q unit)
+          (fun (e : Path Flag (peerIdSame k h) flagNo) (q : Path Flag (peerIdMember k rest) flagNo) =>
+            tempBanLawRemoveKeeps fe nc k h (tempBanForgive rest xs) e (ih q))
+          (peerIdSame k h) refl) ks
+-- tempBanLawTrimKeeps: the trim after a push keeps a key of the cache that
+-- is not the entry that left.
+def tempBanLawTrimKeeps : (fe : FlagElim) -> (cap : Nat) -> (k : PeerId) -> (j : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanHas k xs) flagYes ->
+    Path Flag (evictedHas k (insertEvictedOf (tempBanTrim cap (tempBanPush j tick xs)))) flagNo ->
+    Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush j tick xs)))) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (k : PeerId) (j : PeerId) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanHas k t) flagYes ->
+        Path Flag (evictedHas k (insertEvictedOf (tempBanTrim cap (tempBanPush j tick t)))) flagNo ->
+        Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush j tick t)))) flagYes)
+      (fun (p : Path Flag (tempBanHas k tbNil) flagYes)
+          (q : Path Flag (evictedHas k (insertEvictedOf (tempBanTrim cap (tempBanPush j tick tbNil)))) flagNo) =>
+        subst Flag (fun (t : Flag) => flagIf t (Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush j tick tbNil)))) flagYes) Unit)
+          flagNo flagYes p unit)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanHas k rest) flagYes ->
+            Path Flag (evictedHas k (insertEvictedOf (tempBanTrim cap (tempBanPush j tick rest)))) flagNo ->
+            Path Flag (tempBanHas k (insertCacheOf (tempBanTrim cap (tempBanPush j tick rest)))) flagYes)
+          (p : Path Flag (tempBanHas k (tbCons h ins rest)) flagYes) =>
+        fe (fun (c : Flag) =>
+            Path Flag (evictedHas k (insertEvictedOf (flagIf c (tempInsertOf (tbCons h ins (tempBanPush j tick rest)) evictedNone)
+              (tempInsertOf (tempBanPush j tick rest) (evictedOne h))))) flagNo ->
+            Path Flag (tempBanHas k (insertCacheOf (flagIf c (tempInsertOf (tbCons h ins (tempBanPush j tick rest)) evictedNone)
+              (tempInsertOf (tempBanPush j tick rest) (evictedOne h))))) flagYes)
+          (fun (q : Path Flag flagNo flagNo) => tempBanLawPushKeeps fe k j tick (tbCons h ins rest) p)
+          (fun (q : Path Flag (peerIdSame k h) flagNo) =>
+            tempBanLawPushKeeps fe k j tick rest
+              (trans Flag (tempBanHas k rest) (flagIf (peerIdSame k h) flagYes (tempBanHas k rest)) flagYes
+                (sym (cong (fun (c : Flag) => flagIf c flagYes (tempBanHas k rest)) q)) p))
+          (natLe (tempBanLen (tbCons h ins (tempBanPush j tick rest))) cap)) xs
+-- tempBanLawInsertKeeps: tempBanInsert of a different key keeps a key of
+-- the cache that is not the entry that left at the cap.
+def tempBanLawInsertKeeps : (fe : FlagElim) -> (nc : NatEqChain) -> (cap : Nat) -> (k : PeerId) -> (j : PeerId) -> (tick : Nat) ->
+    (xs : TempBans) -> Path Flag (peerIdSame k j) flagNo -> Path Flag (tempBanHas k xs) flagYes ->
+    Path Flag (evictedHas k (insertEvictedOf (tempBanInsert cap j tick xs))) flagNo ->
+    Path Flag (tempBanHas k (insertCacheOf (tempBanInsert cap j tick xs))) flagYes :=
+  fun (fe : FlagElim) (nc : NatEqChain) (cap : Nat) (k : PeerId) (j : PeerId) (tick : Nat) (xs : TempBans)
+      (ne : Path Flag (peerIdSame k j) flagNo) (p : Path Flag (tempBanHas k xs) flagYes) =>
+    fe (fun (c : Flag) =>
+        Path Flag (evictedHas k (insertEvictedOf (flagIf c (tempInsertOf (tempBanPush j tick (tempBanRemove j xs)) evictedNone)
+          (tempBanTrim (tempBanCap cap) (tempBanPush j tick xs))))) flagNo ->
+        Path Flag (tempBanHas k (insertCacheOf (flagIf c (tempInsertOf (tempBanPush j tick (tempBanRemove j xs)) evictedNone)
+          (tempBanTrim (tempBanCap cap) (tempBanPush j tick xs))))) flagYes)
+      (fun (q : Path Flag flagNo flagNo) =>
+        tempBanLawPushKeeps fe k j tick (tempBanRemove j xs) (tempBanLawRemoveKeeps fe nc k j xs ne p))
+      (tempBanLawTrimKeeps fe (tempBanCap cap) k j tick xs p)
+      (tempBanHas j xs)
+
+-- Laws of the life of a temp ban on the manager state. The key of a temp
+-- ban is in the cache from banTemp to the first of three events: the
+-- heartbeat scan takes its entry, the forgive step has the key in its
+-- list, or an insert of a different key puts its entry out at the cap.
+-- The dial failure path of the Rust code is not an input of the model. None
+-- of these laws applies to that path.
+-- banLawTempBanned: a key of the cache is banned. No premise.
+def banLawTempBanned : (c : ScoreParams) -> (k : PeerId) -> (s : BanState) ->
+    Path Flag (tempBanHas k (bsTempOf s)) flagYes -> Path Flag (isBanned c k s) flagYes :=
+  fun (c : ScoreParams) (k : PeerId) (s : BanState) (e : Path Flag (tempBanHas k (bsTempOf s)) flagYes) =>
+    cong (fun (f : Flag) => flagIf f flagYes (peerBanned c k (bsPeersOf s))) e
+-- banLawTempStart: after banTemp the key is in the cache.
+def banLawTempStart : (fe : FlagElim) -> (nq : NatEqSelf) -> (np : NatPositive) -> (cap : Nat) -> (tick : Nat) -> (k : PeerId) ->
+    (s : BanState) -> Path Flag (tempBanHas k (bsTempOf (banTemp cap tick k s))) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (np : NatPositive) (cap : Nat) (tick : Nat) (k : PeerId) (s : BanState) =>
+    tempBanLawInsertHas fe nq np cap k tick (bsTempOf s)
+-- banLawTempHeartbeat: the heartbeat keeps a key of the cache that is not
+-- in the entries that left.
+def banLawTempHeartbeat : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) -> (s : BanState) ->
+    Path Flag (tempBanHas k (bsTempOf s)) flagYes -> Path Flag (tempBanHas k (tempBanExpired dur tick (bsTempOf s))) flagNo ->
+    Path Flag (tempBanHas k (bsTempOf (heartbeatTemp dur tick s))) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (k : PeerId) (s : BanState) => tempBanLawExpireKeeps fe dur tick k (bsTempOf s)
+-- banLawTempForgive: the forgive step keeps a key of the cache that is not
+-- in its list.
+def banLawTempForgive : (fe : FlagElim) -> (nc : NatEqChain) -> (k : PeerId) -> (ks : PeerIds) -> (s : BanState) ->
+    Path Flag (tempBanHas k (bsTempOf s)) flagYes -> Path Flag (peerIdMember k ks) flagNo ->
+    Path Flag (tempBanHas k (bsTempOf (forgiveTemp ks s))) flagYes :=
+  fun (fe : FlagElim) (nc : NatEqChain) (k : PeerId) (ks : PeerIds) (s : BanState) => tempBanLawForgiveKeeps fe nc k ks (bsTempOf s)
+-- banLawTempOther: banTemp of a different key keeps a key of the cache
+-- that is not the entry that left at the cap.
+def banLawTempOther : (fe : FlagElim) -> (nc : NatEqChain) -> (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (j : PeerId) ->
+    (s : BanState) -> Path Flag (peerIdSame k j) flagNo -> Path Flag (tempBanHas k (bsTempOf s)) flagYes ->
+    Path Flag (evictedHas k (insertEvictedOf (tempBanInsert cap j tick (bsTempOf s)))) flagNo ->
+    Path Flag (tempBanHas k (bsTempOf (banTemp cap tick j s))) flagYes :=
+  fun (fe : FlagElim) (nc : NatEqChain) (cap : Nat) (tick : Nat) (k : PeerId) (j : PeerId) (s : BanState) =>
+    tempBanLawInsertKeeps fe nc cap k j tick (bsTempOf s)
+
+-- Laws of the table ban (law E2, the table part; premise form). A ban in
+-- the table has three parts: the status Banned of the record, the count of
+-- banned peers for each address of the record, and the score lockout. The
+-- laws below give each part. tableLawPutGet, ipCountLawBump and
+-- banLawTableStatus use the premises FlagElim and NatEqSelf. banLawTableIp
+-- and banLawTableIsBanned use FlagElim. The other laws have no premise.
+-- Limits. No law here is a law over netStep. The link from a count to
+-- ipBanned (the count is more than the threshold) is an order fact on Nat
+-- and is not in these laws: banLawTableIp takes the result of ipsAnyBanned
+-- as a premise. A PeerId that has no record in the table is not banned by
+-- the table (peerBanned gives flagNo).
+-- The dial failure path of the Rust code is not an input of the model. None
+-- of these laws applies to that path.
+-- tableLawPutGet: after tablePut the table gives the new record for the key.
+def tableLawPutGet : (fe : FlagElim) -> (nq : NatEqSelf) -> (k : PeerId) -> (v : Peer) -> (xs : PeerTable) ->
+    Path (Option Peer) (tableGet k (tablePut k v xs)) (some v) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (k : PeerId) (v : Peer) (xs : PeerTable) =>
+    elim (fun (t : PeerTable) => Path (Option Peer) (tableGet k (tablePut k v t)) (some v))
+      (cong (fun (c : Flag) => flagIf c (some v) none) (nq (peerIdKey k)))
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Path (Option Peer) (tableGet k (tablePut k v rest)) (some v)) =>
+        fe (fun (c : Flag) => Path Flag (peerIdSame k h) c ->
+            Path (Option Peer) (tableGet k (flagIf c (ptCons h v rest) (ptCons h w (tablePut k v rest)))) (some v))
+          (fun (e : Path Flag (peerIdSame k h) flagYes) =>
+            cong (fun (c : Flag) => flagIf c (some v) (tableGet k rest)) e)
+          (fun (e : Path Flag (peerIdSame k h) flagNo) =>
+            trans (Option Peer) (flagIf (peerIdSame k h) (some w) (tableGet k (tablePut k v rest))) (tableGet k (tablePut k v rest)) (some v)
+              (cong (fun (c : Flag) => flagIf c (some w) (tableGet k (tablePut k v rest))) e) ih)
+          (peerIdSame k h) refl) xs
+-- ipCountLawBump: one bump adds 1 to the count of the address (natAddSat
+-- keeps the count at the top of the Nat range).
+def ipCountLawBump : (fe : FlagElim) -> (nq : NatEqSelf) -> (h : IpAddr) -> (cs : IpCounts) ->
+    Path Nat (ipCount h (ipCountBump h cs)) (natAddSat (ipCount h cs) 1) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (h : IpAddr) (cs : IpCounts) =>
+    elim (fun (t : IpCounts) => Path Nat (ipCount h (ipCountBump h t)) (natAddSat (ipCount h t) 1))
+      (cong (fun (c : Flag) => flagIf c 1 0) (nq (ipAddrKey h)))
+      (fun (g : IpAddr) (n : Nat) (rest : IpCounts) (ih : Path Nat (ipCount h (ipCountBump h rest)) (natAddSat (ipCount h rest) 1)) =>
+        fe (fun (c : Flag) => Path Flag (ipAddrSame h g) c ->
+            Path Nat (ipCount h (flagIf c (icCons g (natAddSat n 1) rest) (icCons g n (ipCountBump h rest))))
+              (natAddSat (flagIf c n (ipCount h rest)) 1))
+          (fun (e : Path Flag (ipAddrSame h g) flagYes) =>
+            cong (fun (c : Flag) => flagIf c (natAddSat n 1) (ipCount h rest)) e)
+          (fun (e : Path Flag (ipAddrSame h g) flagNo) =>
+            trans Nat (flagIf (ipAddrSame h g) n (ipCount h (ipCountBump h rest))) (ipCount h (ipCountBump h rest)) (natAddSat (ipCount h rest) 1)
+              (cong (fun (c : Flag) => flagIf c n (ipCount h (ipCountBump h rest))) e) ih)
+          (ipAddrSame h g) refl) cs
+-- scoreLawLockout: a score in the lockout (the last update is after the
+-- tick) does not change at scoreUpdateAt. No premise.
+def scoreLawLockout : (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo -> Path Score (scoreUpdateAt p c side tick s) s :=
+  fun (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (e : Path Flag (natLe (lastUpdatedOf s) tick) flagNo) =>
+    cong (fun (f : Flag) => flagIf f
+      (scoreSettle p c s (sgnDecay side (decayHalvings c side (natSub tick (lastUpdatedOf s))) (telcoinScoreOf s)) tick) s) e
+-- scoreLawLockoutRep: the reputation of a score in the lockout does not
+-- change at scoreUpdateAt. No premise.
+def scoreLawLockoutRep : (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo ->
+    Path Reputation (scoreReputation c (scoreUpdateAt p c side tick s)) (scoreReputation c s) :=
+  fun (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (e : Path Flag (natLe (lastUpdatedOf s) tick) flagNo) =>
+    cong (fun (x : Score) => scoreReputation c x) (scoreLawLockout p c side tick s e)
+-- banLawTableStatus: after apBanAdd the record of the key has the status
+-- Banned with the tick of the ban.
+def banLawTableStatus : (fe : FlagElim) -> (nq : NatEqSelf) -> (tick : Nat) -> (k : PeerId) -> (v : Peer) -> (a : AllPeers) ->
+    Path (Option Peer) (tableGet k (apTableOf (apBanAdd tick k v a))) (some (peerWithStatus (connBanned tick) v)) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) =>
+    tableLawPutGet fe nq k (peerWithStatus (connBanned tick) v) (apTableOf a)
+-- banLawTableRep: a key whose record has the reputation Banned is banned
+-- by the table. No premise.
+def banLawTableRep : (c : ScoreParams) -> (k : PeerId) -> (a : AllPeers) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path Flag (reputationEq (peerReputation c v) repBanned) flagYes -> Path Flag (peerBanned c k a) flagYes :=
+  fun (c : ScoreParams) (k : PeerId) (a : AllPeers) (v : Peer) (g : Path (Option Peer) (tableGet k (apTableOf a)) (some v))
+      (e : Path Flag (reputationEq (peerReputation c v) repBanned) flagYes) =>
+    trans Flag (peerBanned c k a)
+      (flagIf (reputationEq (peerReputation c v) repBanned) flagYes (ipsAnyBanned (peerIpsOf v) (apBannedOf a))) flagYes
+      (cong (fun (o : Option Peer) => option flagNo
+        (fun (u : Peer) => flagIf (reputationEq (peerReputation c u) repBanned) flagYes (ipsAnyBanned (peerIpsOf u) (apBannedOf a))) o) g)
+      (cong (fun (f : Flag) => flagIf f flagYes (ipsAnyBanned (peerIpsOf v) (apBannedOf a))) e)
+-- banLawTableIp: a key whose record has a banned address is banned by the
+-- table. The score and the status of the record have no effect: this is
+-- the case of a new PeerId on a banned address.
+def banLawTableIp : (fe : FlagElim) -> (c : ScoreParams) -> (k : PeerId) -> (a : AllPeers) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path Flag (ipsAnyBanned (peerIpsOf v) (apBannedOf a)) flagYes -> Path Flag (peerBanned c k a) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (k : PeerId) (a : AllPeers) (v : Peer) (g : Path (Option Peer) (tableGet k (apTableOf a)) (some v))
+      (e : Path Flag (ipsAnyBanned (peerIpsOf v) (apBannedOf a)) flagYes) =>
+    trans Flag (peerBanned c k a)
+      (flagIf (reputationEq (peerReputation c v) repBanned) flagYes (ipsAnyBanned (peerIpsOf v) (apBannedOf a))) flagYes
+      (cong (fun (o : Option Peer) => option flagNo
+        (fun (u : Peer) => flagIf (reputationEq (peerReputation c u) repBanned) flagYes (ipsAnyBanned (peerIpsOf u) (apBannedOf a))) o) g)
+      (trans Flag (flagIf (reputationEq (peerReputation c v) repBanned) flagYes (ipsAnyBanned (peerIpsOf v) (apBannedOf a)))
+        (flagIf (reputationEq (peerReputation c v) repBanned) flagYes flagYes) flagYes
+        (cong (fun (x : Flag) => flagIf (reputationEq (peerReputation c v) repBanned) flagYes x) e)
+        (fe (fun (f : Flag) => Path Flag (flagIf f flagYes flagYes) flagYes) refl refl (reputationEq (peerReputation c v) repBanned)))
+-- banLawTableIsBanned: a key that the table bans is banned (isBanned), with
+-- or without an entry in the temp-ban cache.
+def banLawTableIsBanned : (fe : FlagElim) -> (c : ScoreParams) -> (k : PeerId) -> (s : BanState) ->
+    Path Flag (peerBanned c k (bsPeersOf s)) flagYes -> Path Flag (isBanned c k s) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (k : PeerId) (s : BanState) (e : Path Flag (peerBanned c k (bsPeersOf s)) flagYes) =>
+    trans Flag (isBanned c k s) (flagIf (tempBanHas k (bsTempOf s)) flagYes flagYes) flagYes
+      (cong (fun (x : Flag) => flagIf (tempBanHas k (bsTempOf s)) flagYes x) e)
+      (fe (fun (f : Flag) => Path Flag (flagIf f flagYes flagYes) flagYes) refl refl (tempBanHas k (bsTempOf s)))
+
+-- Laws of S7, part 2c: the tick form of the temp-ban expiry law (premise
+-- form). An entry is due when tempBanIsExpired gives flagYes for its insert
+-- tick: the insert tick + the duration is not more than the tick of the
+-- heartbeat. Two new premises give the order facts on Nat that the sorted
+-- form uses:
+--   NatLeTrans: if natLe a b and natLe b c are flagYes, natLe a c is
+--     flagYes;
+--   NatAddSatMono: if natLe a b is flagYes, natLe (natAddSat a d)
+--     (natAddSat b d) is flagYes.
+-- The proof of a premise is not in this file. The kit rows give each
+-- premise at the edge values 0 and 18446744073709551615.
+-- Limit: no law of this section says that an operation of the cache keeps
+-- the order of the insert ticks. The order (tempBanSorted) is a hypothesis
+-- of each law that uses it.
+-- The dial failure path of the Rust code is not an input of the model. No
+-- law of this section applies to that path.
+def NatLeTrans : Type 0 := (a : Nat) -> (b : Nat) -> (c : Nat) ->
+    Path Flag (natLe a b) flagYes -> Path Flag (natLe b c) flagYes -> Path Flag (natLe a c) flagYes
+def NatAddSatMono : Type 0 := (a : Nat) -> (b : Nat) -> (d : Nat) ->
+    Path Flag (natLe a b) flagYes -> Path Flag (natLe (natAddSat a d) (natAddSat b d)) flagYes
+-- tempBanLive: the key has an entry that is not due at the tick.
+def tempBanLive : Nat -> Nat -> PeerId -> TempBans -> Flag :=
+  fun (dur : Nat) (tick : Nat) (k : PeerId) (xs : TempBans) => elim (fun (t : TempBans) => Flag) flagNo
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Flag) =>
+      flagIf (peerIdSame k h) (flagIf (tempBanIsExpired dur tick ins) ih flagYes) ih) xs
+-- tempBanFloor: each insert tick of the cache is n or more.
+def tempBanFloor : Nat -> TempBans -> Flag :=
+  fun (n : Nat) (xs : TempBans) => elim (fun (t : TempBans) => Flag) flagYes
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Flag) => flagIf (natLe n ins) ih flagNo) xs
+-- tempBanSorted: the insert tick of each entry is not more than the insert
+-- tick of each later entry.
+def tempBanSorted : TempBans -> Flag :=
+  fun (xs : TempBans) => elim (fun (t : TempBans) => Flag) flagYes
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Flag) => flagIf (tempBanFloor ins rest) ih flagNo) xs
+-- tempBanLawLiveHas: a key that has an entry that is not due is in the
+-- cache.
+def tempBanLawLiveHas : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanLive dur tick k xs) flagYes -> Path Flag (tempBanHas k xs) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanLive dur tick k t) flagYes -> Path Flag (tempBanHas k t) flagYes)
+      (fun (p : Path Flag (tempBanLive dur tick k tbNil) flagYes) => p)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanLive dur tick k rest) flagYes -> Path Flag (tempBanHas k rest) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (flagIf c (flagIf (tempBanIsExpired dur tick ins) (tempBanLive dur tick k rest) flagYes) (tempBanLive dur tick k rest)) flagYes ->
+            Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes)
+          (fun (p : Path Flag (flagIf (tempBanIsExpired dur tick ins) (tempBanLive dur tick k rest) flagYes) flagYes) => refl)
+          (fun (p : Path Flag (tempBanLive dur tick k rest) flagYes) => ih p)
+          (peerIdSame k h)) xs
+-- tempBanLawExpireLive: the heartbeat scan does not end a temp ban early.
+-- A key that has an entry that is not due is in the cache after the scan.
+def tempBanLawExpireLive : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanLive dur tick k xs) flagYes -> Path Flag (tempBanHas k (tempBanExpire dur tick xs)) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanLive dur tick k t) flagYes -> Path Flag (tempBanHas k (tempBanExpire dur tick t)) flagYes)
+      (fun (p : Path Flag (tempBanLive dur tick k tbNil) flagYes) => p)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanLive dur tick k rest) flagYes -> Path Flag (tempBanHas k (tempBanExpire dur tick rest)) flagYes) =>
+        fe (fun (e : Flag) => Path Flag (flagIf (peerIdSame k h) (flagIf e (tempBanLive dur tick k rest) flagYes) (tempBanLive dur tick k rest)) flagYes ->
+            Path Flag (tempBanHas k (flagIf e (tempBanExpire dur tick rest) (tbCons h ins rest))) flagYes)
+          (fun (p : Path Flag (flagIf (peerIdSame k h) (tempBanLive dur tick k rest) (tempBanLive dur tick k rest)) flagYes) =>
+            ih (fe (fun (c : Flag) => Path Flag (flagIf c (tempBanLive dur tick k rest) (tempBanLive dur tick k rest)) flagYes ->
+                Path Flag (tempBanLive dur tick k rest) flagYes)
+              (fun (p2 : Path Flag (tempBanLive dur tick k rest) flagYes) => p2)
+              (fun (p2 : Path Flag (tempBanLive dur tick k rest) flagYes) => p2)
+              (peerIdSame k h) p))
+          (fun (p : Path Flag (flagIf (peerIdSame k h) flagYes (tempBanLive dur tick k rest)) flagYes) =>
+            fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanLive dur tick k rest)) flagYes ->
+                Path Flag (flagIf c flagYes (tempBanHas k rest)) flagYes)
+              (fun (p2 : Path Flag flagYes flagYes) => refl)
+              (fun (p2 : Path Flag (tempBanLive dur tick k rest) flagYes) => tempBanLawLiveHas fe dur tick k rest p2)
+              (peerIdSame k h) p)
+          (tempBanIsExpired dur tick ins)) xs
+-- tempBanLawExpireDue: if the oldest entry is due, it leaves and the scan
+-- goes on with the entries after it. No premise.
+def tempBanLawExpireDue : (dur : Nat) -> (tick : Nat) -> (ins : Nat) -> (h : PeerId) -> (rest : TempBans) ->
+    Path Flag (tempBanIsExpired dur tick ins) flagYes ->
+    Path TempBans (tempBanExpire dur tick (tbCons h ins rest)) (tempBanExpire dur tick rest) :=
+  fun (dur : Nat) (tick : Nat) (ins : Nat) (h : PeerId) (rest : TempBans) (e : Path Flag (tempBanIsExpired dur tick ins) flagYes) =>
+    cong (fun (c : Flag) => flagIf c (tempBanExpire dur tick rest) (tbCons h ins rest)) e
+-- tempBanLawExpiredDue: if the oldest entry is due, its key is in the
+-- entries that left (the source of the Unbanned events).
+def tempBanLawExpiredDue : (nq : NatEqSelf) -> (dur : Nat) -> (tick : Nat) -> (ins : Nat) -> (h : PeerId) -> (rest : TempBans) ->
+    Path Flag (tempBanIsExpired dur tick ins) flagYes ->
+    Path Flag (tempBanHas h (tempBanExpired dur tick (tbCons h ins rest))) flagYes :=
+  fun (nq : NatEqSelf) (dur : Nat) (tick : Nat) (ins : Nat) (h : PeerId) (rest : TempBans) (e : Path Flag (tempBanIsExpired dur tick ins) flagYes) =>
+    trans Flag (tempBanHas h (tempBanExpired dur tick (tbCons h ins rest))) (tempBanHas h (tbCons h ins (tempBanExpired dur tick rest))) flagYes
+      (cong (fun (c : Flag) => tempBanHas h (flagIf c (tbCons h ins (tempBanExpired dur tick rest)) tbNil)) e)
+      (cong (fun (c : Flag) => flagIf c flagYes (tempBanHas h (tempBanExpired dur tick rest))) (nq (peerIdKey h)))
+-- tempBanLawDueOrder: an insert tick that is not less than an insert tick
+-- that is not due is not due.
+def tempBanLawDueOrder : (fe : FlagElim) -> (lt : NatLeTrans) -> (am : NatAddSatMono) -> (dur : Nat) -> (tick : Nat) -> (a : Nat) -> (b : Nat) ->
+    Path Flag (natLe a b) flagYes -> Path Flag (tempBanIsExpired dur tick a) flagNo -> Path Flag (tempBanIsExpired dur tick b) flagNo :=
+  fun (fe : FlagElim) (lt : NatLeTrans) (am : NatAddSatMono) (dur : Nat) (tick : Nat) (a : Nat) (b : Nat)
+      (o : Path Flag (natLe a b) flagYes) (e : Path Flag (tempBanIsExpired dur tick a) flagNo) =>
+    fe (fun (f : Flag) => Path Flag (tempBanIsExpired dur tick b) f -> Path Flag (tempBanIsExpired dur tick b) flagNo)
+      (fun (p : Path Flag (tempBanIsExpired dur tick b) flagYes) =>
+        subst Flag (fun (t : Flag) => flagIf t Unit (Path Flag (tempBanIsExpired dur tick b) flagNo)) flagYes flagNo
+          (subst Flag (fun (t : Flag) => Path Flag t flagNo) (tempBanIsExpired dur tick a) flagYes
+            (lt (natAddSat a dur) (natAddSat b dur) tick (am a b dur o) p) e) unit)
+      (fun (p : Path Flag (tempBanIsExpired dur tick b) flagNo) => p)
+      (tempBanIsExpired dur tick b) refl
+-- tempBanLawFloorLive: if n is not due and each insert tick of the cache is
+-- n or more, a key that has no entry that is not due is not in the cache.
+def tempBanLawFloorLive : (fe : FlagElim) -> (lt : NatLeTrans) -> (am : NatAddSatMono) -> (dur : Nat) -> (tick : Nat) -> (n : Nat) ->
+    (k : PeerId) -> (xs : TempBans) -> Path Flag (tempBanIsExpired dur tick n) flagNo -> Path Flag (tempBanFloor n xs) flagYes ->
+    Path Flag (tempBanLive dur tick k xs) flagNo -> Path Flag (tempBanHas k xs) flagNo :=
+  fun (fe : FlagElim) (lt : NatLeTrans) (am : NatAddSatMono) (dur : Nat) (tick : Nat) (n : Nat) (k : PeerId) (xs : TempBans)
+      (e : Path Flag (tempBanIsExpired dur tick n) flagNo) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanFloor n t) flagYes -> Path Flag (tempBanLive dur tick k t) flagNo -> Path Flag (tempBanHas k t) flagNo)
+      (fun (pf : Path Flag (tempBanFloor n tbNil) flagYes) (pl : Path Flag (tempBanLive dur tick k tbNil) flagNo) => pl)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanFloor n rest) flagYes -> Path Flag (tempBanLive dur tick k rest) flagNo -> Path Flag (tempBanHas k rest) flagNo) =>
+        fe (fun (a : Flag) => Path Flag (natLe n ins) a -> Path Flag (flagIf a (tempBanFloor n rest) flagNo) flagYes ->
+            Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo -> Path Flag (tempBanHas k (tbCons h ins rest)) flagNo)
+          (fun (pa : Path Flag (natLe n ins) flagYes) (pf : Path Flag (tempBanFloor n rest) flagYes)
+              (pl : Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo) =>
+            fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanLive dur tick k rest)) flagNo ->
+                Path Flag (flagIf c flagYes (tempBanHas k rest)) flagNo)
+              (fun (q : Path Flag flagYes flagNo) => q)
+              (fun (q : Path Flag (tempBanLive dur tick k rest) flagNo) => ih pf q)
+              (peerIdSame k h)
+              (subst Flag (fun (f : Flag) => Path Flag (flagIf (peerIdSame k h) (flagIf f (tempBanLive dur tick k rest) flagYes) (tempBanLive dur tick k rest)) flagNo)
+                (tempBanIsExpired dur tick ins) flagNo (tempBanLawDueOrder fe lt am dur tick n ins pa e) pl))
+          (fun (pa : Path Flag (natLe n ins) flagNo) (pf : Path Flag flagNo flagYes)
+              (pl : Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo) =>
+            subst Flag (fun (t : Flag) => flagIf t (Path Flag (tempBanHas k (tbCons h ins rest)) flagNo) Unit) flagNo flagYes pf unit)
+          (natLe n ins) refl) xs
+-- tempBanLawExpireSorted: in a sorted cache each due entry leaves. A key
+-- that has no entry that is not due is not in the cache after the scan.
+-- With tempBanLawExpireLive: in a sorted cache a key is in the cache after
+-- the scan only if it has an entry that is not due.
+def tempBanLawExpireSorted : (fe : FlagElim) -> (lt : NatLeTrans) -> (am : NatAddSatMono) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) ->
+    (xs : TempBans) -> Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanLive dur tick k xs) flagNo ->
+    Path Flag (tempBanHas k (tempBanExpire dur tick xs)) flagNo :=
+  fun (fe : FlagElim) (lt : NatLeTrans) (am : NatAddSatMono) (dur : Nat) (tick : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanSorted t) flagYes -> Path Flag (tempBanLive dur tick k t) flagNo ->
+        Path Flag (tempBanHas k (tempBanExpire dur tick t)) flagNo)
+      (fun (ps : Path Flag (tempBanSorted tbNil) flagYes) (pl : Path Flag (tempBanLive dur tick k tbNil) flagNo) => pl)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanSorted rest) flagYes -> Path Flag (tempBanLive dur tick k rest) flagNo ->
+            Path Flag (tempBanHas k (tempBanExpire dur tick rest)) flagNo) =>
+        fe (fun (a : Flag) => Path Flag (tempBanFloor ins rest) a -> Path Flag (flagIf a (tempBanSorted rest) flagNo) flagYes ->
+            Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo ->
+            Path Flag (tempBanHas k (tempBanExpire dur tick (tbCons h ins rest))) flagNo)
+          (fun (pa : Path Flag (tempBanFloor ins rest) flagYes) (ps : Path Flag (tempBanSorted rest) flagYes)
+              (pl : Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo) =>
+            fe (fun (e : Flag) => Path Flag (tempBanIsExpired dur tick ins) e ->
+                Path Flag (flagIf (peerIdSame k h) (flagIf e (tempBanLive dur tick k rest) flagYes) (tempBanLive dur tick k rest)) flagNo ->
+                Path Flag (tempBanHas k (flagIf e (tempBanExpire dur tick rest) (tbCons h ins rest))) flagNo)
+              (fun (pe : Path Flag (tempBanIsExpired dur tick ins) flagYes)
+                  (q : Path Flag (flagIf (peerIdSame k h) (tempBanLive dur tick k rest) (tempBanLive dur tick k rest)) flagNo) =>
+                ih ps (fe (fun (c : Flag) => Path Flag (flagIf c (tempBanLive dur tick k rest) (tempBanLive dur tick k rest)) flagNo ->
+                    Path Flag (tempBanLive dur tick k rest) flagNo)
+                  (fun (q2 : Path Flag (tempBanLive dur tick k rest) flagNo) => q2)
+                  (fun (q2 : Path Flag (tempBanLive dur tick k rest) flagNo) => q2)
+                  (peerIdSame k h) q))
+              (fun (pe : Path Flag (tempBanIsExpired dur tick ins) flagNo)
+                  (q : Path Flag (flagIf (peerIdSame k h) flagYes (tempBanLive dur tick k rest)) flagNo) =>
+                fe (fun (c : Flag) => Path Flag (flagIf c flagYes (tempBanLive dur tick k rest)) flagNo ->
+                    Path Flag (flagIf c flagYes (tempBanHas k rest)) flagNo)
+                  (fun (q2 : Path Flag flagYes flagNo) => q2)
+                  (fun (q2 : Path Flag (tempBanLive dur tick k rest) flagNo) => tempBanLawFloorLive fe lt am dur tick ins k rest pe pa q2)
+                  (peerIdSame k h) q)
+              (tempBanIsExpired dur tick ins) refl pl)
+          (fun (pa : Path Flag (tempBanFloor ins rest) flagNo) (ps : Path Flag flagNo flagYes)
+              (pl : Path Flag (tempBanLive dur tick k (tbCons h ins rest)) flagNo) =>
+            subst Flag (fun (t : Flag) => flagIf t (Path Flag (tempBanHas k (tempBanExpire dur tick (tbCons h ins rest))) flagNo) Unit) flagNo flagYes ps unit)
+          (tempBanFloor ins rest) refl) xs
+-- banLawTempHeartbeatLive: the heartbeat keeps a key that has an entry that
+-- is not due. With banLawTempBanned the key stays banned.
+def banLawTempHeartbeatLive : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) -> (s : BanState) ->
+    Path Flag (tempBanLive dur tick k (bsTempOf s)) flagYes ->
+    Path Flag (tempBanHas k (bsTempOf (heartbeatTemp dur tick s))) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (k : PeerId) (s : BanState) => tempBanLawExpireLive fe dur tick k (bsTempOf s)
+-- banLawTempHeartbeatDue: if the cache is sorted, a key that has no entry
+-- that is not due is not in the cache after the heartbeat.
+def banLawTempHeartbeatDue : (fe : FlagElim) -> (lt : NatLeTrans) -> (am : NatAddSatMono) -> (dur : Nat) -> (tick : Nat) -> (k : PeerId) ->
+    (s : BanState) -> Path Flag (tempBanSorted (bsTempOf s)) flagYes -> Path Flag (tempBanLive dur tick k (bsTempOf s)) flagNo ->
+    Path Flag (tempBanHas k (bsTempOf (heartbeatTemp dur tick s))) flagNo :=
+  fun (fe : FlagElim) (lt : NatLeTrans) (am : NatAddSatMono) (dur : Nat) (tick : Nat) (k : PeerId) (s : BanState) =>
+    tempBanLawExpireSorted fe lt am dur tick k (bsTempOf s)
+
+-- The cache operations keep the order of the insert ticks. Each law uses
+-- FlagElim only, and flagLawBoth uses no premise. The laws of the push and
+-- of the insert have one more hypothesis: each insert tick of the cache is
+-- at or before the new tick (tempBanCeil). No law says that the tick input
+-- of the model does not go down.
+-- flagLawBoth: if x is flagYes and y is flagYes, flagIf x y flagNo is
+-- flagYes.
+def flagLawBoth : (x : Flag) -> (y : Flag) -> Path Flag x flagYes -> Path Flag y flagYes ->
+    Path Flag (flagIf x y flagNo) flagYes :=
+  fun (x : Flag) (y : Flag) (p : Path Flag x flagYes) (q : Path Flag y flagYes) =>
+    trans Flag (flagIf x y flagNo) y flagYes (cong (fun (f : Flag) => flagIf f y flagNo) p) q
+-- flagLawBothLeft: if flagIf x y flagNo is flagYes, x is flagYes.
+def flagLawBothLeft : (fe : FlagElim) -> (x : Flag) -> (y : Flag) -> Path Flag (flagIf x y flagNo) flagYes -> Path Flag x flagYes :=
+  fun (fe : FlagElim) (x : Flag) (y : Flag) =>
+    fe (fun (a : Flag) => Path Flag (flagIf a y flagNo) flagYes -> Path Flag a flagYes)
+      (fun (p : Path Flag y flagYes) => refl)
+      (fun (p : Path Flag flagNo flagYes) => p)
+      x
+-- flagLawBothRight: if flagIf x y flagNo is flagYes, y is flagYes.
+def flagLawBothRight : (fe : FlagElim) -> (x : Flag) -> (y : Flag) -> Path Flag (flagIf x y flagNo) flagYes -> Path Flag y flagYes :=
+  fun (fe : FlagElim) (x : Flag) (y : Flag) =>
+    fe (fun (a : Flag) => Path Flag (flagIf a y flagNo) flagYes -> Path Flag y flagYes)
+      (fun (p : Path Flag y flagYes) => p)
+      (fun (p : Path Flag flagNo flagYes) => subst Flag (fun (t : Flag) => flagIf t (Path Flag y flagYes) Unit) flagNo flagYes p unit)
+      x
+-- tempBanCeil: each insert tick of the cache is n or less.
+def tempBanCeil : Nat -> TempBans -> Flag :=
+  fun (n : Nat) (xs : TempBans) => elim (fun (t : TempBans) => Flag) flagYes
+    (fun (h : PeerId) (ins : Nat) (rest : TempBans) (ih : Flag) => flagIf (natLe ins n) ih flagNo) xs
+-- tempBanLawFloorRemove: the remove keeps tempBanFloor.
+def tempBanLawFloorRemove : (fe : FlagElim) -> (n : Nat) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanFloor n xs) flagYes -> Path Flag (tempBanFloor n (tempBanRemove k xs)) flagYes :=
+  fun (fe : FlagElim) (n : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanFloor n t) flagYes -> Path Flag (tempBanFloor n (tempBanRemove k t)) flagYes)
+      (fun (pf : Path Flag (tempBanFloor n tbNil) flagYes) => pf)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanFloor n rest) flagYes -> Path Flag (tempBanFloor n (tempBanRemove k rest)) flagYes)
+          (pf : Path Flag (tempBanFloor n (tbCons h ins rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanFloor n (flagIf c (tempBanRemove k rest) (tbCons h ins (tempBanRemove k rest)))) flagYes)
+          (ih (flagLawBothRight fe (natLe n ins) (tempBanFloor n rest) pf))
+          (flagLawBoth (natLe n ins) (tempBanFloor n (tempBanRemove k rest))
+            (flagLawBothLeft fe (natLe n ins) (tempBanFloor n rest) pf)
+            (ih (flagLawBothRight fe (natLe n ins) (tempBanFloor n rest) pf)))
+          (peerIdSame k h)) xs
+-- tempBanLawCeilRemove: the remove keeps tempBanCeil.
+def tempBanLawCeilRemove : (fe : FlagElim) -> (n : Nat) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanCeil n xs) flagYes -> Path Flag (tempBanCeil n (tempBanRemove k xs)) flagYes :=
+  fun (fe : FlagElim) (n : Nat) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanCeil n t) flagYes -> Path Flag (tempBanCeil n (tempBanRemove k t)) flagYes)
+      (fun (pc : Path Flag (tempBanCeil n tbNil) flagYes) => pc)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanCeil n rest) flagYes -> Path Flag (tempBanCeil n (tempBanRemove k rest)) flagYes)
+          (pc : Path Flag (tempBanCeil n (tbCons h ins rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanCeil n (flagIf c (tempBanRemove k rest) (tbCons h ins (tempBanRemove k rest)))) flagYes)
+          (ih (flagLawBothRight fe (natLe ins n) (tempBanCeil n rest) pc))
+          (flagLawBoth (natLe ins n) (tempBanCeil n (tempBanRemove k rest))
+            (flagLawBothLeft fe (natLe ins n) (tempBanCeil n rest) pc)
+            (ih (flagLawBothRight fe (natLe ins n) (tempBanCeil n rest) pc)))
+          (peerIdSame k h)) xs
+-- tempBanLawFloorPush: the push keeps tempBanFloor if n is at or before the
+-- new tick.
+def tempBanLawFloorPush : (fe : FlagElim) -> (n : Nat) -> (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (natLe n tick) flagYes -> Path Flag (tempBanFloor n xs) flagYes ->
+    Path Flag (tempBanFloor n (tempBanPush k tick xs)) flagYes :=
+  fun (fe : FlagElim) (n : Nat) (k : PeerId) (tick : Nat) (xs : TempBans) (pt : Path Flag (natLe n tick) flagYes) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanFloor n t) flagYes -> Path Flag (tempBanFloor n (tempBanPush k tick t)) flagYes)
+      (fun (pf : Path Flag (tempBanFloor n tbNil) flagYes) => flagLawBoth (natLe n tick) flagYes pt refl)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanFloor n rest) flagYes -> Path Flag (tempBanFloor n (tempBanPush k tick rest)) flagYes)
+          (pf : Path Flag (tempBanFloor n (tbCons h ins rest)) flagYes) =>
+        flagLawBoth (natLe n ins) (tempBanFloor n (tempBanPush k tick rest))
+          (flagLawBothLeft fe (natLe n ins) (tempBanFloor n rest) pf)
+          (ih (flagLawBothRight fe (natLe n ins) (tempBanFloor n rest) pf))) xs
+-- tempBanLawRemoveOrder: the remove keeps a sorted cache sorted.
+def tempBanLawRemoveOrder : (fe : FlagElim) -> (k : PeerId) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanSorted (tempBanRemove k xs)) flagYes :=
+  fun (fe : FlagElim) (k : PeerId) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanSorted t) flagYes -> Path Flag (tempBanSorted (tempBanRemove k t)) flagYes)
+      (fun (ps : Path Flag (tempBanSorted tbNil) flagYes) => ps)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanSorted rest) flagYes -> Path Flag (tempBanSorted (tempBanRemove k rest)) flagYes)
+          (ps : Path Flag (tempBanSorted (tbCons h ins rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanSorted (flagIf c (tempBanRemove k rest) (tbCons h ins (tempBanRemove k rest)))) flagYes)
+          (ih (flagLawBothRight fe (tempBanFloor ins rest) (tempBanSorted rest) ps))
+          (flagLawBoth (tempBanFloor ins (tempBanRemove k rest)) (tempBanSorted (tempBanRemove k rest))
+            (tempBanLawFloorRemove fe ins k rest (flagLawBothLeft fe (tempBanFloor ins rest) (tempBanSorted rest) ps))
+            (ih (flagLawBothRight fe (tempBanFloor ins rest) (tempBanSorted rest) ps)))
+          (peerIdSame k h)) xs
+-- tempBanLawForgiveOrder: the forgive step keeps a sorted cache sorted.
+def tempBanLawForgiveOrder : (fe : FlagElim) -> (ks : PeerIds) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanSorted (tempBanForgive ks xs)) flagYes :=
+  fun (fe : FlagElim) (ks : PeerIds) (xs : TempBans) (ps : Path Flag (tempBanSorted xs) flagYes) =>
+    elim (fun (t : PeerIds) => Path Flag (tempBanSorted (tempBanForgive t xs)) flagYes) ps
+      (fun (h : PeerId) (rest : PeerIds) (ih : Path Flag (tempBanSorted (tempBanForgive rest xs)) flagYes) =>
+        tempBanLawRemoveOrder fe h (tempBanForgive rest xs) ih) ks
+-- tempBanLawTrimOrder: the trim keeps a sorted cache sorted.
+def tempBanLawTrimOrder : (fe : FlagElim) -> (cap : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanSorted (insertCacheOf (tempBanTrim cap xs))) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanSorted t) flagYes -> Path Flag (tempBanSorted (insertCacheOf (tempBanTrim cap t))) flagYes)
+      (fun (ps : Path Flag (tempBanSorted tbNil) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanSorted (insertCacheOf
+            (flagIf c (tempInsertOf tbNil evictedNone) (tempInsertOf tbNil evictedNone)))) flagYes)
+          refl refl (natLe (tempBanLen tbNil) cap))
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanSorted rest) flagYes -> Path Flag (tempBanSorted (insertCacheOf (tempBanTrim cap rest))) flagYes)
+          (ps : Path Flag (tempBanSorted (tbCons h ins rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (tempBanSorted (insertCacheOf
+            (flagIf c (tempInsertOf (tbCons h ins rest) evictedNone) (tempInsertOf rest (evictedOne h))))) flagYes)
+          ps
+          (flagLawBothRight fe (tempBanFloor ins rest) (tempBanSorted rest) ps)
+          (natLe (tempBanLen (tbCons h ins rest)) cap)) xs
+-- tempBanLawExpireOrder: the scan of the heartbeat keeps a sorted cache
+-- sorted.
+def tempBanLawExpireOrder : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanSorted (tempBanExpire dur tick xs)) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanSorted t) flagYes -> Path Flag (tempBanSorted (tempBanExpire dur tick t)) flagYes)
+      (fun (ps : Path Flag (tempBanSorted tbNil) flagYes) => ps)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanSorted rest) flagYes -> Path Flag (tempBanSorted (tempBanExpire dur tick rest)) flagYes)
+          (ps : Path Flag (tempBanSorted (tbCons h ins rest)) flagYes) =>
+        fe (fun (e : Flag) => Path Flag (tempBanSorted (flagIf e (tempBanExpire dur tick rest) (tbCons h ins rest))) flagYes)
+          (ih (flagLawBothRight fe (tempBanFloor ins rest) (tempBanSorted rest) ps))
+          ps
+          (tempBanIsExpired dur tick ins)) xs
+-- tempBanLawPushOrder: the push keeps a sorted cache sorted if each insert
+-- tick of the cache is at or before the new tick.
+def tempBanLawPushOrder : (fe : FlagElim) -> (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanCeil tick xs) flagYes ->
+    Path Flag (tempBanSorted (tempBanPush k tick xs)) flagYes :=
+  fun (fe : FlagElim) (k : PeerId) (tick : Nat) (xs : TempBans) =>
+    elim (fun (t : TempBans) => Path Flag (tempBanSorted t) flagYes -> Path Flag (tempBanCeil tick t) flagYes ->
+        Path Flag (tempBanSorted (tempBanPush k tick t)) flagYes)
+      (fun (ps : Path Flag (tempBanSorted tbNil) flagYes) (pc : Path Flag (tempBanCeil tick tbNil) flagYes) => refl)
+      (fun (h : PeerId) (ins : Nat) (rest : TempBans)
+          (ih : Path Flag (tempBanSorted rest) flagYes -> Path Flag (tempBanCeil tick rest) flagYes ->
+            Path Flag (tempBanSorted (tempBanPush k tick rest)) flagYes)
+          (ps : Path Flag (tempBanSorted (tbCons h ins rest)) flagYes)
+          (pc : Path Flag (tempBanCeil tick (tbCons h ins rest)) flagYes) =>
+        flagLawBoth (tempBanFloor ins (tempBanPush k tick rest)) (tempBanSorted (tempBanPush k tick rest))
+          (tempBanLawFloorPush fe ins k tick rest
+            (flagLawBothLeft fe (natLe ins tick) (tempBanCeil tick rest) pc)
+            (flagLawBothLeft fe (tempBanFloor ins rest) (tempBanSorted rest) ps))
+          (ih (flagLawBothRight fe (tempBanFloor ins rest) (tempBanSorted rest) ps)
+            (flagLawBothRight fe (natLe ins tick) (tempBanCeil tick rest) pc))) xs
+-- tempBanLawInsertOrder: the insert keeps a sorted cache sorted if each
+-- insert tick of the cache is at or before the new tick.
+def tempBanLawInsertOrder : (fe : FlagElim) -> (cap : Nat) -> (k : PeerId) -> (tick : Nat) -> (xs : TempBans) ->
+    Path Flag (tempBanSorted xs) flagYes -> Path Flag (tempBanCeil tick xs) flagYes ->
+    Path Flag (tempBanSorted (insertCacheOf (tempBanInsert cap k tick xs))) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (k : PeerId) (tick : Nat) (xs : TempBans)
+      (ps : Path Flag (tempBanSorted xs) flagYes) (pc : Path Flag (tempBanCeil tick xs) flagYes) =>
+    fe (fun (c : Flag) => Path Flag (tempBanSorted (insertCacheOf
+        (flagIf c (tempInsertOf (tempBanPush k tick (tempBanRemove k xs)) evictedNone)
+          (tempBanTrim (tempBanCap cap) (tempBanPush k tick xs))))) flagYes)
+      (tempBanLawPushOrder fe k tick (tempBanRemove k xs) (tempBanLawRemoveOrder fe k xs ps) (tempBanLawCeilRemove fe tick k xs pc))
+      (tempBanLawTrimOrder fe (tempBanCap cap) (tempBanPush k tick xs) (tempBanLawPushOrder fe k tick xs ps pc))
+      (tempBanHas k xs)
+-- banLawTempStartOrder: the start of a temp ban keeps the cache sorted if
+-- each insert tick of the cache is at or before the tick of the start.
+def banLawTempStartOrder : (fe : FlagElim) -> (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (s : BanState) ->
+    Path Flag (tempBanSorted (bsTempOf s)) flagYes -> Path Flag (tempBanCeil tick (bsTempOf s)) flagYes ->
+    Path Flag (tempBanSorted (bsTempOf (banTemp cap tick k s))) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (tick : Nat) (k : PeerId) (s : BanState) => tempBanLawInsertOrder fe cap k tick (bsTempOf s)
+-- banLawTempHeartbeatOrder: the heartbeat keeps the cache sorted.
+def banLawTempHeartbeatOrder : (fe : FlagElim) -> (dur : Nat) -> (tick : Nat) -> (s : BanState) ->
+    Path Flag (tempBanSorted (bsTempOf s)) flagYes ->
+    Path Flag (tempBanSorted (bsTempOf (heartbeatTemp dur tick s))) flagYes :=
+  fun (fe : FlagElim) (dur : Nat) (tick : Nat) (s : BanState) => tempBanLawExpireOrder fe dur tick (bsTempOf s)
+-- banLawTempForgiveOrder: the forgive step keeps the cache sorted.
+def banLawTempForgiveOrder : (fe : FlagElim) -> (ks : PeerIds) -> (s : BanState) ->
+    Path Flag (tempBanSorted (bsTempOf s)) flagYes ->
+    Path Flag (tempBanSorted (bsTempOf (forgiveTemp ks s))) flagYes :=
+  fun (fe : FlagElim) (ks : PeerIds) (s : BanState) => tempBanLawForgiveOrder fe ks (bsTempOf s)

@@ -1,0 +1,2 @@
+-- The heartbeat keeps a key that has an entry that is not due (banLawTempHeartbeatLive). The key 2 stays at the duration 5 and the tick 20. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : (a : AllPeers) -> Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (heartbeatTemp 5 20 (banStateOf a (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil))) quNil)))) flagNo := fun (a : AllPeers) => refl

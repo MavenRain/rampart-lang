@@ -1,0 +1,2 @@
+-- A score in the lockout keeps its reputation (scoreLawLockoutRep). The reputation stays repTrusted. refl at a different value is refused at the end site (PATH_END).
+def wrong : (p : Params) -> Path Reputation (scoreReputation (scoreParamsOf 1000000 (sgnPlus 0) (sgnPlus 100000000) (sgnMinus 100000000) 300 (sgnMinus 20000000) (sgnMinus 50000000)) (scoreUpdateAt p (scoreParamsOf 1000000 (sgnPlus 0) (sgnPlus 100000000) (sgnMinus 100000000) 300 (sgnMinus 20000000) (sgnMinus 50000000)) decaySlow 5 (scoreOf (sgnPlus 5) (sgnPlus 5) 9))) repBanned := fun (p : Params) => refl

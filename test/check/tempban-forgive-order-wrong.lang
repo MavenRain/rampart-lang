@@ -1,0 +1,2 @@
+-- The forgive step keeps a sorted cache sorted (tempBanLawForgiveOrder). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanSorted (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil)))) flagYes -> Path Flag (tempBanSorted (tempBanForgive (pidCons (peerIdOf 2) pidNil) (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil))))) flagNo := fun (p : Path Flag (tempBanSorted (tbCons (peerIdOf 1) 10 (tbCons (peerIdOf 2) 20 (tbCons (peerIdOf 3) 30 tbNil)))) flagYes) => refl

@@ -50,10 +50,10 @@ on 2026-10-08 on AArch64 Darwin. The gate facts below describe the rampart-lang 
   (`src/front/check.c:14`, `src/front/core.h:14`). The parser stops at a
   nesting of 1000 (`src/front/parser.c:36`). These limits keep the C
   stack bounded. `test/gate.sh` checks a nesting of 1100 parentheses.
-- The evaluator has a fuel of 20000000 steps (`src/front/core.h:15`).
+- The evaluator has a fuel of 100000000 steps (`src/front/core.h:15`).
   A large loop count can reach `EVAL_FUEL` or the arena limit. The
   differential grid uses large values only for entries with no loop.
-- All memory of `langc` comes from one arena with a limit of 1 GiB
+- All memory of `langc` comes from one arena with a limit of 3 GiB
   (`src/main.c:13`). A run that reaches it stops with `OOM`.
   `langc eval test/ir/spine.lang foldOnes 4294967296` stops with `OOM`.
 - The Wasm memory has a fixed size (`src/wasm.c:303`): minimum = maximum =

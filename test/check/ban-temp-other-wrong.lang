@@ -1,0 +1,2 @@
+-- banTemp of a different key keeps a key that is not the entry that left (banLawTempOther). The key 1 leaves at the cap 2. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : (a : AllPeers) -> Path Flag (tempBanHas (peerIdOf 2) (bsTempOf (banTemp 2 7 (peerIdOf 4) (banStateOf a (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)) quNil)))) flagNo := fun (a : AllPeers) => refl

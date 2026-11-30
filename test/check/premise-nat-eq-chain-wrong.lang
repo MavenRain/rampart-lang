@@ -1,0 +1,2 @@
+-- The premise NatEqChain at 3, 3 and 3: natEq 3 3 is flagYes. refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (natEq 3 3) flagYes -> Path Flag (natEq 3 3) flagYes -> Path Flag (natEq 3 3) flagNo := fun (p : Path Flag (natEq 3 3) flagYes) (q : Path Flag (natEq 3 3) flagYes) => refl

@@ -10,7 +10,7 @@
 #include "pins.h"
 #include "target.h"
 
-#define ARENA_LIMIT_BYTES ((size_t)1 << 30)
+#define ARENA_LIMIT_BYTES ((size_t)3 << 30)
 
 typedef enum {
   CMD_CHECK,

@@ -1,0 +1,94 @@
+-- Eval rows for the peer score (S7, test/eval/expect.txt). A kit file.
+-- scoreCfg is the default config at 1 tick for each second and the scale
+-- 1,000,000. scoreBase gives banTicksOf 1800. An entry with arguments gives
+-- a Nat, a Flag or an Option of one of them, so a Signed result has two
+-- entries: the Neg entry gives 1 for sgnMinus and the Mag entry gives the
+-- magnitude. A Flag argument is 1 for a negative sign or for the fast
+-- side. penaltyAt gives the penalty at an
+-- index: 0 to 3 are Mild, Medium, Severe, Fatal; 4 to 8 are the load
+-- penalties in the order of the Rust enum. policyAt gives the policy of
+-- one basis: 0 Bootstrap, 1 Operator, 2 Validator, else the default policy.
+def scoreCfg : Option ScoreParams := scoreParamsDefault 1 1000000
+def scoreCfgTicks : Option ScoreParams := scoreParamsDefault 1000 1
+def scoreBase : Option Params := paramsAt 1 1800 600
+def sgnAt : (neg : Flag) -> (m : Nat) -> Signed := fun (neg : Flag) (m : Nat) => flagIf neg (sgnMinus m) (sgnPlus m)
+def sgnNeg : Signed -> Flag := fun (s : Signed) => elim (fun (t : Signed) => Flag) (fun (m : Nat) => flagNo) (fun (m : Nat) => flagYes) s
+def sgnMag : Signed -> Nat := fun (s : Signed) => elim (fun (t : Signed) => Nat) (fun (m : Nat) => m) (fun (m : Nat) => m) s
+def sideAt : (fast : Flag) -> DecaySide := fun (fast : Flag) => flagIf fast decayFast decaySlow
+def penaltyAt : (i : Nat) -> Penalty :=
+  fun (i : Nat) => flagIf (natEq i 0) penMild (flagIf (natEq i 1) penMedium (flagIf (natEq i 2) penSevere (flagIf (natEq i 3) penFatal
+    (flagIf (natEq i 4) (penLoad loadTimeout) (flagIf (natEq i 5) (penLoad loadSlowPeer) (flagIf (natEq i 6) (penLoad loadStreamRateLimit)
+      (flagIf (natEq i 7) (penLoad loadKademliaRateLimit) (penLoad loadKademliaFlood))))))))
+def policyAt : (k : Nat) -> PeerPolicy :=
+  fun (k : Nat) => flagIf (natEq k 0) (policyOfBasis basisBootstrap) (flagIf (natEq k 1) (policyOfBasis basisOperator)
+    (flagIf (natEq k 2) (policyOfBasis basisValidator) policyDefault))
+def sgnLeAt : (aNeg : Flag) -> (a : Nat) -> (bNeg : Flag) -> (b : Nat) -> Flag :=
+  fun (aNeg : Flag) (a : Nat) (bNeg : Flag) (b : Nat) => sgnLe (sgnAt aNeg a) (sgnAt bNeg b)
+def sgnSubNeg : (neg : Flag) -> (m : Nat) -> (x : Nat) -> Flag := fun (neg : Flag) (m : Nat) (x : Nat) => sgnNeg (sgnSub (sgnAt neg m) x)
+def sgnSubMag : (neg : Flag) -> (m : Nat) -> (x : Nat) -> Nat := fun (neg : Flag) (m : Nat) (x : Nat) => sgnMag (sgnSub (sgnAt neg m) x)
+def clampNeg : (neg : Flag) -> (m : Nat) -> Flag := fun (neg : Flag) (m : Nat) => sgnNeg (sgnClamp (sgnMinus 100) (sgnPlus 100) (sgnAt neg m))
+def clampMag : (neg : Flag) -> (m : Nat) -> Nat := fun (neg : Flag) (m : Nat) => sgnMag (sgnClamp (sgnMinus 100) (sgnPlus 100) (sgnAt neg m))
+-- severityAt gives 0 to 3 for Mild, Medium, Severe, Fatal. historyAt gives
+-- 1 for histProtocol.
+def severityAt : (i : Nat) -> Nat := fun (i : Nat) => elim (fun (t : Severity) => Nat) 0 1 2 3 (penaltySeverity (penaltyAt i))
+def historyAt : (i : Nat) -> Flag :=
+  fun (i : Nat) => elim (fun (t : PenaltyHistory) => Flag) flagNo flagYes (historyRecord histLoadOnly (penaltyAt i))
+def historySticky : PenaltyHistory := historyRecord (historyRecord histLoadOnly penMild) (penLoad loadTimeout)
+def historyMergeMixed : PenaltyHistory := historyMerge histLoadOnly histProtocol
+def historyMergeLoad : PenaltyHistory := historyMerge histLoadOnly histLoadOnly
+def forgiveLoad : Sum Unit Unit := permitsForgiveness (historyRecord histLoadOnly (penLoad loadTimeout))
+def forgiveProtocol : Sum Unit Unit := permitsForgiveness (historyRecord histLoadOnly penMild)
+def policyBootstrap : PeerPolicy := policyAt 0
+def policyOperator : PeerPolicy := policyAt 1
+def policyValidator : PeerPolicy := policyAt 2
+def policyNone : PeerPolicy := policyAt 3
+def grantUp : PeerPolicy := policyGrant (policyOfBasis basisBootstrap) basisOperator
+def grantDown : PeerPolicy := policyGrant (policyOfBasis basisValidator) basisBootstrap
+def appliesAt : (k : Nat) -> (i : Nat) -> Flag := fun (k : Nat) (i : Nat) => policyAppliesFlag (policyAt k) (penaltyAt i)
+def appliesYes : Sum Unit Unit := policyApplies policyDefault penMild
+def appliesNo : Sum Unit Unit := policyApplies (policyOfBasis basisValidator) penMild
+def halflifeAt : (rate : Nat) -> (scale : Nat) -> Option Nat :=
+  fun (rate : Nat) (scale : Nat) => map (fun (c : ScoreParams) => halflifeTicksOf c) (scoreParamsDefault rate scale)
+def scaleAt : (rate : Nat) -> (scale : Nat) -> Option Nat :=
+  fun (rate : Nat) (scale : Nat) => map (fun (c : ScoreParams) => scoreScaleOf c) (scoreParamsDefault rate scale)
+def minScoreNegAt : (rate : Nat) -> (scale : Nat) -> Option Flag :=
+  fun (rate : Nat) (scale : Nat) => map (fun (c : ScoreParams) => sgnNeg (minScoreOf c)) (scoreParamsDefault rate scale)
+def minScoreMagAt : (rate : Nat) -> (scale : Nat) -> Option Nat :=
+  fun (rate : Nat) (scale : Nat) => map (fun (c : ScoreParams) => sgnMag (minScoreOf c)) (scoreParamsDefault rate scale)
+def scaleEdge : (scale : Nat) -> Option Nat :=
+  fun (scale : Nat) => map (fun (c : ScoreParams) => scoreScaleOf c)
+    (scoreParamsAt 1 scale 300 (sgnPlus 0) (sgnPlus 1) (sgnMinus 1) (sgnMinus 1) (sgnMinus 1))
+-- scoreRun i n: a new score at tick 0 after n penalties of index i.
+def scoreRun : (i : Nat) -> (n : Nat) -> Option Score :=
+  fun (i : Nat) (n : Nat) => bind scoreBase (fun (p : Params) =>
+    map (fun (c : ScoreParams) => fold (fun (s : Score) => scoreApplyPenalty p c (penaltyAt i) s) (scoreNew c 0) n) scoreCfg)
+def scoreAtBan : Option Score := scoreRun 2 5
+def scoreAfterNeg : (i : Nat) -> (n : Nat) -> Option Flag :=
+  fun (i : Nat) (n : Nat) => map (fun (s : Score) => sgnNeg (telcoinScoreOf s)) (scoreRun i n)
+def scoreAfterMag : (i : Nat) -> (n : Nat) -> Option Nat :=
+  fun (i : Nat) (n : Nat) => map (fun (s : Score) => sgnMag (telcoinScoreOf s)) (scoreRun i n)
+def bannedAfter : (i : Nat) -> (n : Nat) -> Option Flag :=
+  fun (i : Nat) (n : Nat) => bind scoreCfg (fun (c : ScoreParams) => map (fun (s : Score) => scoreBanned c s) (scoreRun i n))
+def lastAfter : (i : Nat) -> (n : Nat) -> Option Nat :=
+  fun (i : Nat) (n : Nat) => map (fun (s : Score) => lastUpdatedOf s) (scoreRun i n)
+-- scoreTick fast i n tick: scoreRun i n, then update_at at the tick count tick.
+def scoreTick : (fast : Flag) -> (i : Nat) -> (n : Nat) -> (tick : Nat) -> Option Score :=
+  fun (fast : Flag) (i : Nat) (n : Nat) (tick : Nat) => bind scoreBase (fun (p : Params) => bind scoreCfg (fun (c : ScoreParams) =>
+    map (fun (s : Score) => scoreUpdateAt p c (sideAt fast) tick s) (scoreRun i n)))
+def decayAtNeg : (fast : Flag) -> (i : Nat) -> (n : Nat) -> (tick : Nat) -> Option Flag :=
+  fun (fast : Flag) (i : Nat) (n : Nat) (tick : Nat) => map (fun (s : Score) => sgnNeg (telcoinScoreOf s)) (scoreTick fast i n tick)
+def decayAtMag : (fast : Flag) -> (i : Nat) -> (n : Nat) -> (tick : Nat) -> Option Nat :=
+  fun (fast : Flag) (i : Nat) (n : Nat) (tick : Nat) => map (fun (s : Score) => sgnMag (telcoinScoreOf s)) (scoreTick fast i n tick)
+def bannedAtTick : (fast : Flag) -> (i : Nat) -> (n : Nat) -> (tick : Nat) -> Option Flag :=
+  fun (fast : Flag) (i : Nat) (n : Nat) (tick : Nat) => bind scoreCfg (fun (c : ScoreParams) =>
+    map (fun (s : Score) => scoreBanned c s) (scoreTick fast i n tick))
+def lastAtTick : (fast : Flag) -> (i : Nat) -> (n : Nat) -> (tick : Nat) -> Option Nat :=
+  fun (fast : Flag) (i : Nat) (n : Nat) (tick : Nat) => map (fun (s : Score) => lastUpdatedOf s) (scoreTick fast i n tick)
+def decayMagAt : (fast : Flag) -> (n : Nat) -> (m : Nat) -> Nat := fun (fast : Flag) (n : Nat) (m : Nat) => decayMag (sideAt fast) n m
+def halvingsAt : (fast : Flag) -> (d : Nat) -> Option Nat :=
+  fun (fast : Flag) (d : Nat) => map (fun (c : ScoreParams) => decayHalvings c (sideAt fast) d) scoreCfg
+def halvingsNoHalflife : (fast : Flag) -> (d : Nat) -> Option Nat :=
+  fun (fast : Flag) (d : Nat) => map (fun (c : ScoreParams) => decayHalvings c (sideAt fast) d) (scoreParamsDefault 0 1000000)
+def resetScore : Option Signed := map (fun (c : ScoreParams) => telcoinScoreOf (scoreResetToMax c 5)) scoreCfg
+def resetBanned : Option (Sum Unit Unit) := map (fun (c : ScoreParams) => scoreIsBanned c (scoreResetToMax c 5)) scoreCfg
+def resetLast : Option Nat := map (fun (c : ScoreParams) => lastUpdatedOf (scoreResetToMax c 5)) scoreCfg

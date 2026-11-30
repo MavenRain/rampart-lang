@@ -1,0 +1,2 @@
+-- A push keeps a key of the cache (tempBanLawPushKeeps). refl at the opposite flag is refused at the end site (PATH_END).
+def wrong : Path Flag (tempBanHas (peerIdOf 1) (tempBanPush (peerIdOf 4) 7 (tbCons (peerIdOf 1) 5 (tbCons (peerIdOf 2) 6 tbNil)))) flagNo := refl

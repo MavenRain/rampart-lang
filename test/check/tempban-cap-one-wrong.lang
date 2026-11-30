@@ -1,0 +1,3 @@
+-- The cap that tempBanInsert uses is 1 or more (tempBanLawCapOne). The cap for the config value 0 is 1, and
+-- refl at flagNo is refused at the end site (PATH_END).
+def wrong : Path Flag (natLe 1 (tempBanCap 0)) flagNo := refl

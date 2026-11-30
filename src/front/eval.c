@@ -501,8 +501,12 @@ const Value *def_value(Machine *m, uint32_t index) {
   if (index >= m->def_count)
     return internal(m, "an unknown definition");
   d = &m->defs[index];
-  if (d->value == NULL)
+  if (d->value == NULL) {
     d->value = eval_core(m, NULL, d->body);
+    /* F1: log a first use in a conv scope, so the scope end can undo it. */
+    if (m->conv_scope && d->value != NULL && m->conv_undo_count++ < CONV_UNDO_CAP)
+      m->conv_undo[m->conv_undo_count - 1u] = index;
+  }
   return d->value;
 }
 

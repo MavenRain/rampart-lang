@@ -1,0 +1,836 @@
+-- E1 and A1 law file (S7 u9b, USER rulings 17 to 22): the guard laws.
+-- The gate checks this file once: `langc --kit check test/law/guard.lang`.
+-- langc puts domain/domain.lang in front. It does not put test/eval/step.lang
+-- in front. Part 1 (u9b) uses domain.lang defs only, so it has no copies of
+-- step.lang defs. A later law that needs a step.lang def gets a copy here
+-- (ruling 19). Each law that takes a DecaySide holds for each side (D2), and
+-- one-line named-side corollaries follow it.
+
+-- Premises of the A1 laws (premise form, Q-S7-10). Each is a fact of the
+-- Nat or Signed defs that a law takes as an argument.
+-- NatHalveUpLe and NatHalveDownLe: a halving does not make a Nat larger
+-- (the decay laws, A1b).
+def NatHalveUpLe : Type 0 := (m : Nat) -> Path Flag (natLe (natHalveUp m) m) flagYes
+def NatHalveDownLe : Type 0 := (m : Nat) -> Path Flag (natLe (natHalveDown m) m) flagYes
+-- FoldNatLe: when a step does not make a Nat larger, n steps (fold) do not
+-- make the start larger. Nat has no eliminator and fold has no motive, so
+-- this Nat induction fact is a premise (A1b, N63).
+def FoldNatLe : Type 0 := (f : Nat -> Nat) -> ((k : Nat) -> Path Flag (natLe (f k) k) flagYes) ->
+    (n : Nat) -> (m : Nat) -> Path Flag (natLe (fold f m n) m) flagYes
+-- NatLeSelf: m <= m. NatLeZero: 0 <= k. natLe is stuck on a variable.
+def NatLeSelf : Type 0 := (m : Nat) -> Path Flag (natLe m m) flagYes
+def NatLeZero : Type 0 := (k : Nat) -> Path Flag (natLe 0 k) flagYes
+-- SgnLeSub: s - x <= s for each s and x (sgnSub only subtracts).
+def SgnLeSub : Type 0 := (s : Signed) -> (x : Nat) -> Path Flag (sgnLe (sgnSub s x) s) flagYes
+-- SgnLeTrans: sgnLe is transitive.
+def SgnLeTrans : Type 0 := (a : Signed) -> (b : Signed) -> (c : Signed) ->
+    Path Flag (sgnLe a b) flagYes -> Path Flag (sgnLe b c) flagYes -> Path Flag (sgnLe a c) flagYes
+-- SgnLeTotal: when a <= b is false, b <= a.
+def SgnLeTotal : Type 0 := (a : Signed) -> (b : Signed) -> Path Flag (sgnLe a b) flagNo -> Path Flag (sgnLe b a) flagYes
+-- E1 premises (u9d, premise form Q-S7-10). NatLtSuccLe: b > a gives
+-- a + 1 <= b (saturating add). NatLeAddOne: m <= m + 1 (saturating add).
+-- PeerIdSamePath: the same key gives the same peer id (N64).
+def NatLtSuccLe : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe b a) flagNo ->
+    Path Flag (natLe (natAddSat a 1) b) flagYes
+def NatLeAddOne : Type 0 := (m : Nat) -> Path Flag (natLe m (natAddSat m 1)) flagYes
+def PeerIdSamePath : Type 0 := (j : PeerId) -> (k : PeerId) -> Path Flag (peerIdSame j k) flagYes -> Path PeerId j k
+-- E1c premises (u9f, premise form Q-S7-10). NatAddSubLe: a <= b gives
+-- a + (b - a) <= b (saturating add; natSub stops at 0). FoldFillLe: when
+-- each step adds at most 1 to a measure mu of an ExFill, n steps (fold) add
+-- at most n. fold has no motive, so this fact is a premise (N69).
+def NatAddSubLe : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes ->
+    Path Flag (natLe (natAddSat a (natSub b a)) b) flagYes
+def FoldFillLe : Type 0 := (f : ExFill -> ExFill) -> (mu : ExFill -> Nat) ->
+    ((s : ExFill) -> Path Flag (natLe (mu (f s)) (natAddSat (mu s) 1)) flagYes) ->
+    (n : Nat) -> (z : ExFill) -> Path Flag (natLe (mu (fold f z n)) (natAddSat (mu z) n)) flagYes
+-- E1e premises (u9g, premise form Q-S7-10). guardInstantNone: no record of
+-- the table has an instant (when f is disconnectedInstant: each Disconnected
+-- record is exempt). NatSubSwapLe: c - m <= p gives c - p <= m (natSub stops
+-- at 0). PruneKeptPicked: the prune picks at least x records, or no record
+-- with an instant stays. The pruneGoes ranks of the n records with an
+-- instant are 0 to n - 1, so the prune picks min x n records. This count
+-- needs an induction over the table, so it is a premise (N70).
+def guardInstantNone : (ConnStatus -> Option Nat) -> Roles -> PeerTable -> Flag :=
+  fun (f : ConnStatus -> Option Nat) (r : Roles) (xs : PeerTable) => elim (fun (t : PeerTable) => Flag) flagYes
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Flag) => option ih (fun (n : Nat) => flagNo) (pruneInstant f r h w)) xs
+def NatSubSwapLe : Type 0 := (c : Nat) -> (m : Nat) -> (p : Nat) -> Path Flag (natLe (natSub c m) p) flagYes ->
+    Path Flag (natLe (natSub c p) m) flagYes
+def PruneKeptPicked : Type 0 := (f : ConnStatus -> Option Nat) -> (r : Roles) -> (x : Nat) -> (xs : PeerTable) ->
+    Path Flag (flagIf (natLe x (tableLen (prunePicked f r x xs))) flagYes (guardInstantNone f r (pruneKept f r x xs))) flagYes
+
+-- sgnClampLe: when lo <= s and v <= s, the clamp of v is at most s. Each
+-- hi is allowed (also hi < lo). Premises FlagElim, SgnLeTrans, SgnLeTotal.
+def sgnClampLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) ->
+    (lo : Signed) -> (hi : Signed) -> (v : Signed) -> (s : Signed) ->
+    Path Flag (sgnLe lo s) flagYes -> Path Flag (sgnLe v s) flagYes ->
+    Path Flag (sgnLe (sgnClamp lo hi v) s) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (lo : Signed) (hi : Signed) (v : Signed) (s : Signed)
+      (ls : Path Flag (sgnLe lo s) flagYes) (vs : Path Flag (sgnLe v s) flagYes) =>
+    fe (fun (c : Flag) => Path Flag (sgnLe lo v) c ->
+        Path Flag (sgnLe (flagIf c (flagIf (sgnLe v hi) v hi) lo) s) flagYes)
+      (fun (e1 : Path Flag (sgnLe lo v) flagYes) =>
+        fe (fun (d : Flag) => Path Flag (sgnLe v hi) d -> Path Flag (sgnLe (flagIf d v hi) s) flagYes)
+          (fun (e2 : Path Flag (sgnLe v hi) flagYes) => vs)
+          (fun (e2 : Path Flag (sgnLe v hi) flagNo) => tr hi v s (to v hi e2) vs)
+          (sgnLe v hi) refl)
+      (fun (e1 : Path Flag (sgnLe lo v) flagNo) => ls)
+      (sgnLe lo v) refl
+
+-- scoreAddLe: when the score s is at or above min_score, scoreAdd does not
+-- raise it. Premises FlagElim, SgnLeTrans, SgnLeTotal, SgnLeSub.
+def scoreAddLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (c : ScoreParams) -> (s : Signed) -> (u : Nat) -> Path Flag (sgnLe (minScoreOf c) s) flagYes ->
+    Path Flag (sgnLe (scoreAdd c s u) s) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (c : ScoreParams) (s : Signed) (u : Nat)
+      (ls : Path Flag (sgnLe (minScoreOf c) s) flagYes) =>
+    sgnClampLe fe tr to (minScoreOf c) (maxScoreOf c) (sgnSub s (natMulSat u (scoreScaleOf c))) s ls
+      (sl s (natMulSat u (scoreScaleOf c)))
+
+-- A1a (scoreLawPenaltyLe): scoreApplyPenalty never raises the telcoin
+-- score, for each penalty. The state fact "the score is at or above
+-- min_score" is a hypothesis (D0). Premises FlagElim, SgnLeTrans,
+-- SgnLeTotal, SgnLeSub.
+def scoreLawPenaltyLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (p : Params) -> (c : ScoreParams) -> (x : Penalty) -> (s : Score) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf s)) flagYes ->
+    Path Flag (sgnLe (telcoinScoreOf (scoreApplyPenalty p c x s)) (telcoinScoreOf s)) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (p : Params) (c : ScoreParams)
+      (x : Penalty) (s : Score) (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf s)) flagYes) =>
+    elim (fun (t : Severity) => Path Flag (sgnLe (elim (fun (w : Severity) => Signed) (scoreAdd c (telcoinScoreOf s) 1)
+        (scoreAdd c (telcoinScoreOf s) 5) (scoreAdd c (telcoinScoreOf s) 10) (minScoreOf c) t) (telcoinScoreOf s)) flagYes)
+      (scoreAddLe fe tr to sl c (telcoinScoreOf s) 1 ls)
+      (scoreAddLe fe tr to sl c (telcoinScoreOf s) 5 ls)
+      (scoreAddLe fe tr to sl c (telcoinScoreOf s) 10 ls)
+      ls
+      (penaltySeverity x)
+
+-- sgnAt: move a Flag fact of a Signed value along a Path (cong, then trans).
+def sgnAt : (g : Signed -> Flag) -> (t : Signed) -> (v : Signed) -> Path Signed t v ->
+    Path Flag (g v) flagYes -> Path Flag (g t) flagYes :=
+  fun (g : Signed -> Flag) (t : Signed) (v : Signed) (e : Path Signed t v) (h : Path Flag (g v) flagYes) =>
+    trans Flag (g t) (g v) flagYes (cong (fun (u : Signed) => g u) e) h
+
+-- scoreUpdateLift: when g holds at the score after each decay and at the
+-- score before, g holds at the telcoin score after scoreUpdateAt. The proof
+-- splits on the lockout flag. Premise FlagElim.
+def scoreUpdateLift : (fe : FlagElim) -> (g : Signed -> Flag) ->
+    (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) ->
+    ((n : Nat) -> Path Flag (g (sgnDecay side n (telcoinScoreOf s))) flagYes) ->
+    Path Flag (g (telcoinScoreOf s)) flagYes ->
+    Path Flag (g (telcoinScoreOf (scoreUpdateAt p c side tick s))) flagYes :=
+  fun (fe : FlagElim) (g : Signed -> Flag) (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score)
+      (hy : (n : Nat) -> Path Flag (g (sgnDecay side n (telcoinScoreOf s))) flagYes)
+      (hn : Path Flag (g (telcoinScoreOf s)) flagYes) =>
+    fe (fun (b : Flag) => Path Flag (g (telcoinScoreOf (flagIf b
+        (scoreSettle p c s (sgnDecay side (decayHalvings c side (natSub tick (lastUpdatedOf s))) (telcoinScoreOf s)) tick) s))) flagYes)
+      (hy (decayHalvings c side (natSub tick (lastUpdatedOf s)))) hn (natLe (lastUpdatedOf s) tick)
+
+-- decayMagLe: decayMag does not make the magnitude larger, for each side
+-- (D2). Premises FoldNatLe, NatHalveUpLe, NatHalveDownLe.
+def decayMagLe : (fl : FoldNatLe) -> (hu : NatHalveUpLe) -> (hd : NatHalveDownLe) ->
+    (side : DecaySide) -> (n : Nat) -> (m : Nat) -> Path Flag (natLe (decayMag side n m) m) flagYes :=
+  fun (fl : FoldNatLe) (hu : NatHalveUpLe) (hd : NatHalveDownLe) (side : DecaySide) (n : Nat) (m : Nat) =>
+    elim (fun (t : DecaySide) => Path Flag (natLe (decayMag t n m) m) flagYes)
+      (fl (fun (acc : Nat) => natHalveUp acc) hu n m)
+      (fl (fun (acc : Nat) => natHalveDown acc) hd n m) side
+
+-- A1b (u9c): scoreUpdateAt moves the telcoin score toward 0 and does not
+-- cross 0, for each side (D2). The sign of the score is a hypothesis (D0):
+-- telcoinScoreOf s = sgnPlus m, or telcoinScoreOf s = sgnMinus m. Let t be
+-- the score before and t' the score after. Four laws: PlusLow 0 <= t',
+-- PlusHigh t' <= t, MinusLow t <= t', MinusHigh t' <= 0.
+def scoreLawDecayPlusLow : (fe : FlagElim) -> (lz : NatLeZero) ->
+    (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnPlus m) ->
+    Path Flag (sgnLe (sgnPlus 0) (telcoinScoreOf (scoreUpdateAt p c side tick s))) flagYes :=
+  fun (fe : FlagElim) (lz : NatLeZero) (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (m : Nat)
+      (e : Path Signed (telcoinScoreOf s) (sgnPlus m)) =>
+    scoreUpdateLift fe (fun (u : Signed) => sgnLe (sgnPlus 0) u) p c side tick s
+      (fun (n : Nat) => sgnAt (fun (u : Signed) => sgnLe (sgnPlus 0) (sgnDecay side n u)) (telcoinScoreOf s) (sgnPlus m) e
+        (lz (decayMag side n m)))
+      (sgnAt (fun (u : Signed) => sgnLe (sgnPlus 0) u) (telcoinScoreOf s) (sgnPlus m) e (lz m))
+def scoreLawDecayPlusHigh : (fe : FlagElim) -> (fl : FoldNatLe) -> (hu : NatHalveUpLe) -> (hd : NatHalveDownLe) -> (ls : NatLeSelf) ->
+    (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnPlus m) ->
+    Path Flag (sgnLe (telcoinScoreOf (scoreUpdateAt p c side tick s)) (telcoinScoreOf s)) flagYes :=
+  fun (fe : FlagElim) (fl : FoldNatLe) (hu : NatHalveUpLe) (hd : NatHalveDownLe) (ls : NatLeSelf)
+      (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (m : Nat)
+      (e : Path Signed (telcoinScoreOf s) (sgnPlus m)) =>
+    scoreUpdateLift fe (fun (u : Signed) => sgnLe u (telcoinScoreOf s)) p c side tick s
+      (fun (n : Nat) => sgnAt (fun (u : Signed) => sgnLe (sgnDecay side n u) u) (telcoinScoreOf s) (sgnPlus m) e
+        (decayMagLe fl hu hd side n m))
+      (sgnAt (fun (u : Signed) => sgnLe u u) (telcoinScoreOf s) (sgnPlus m) e (ls m))
+def scoreLawDecayMinusLow : (fe : FlagElim) -> (fl : FoldNatLe) -> (hu : NatHalveUpLe) -> (hd : NatHalveDownLe) -> (ls : NatLeSelf) ->
+    (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnMinus m) ->
+    Path Flag (sgnLe (telcoinScoreOf s) (telcoinScoreOf (scoreUpdateAt p c side tick s))) flagYes :=
+  fun (fe : FlagElim) (fl : FoldNatLe) (hu : NatHalveUpLe) (hd : NatHalveDownLe) (ls : NatLeSelf)
+      (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (m : Nat)
+      (e : Path Signed (telcoinScoreOf s) (sgnMinus m)) =>
+    scoreUpdateLift fe (fun (u : Signed) => sgnLe (telcoinScoreOf s) u) p c side tick s
+      (fun (n : Nat) => sgnAt (fun (u : Signed) => sgnLe u (sgnDecay side n u)) (telcoinScoreOf s) (sgnMinus m) e
+        (fe (fun (d : Flag) => Path Flag (sgnLe (sgnMinus m) (flagIf d (sgnPlus 0) (sgnMinus (decayMag side n m)))) flagYes)
+          refl (decayMagLe fl hu hd side n m) (natEq (decayMag side n m) 0)))
+      (sgnAt (fun (u : Signed) => sgnLe u u) (telcoinScoreOf s) (sgnMinus m) e (ls m))
+def scoreLawDecayMinusHigh : (fe : FlagElim) ->
+    (p : Params) -> (c : ScoreParams) -> (side : DecaySide) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnMinus m) ->
+    Path Flag (sgnLe (telcoinScoreOf (scoreUpdateAt p c side tick s)) (sgnPlus 0)) flagYes :=
+  fun (fe : FlagElim) (p : Params) (c : ScoreParams) (side : DecaySide) (tick : Nat) (s : Score) (m : Nat)
+      (e : Path Signed (telcoinScoreOf s) (sgnMinus m)) =>
+    scoreUpdateLift fe (fun (u : Signed) => sgnLe u (sgnPlus 0)) p c side tick s
+      (fun (n : Nat) => sgnAt (fun (u : Signed) => sgnLe (sgnDecay side n u) (sgnPlus 0)) (telcoinScoreOf s) (sgnMinus m) e
+        (fe (fun (d : Flag) => Path Flag (sgnLe (flagIf d (sgnPlus 0) (sgnMinus (decayMag side n m))) (sgnPlus 0)) flagYes)
+          refl refl (natEq (decayMag side n m) 0)))
+      (sgnAt (fun (u : Signed) => sgnLe u (sgnPlus 0)) (telcoinScoreOf s) (sgnMinus m) e refl)
+
+-- Named-side corollaries (D2) of A1b: decaySlow for a positive score and
+-- decayFast for a negative score (the attacker side).
+def scoreLawDecayPlusLowSlow : (fe : FlagElim) -> (lz : NatLeZero) -> (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnPlus m) -> Path Flag (sgnLe (sgnPlus 0) (telcoinScoreOf (scoreUpdateAt p c decaySlow tick s))) flagYes :=
+  fun (fe : FlagElim) (lz : NatLeZero) (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) (m : Nat) => scoreLawDecayPlusLow fe lz p c decaySlow tick s m
+def scoreLawDecayPlusHighSlow : (fe : FlagElim) -> (fl : FoldNatLe) -> (hu : NatHalveUpLe) -> (hd : NatHalveDownLe) -> (ls : NatLeSelf) ->
+    (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) -> (m : Nat) -> Path Signed (telcoinScoreOf s) (sgnPlus m) ->
+    Path Flag (sgnLe (telcoinScoreOf (scoreUpdateAt p c decaySlow tick s)) (telcoinScoreOf s)) flagYes :=
+  fun (fe : FlagElim) (fl : FoldNatLe) (hu : NatHalveUpLe) (hd : NatHalveDownLe) (ls : NatLeSelf) (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) (m : Nat) =>
+    scoreLawDecayPlusHigh fe fl hu hd ls p c decaySlow tick s m
+def scoreLawDecayMinusLowFast : (fe : FlagElim) -> (fl : FoldNatLe) -> (hu : NatHalveUpLe) -> (hd : NatHalveDownLe) -> (ls : NatLeSelf) ->
+    (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) -> (m : Nat) -> Path Signed (telcoinScoreOf s) (sgnMinus m) ->
+    Path Flag (sgnLe (telcoinScoreOf s) (telcoinScoreOf (scoreUpdateAt p c decayFast tick s))) flagYes :=
+  fun (fe : FlagElim) (fl : FoldNatLe) (hu : NatHalveUpLe) (hd : NatHalveDownLe) (ls : NatLeSelf) (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) (m : Nat) =>
+    scoreLawDecayMinusLow fe fl hu hd ls p c decayFast tick s m
+def scoreLawDecayMinusHighFast : (fe : FlagElim) -> (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) -> (m : Nat) ->
+    Path Signed (telcoinScoreOf s) (sgnMinus m) -> Path Flag (sgnLe (telcoinScoreOf (scoreUpdateAt p c decayFast tick s)) (sgnPlus 0)) flagYes :=
+  fun (fe : FlagElim) (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) (m : Nat) => scoreLawDecayMinusHigh fe p c decayFast tick s m
+
+-- Named-side corollaries (D2) of the E2 lockout laws of domain.lang
+-- (scoreLawLockout, scoreLawLockoutRep). They answer N55. No premise.
+def scoreLawLockoutSlow : (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo -> Path Score (scoreUpdateAt p c decaySlow tick s) s :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) => scoreLawLockout p c decaySlow tick s
+def scoreLawLockoutFast : (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo -> Path Score (scoreUpdateAt p c decayFast tick s) s :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) => scoreLawLockout p c decayFast tick s
+def scoreLawLockoutRepSlow : (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo ->
+    Path Reputation (scoreReputation c (scoreUpdateAt p c decaySlow tick s)) (scoreReputation c s) :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) => scoreLawLockoutRep p c decaySlow tick s
+def scoreLawLockoutRepFast : (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (s : Score) ->
+    Path Flag (natLe (lastUpdatedOf s) tick) flagNo ->
+    Path Reputation (scoreReputation c (scoreUpdateAt p c decayFast tick s)) (scoreReputation c s) :=
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (s : Score) => scoreLawLockoutRep p c decayFast tick s
+
+-- E1 (u9d): the public share. No E1 def reads a DecaySide, so each E1 law
+-- holds for each side (D1), for attacker and honest peers (Q-S7-18).
+-- shareReserveLift: when G holds at the share before and at the share with
+-- the new entry (the cap test and the per-peer test both fail), G holds at
+-- the share after shareReserve. Premise FlagElim.
+def shareReserveLift : (fe : FlagElim) -> (G : PublicShare -> Type 0) ->
+    (c : Nat) -> (k : PeerId) -> (s : PublicShare) -> G s ->
+    (Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo ->
+      Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo ->
+      G (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s)))) ->
+    G (shareStateOf (shareReserve c k s)) :=
+  fun (fe : FlagElim) (G : PublicShare -> Type 0) (c : Nat) (k : PeerId) (s : PublicShare) (hs : G s)
+      (ha : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo ->
+        Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo ->
+        G (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s)))) =>
+    fe (fun (b : Flag) => G (shareStateOf (flagIf b (shareOutOf s shareOk)
+        (flagIf (natLe (shareCapOf s) (heldLen (shareHeldOf s))) (shareOutOf s shareFull)
+          (flagIf (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) (shareOutOf s sharePerPeerFull)
+            (shareOutOf (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s))) shareOk))))))
+      hs
+      (fe (fun (b : Flag) => Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) b ->
+          G (shareStateOf (flagIf b (shareOutOf s shareFull)
+            (flagIf (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) (shareOutOf s sharePerPeerFull)
+              (shareOutOf (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s))) shareOk)))))
+        (fun (e : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagYes) => hs)
+        (fun (ef : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo) =>
+          fe (fun (b : Flag) => Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) b ->
+              G (shareStateOf (flagIf b (shareOutOf s sharePerPeerFull)
+                (shareOutOf (publicShareOf (shareCapOf s) (sharePerPeerOf s) (heldCons c k (shareHeldOf s))) shareOk))))
+            (fun (e : Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagYes) => hs)
+            (fun (ep : Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo) => ha ef ep)
+            (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) refl)
+        (natLe (shareCapOf s) (heldLen (shareHeldOf s))) refl)
+      (heldHas c (shareHeldOf s))
+
+-- E1a (u9d): the public count stays at or under the cap, and the cap does
+-- not change, after shareReserve and after shareRelease. The bound before
+-- is a hypothesis (D0; G1 and N57: publicShareAt has no caller).
+def shareLawReserveLen : (fe : FlagElim) -> (lt : NatLtSuccLe) ->
+    (c : Nat) -> (k : PeerId) -> (s : PublicShare) ->
+    Path Flag (natLe (heldLen (shareHeldOf s)) (shareCapOf s)) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (shareStateOf (shareReserve c k s))))
+      (shareCapOf (shareStateOf (shareReserve c k s)))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (c : Nat) (k : PeerId) (s : PublicShare)
+      (h : Path Flag (natLe (heldLen (shareHeldOf s)) (shareCapOf s)) flagYes) =>
+    shareReserveLift fe (fun (t : PublicShare) => Path Flag (natLe (heldLen (shareHeldOf t)) (shareCapOf t)) flagYes)
+      c k s h
+      (fun (ef : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo)
+          (ep : Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo) =>
+        lt (heldLen (shareHeldOf s)) (shareCapOf s) ef)
+def shareLawReserveCap : (fe : FlagElim) -> (c : Nat) -> (k : PeerId) -> (s : PublicShare) ->
+    Path Nat (shareCapOf (shareStateOf (shareReserve c k s))) (shareCapOf s) :=
+  fun (fe : FlagElim) (c : Nat) (k : PeerId) (s : PublicShare) =>
+    shareReserveLift fe (fun (t : PublicShare) => Path Nat (shareCapOf t) (shareCapOf s)) c k s refl
+      (fun (ef : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo)
+          (ep : Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo) => refl)
+-- heldDropLenLe: heldDrop does not make the list longer. Premises FlagElim,
+-- NatLeAddOne, NatAddSatMono.
+def heldDropLenLe : (fe : FlagElim) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) ->
+    (c : Nat) -> (xs : Held) -> Path Flag (natLe (heldLen (heldDrop c xs)) (heldLen xs)) flagYes :=
+  fun (fe : FlagElim) (ao : NatLeAddOne) (am : NatAddSatMono) (c : Nat) (xs : Held) =>
+    elim (fun (t : Held) => Path Flag (natLe (heldLen (heldDrop c t)) (heldLen t)) flagYes) refl
+      (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Path Flag (natLe (heldLen (heldDrop c rest)) (heldLen rest)) flagYes) =>
+        fe (fun (b : Flag) => Path Flag (natLe (heldLen (flagIf b rest (heldCons h k (heldDrop c rest))))
+            (natAddSat (heldLen rest) 1)) flagYes)
+          (ao (heldLen rest))
+          (am (heldLen (heldDrop c rest)) (heldLen rest) 1 ih)
+          (natEq c h)) xs
+def shareLawReleaseLen : (fe : FlagElim) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) -> (tr : NatLeTrans) ->
+    (c : Nat) -> (s : PublicShare) ->
+    Path Flag (natLe (heldLen (shareHeldOf s)) (shareCapOf s)) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (shareRelease c s))) (shareCapOf (shareRelease c s))) flagYes :=
+  fun (fe : FlagElim) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans) (c : Nat) (s : PublicShare)
+      (h : Path Flag (natLe (heldLen (shareHeldOf s)) (shareCapOf s)) flagYes) =>
+    tr (heldLen (heldDrop c (shareHeldOf s))) (heldLen (shareHeldOf s)) (shareCapOf s)
+      (heldDropLenLe fe ao am c (shareHeldOf s)) h
+def shareLawReleaseCap : (c : Nat) -> (s : PublicShare) ->
+    Path Nat (shareCapOf (shareRelease c s)) (shareCapOf s) :=
+  fun (c : Nat) (s : PublicShare) => refl
+-- E1a-cap: publicShareAt sets the cap to the total less the privileged reserve.
+def shareLawCapAt : (p : Params) -> (total : Nat) -> (ceiling : Nat) ->
+    Path Nat (shareCapOf (publicShareAt p total ceiling)) (natSub total (privilegedReserve p total)) :=
+  fun (p : Params) (total : Nat) (ceiling : Nat) => refl
+
+-- E1b (u9d): the count for each key j stays at or under the per-peer cap
+-- after shareReserve and after shareRelease. The bound before is a
+-- hypothesis (D0). Premises FlagElim, NatLtSuccLe, PeerIdSamePath.
+def shareLawReserveBy : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ps : PeerIdSamePath) ->
+    (c : Nat) -> (k : PeerId) -> (j : PeerId) -> (s : PublicShare) ->
+    Path Flag (natLe (heldBy j (shareHeldOf s)) (sharePerPeerOf s)) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (shareStateOf (shareReserve c k s))))
+      (sharePerPeerOf (shareStateOf (shareReserve c k s)))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ps : PeerIdSamePath) (c : Nat) (k : PeerId) (j : PeerId) (s : PublicShare)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf s)) (sharePerPeerOf s)) flagYes) =>
+    shareReserveLift fe (fun (t : PublicShare) => Path Flag (natLe (heldBy j (shareHeldOf t)) (sharePerPeerOf t)) flagYes)
+      c k s h
+      (fun (ef : Path Flag (natLe (shareCapOf s) (heldLen (shareHeldOf s))) flagNo)
+          (ep : Path Flag (natLe (sharePerPeerOf s) (heldBy k (shareHeldOf s))) flagNo) =>
+        fe (fun (b : Flag) => Path Flag (peerIdSame j k) b ->
+            Path Flag (natLe (flagIf b (natAddSat (heldBy j (shareHeldOf s)) 1) (heldBy j (shareHeldOf s)))
+              (sharePerPeerOf s)) flagYes)
+          (fun (e : Path Flag (peerIdSame j k) flagYes) =>
+            trans Flag (natLe (natAddSat (heldBy j (shareHeldOf s)) 1) (sharePerPeerOf s))
+              (natLe (natAddSat (heldBy k (shareHeldOf s)) 1) (sharePerPeerOf s)) flagYes
+              (cong (fun (u : PeerId) => natLe (natAddSat (heldBy u (shareHeldOf s)) 1) (sharePerPeerOf s)) (ps j k e))
+              (lt (heldBy k (shareHeldOf s)) (sharePerPeerOf s) ep))
+          (fun (e : Path Flag (peerIdSame j k) flagNo) => h)
+          (peerIdSame j k) refl)
+-- heldDropByLe: heldDrop does not make the count for a key larger.
+-- Premises FlagElim, NatLeSelf, NatLeAddOne, NatAddSatMono.
+def heldDropByLe : (fe : FlagElim) -> (ls : NatLeSelf) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) ->
+    (c : Nat) -> (j : PeerId) -> (xs : Held) ->
+    Path Flag (natLe (heldBy j (heldDrop c xs)) (heldBy j xs)) flagYes :=
+  fun (fe : FlagElim) (ls : NatLeSelf) (ao : NatLeAddOne) (am : NatAddSatMono) (c : Nat) (j : PeerId) (xs : Held) =>
+    elim (fun (t : Held) => Path Flag (natLe (heldBy j (heldDrop c t)) (heldBy j t)) flagYes) refl
+      (fun (h : Nat) (k : PeerId) (rest : Held) (ih : Path Flag (natLe (heldBy j (heldDrop c rest)) (heldBy j rest)) flagYes) =>
+        fe (fun (b : Flag) => Path Flag (natLe (heldBy j (flagIf b rest (heldCons h k (heldDrop c rest))))
+            (flagIf (peerIdSame j k) (natAddSat (heldBy j rest) 1) (heldBy j rest))) flagYes)
+          (fe (fun (d : Flag) => Path Flag (natLe (heldBy j rest)
+              (flagIf d (natAddSat (heldBy j rest) 1) (heldBy j rest))) flagYes)
+            (ao (heldBy j rest)) (ls (heldBy j rest)) (peerIdSame j k))
+          (fe (fun (d : Flag) => Path Flag (natLe (flagIf d (natAddSat (heldBy j (heldDrop c rest)) 1) (heldBy j (heldDrop c rest)))
+              (flagIf d (natAddSat (heldBy j rest) 1) (heldBy j rest))) flagYes)
+            (am (heldBy j (heldDrop c rest)) (heldBy j rest) 1 ih) ih (peerIdSame j k))
+          (natEq c h)) xs
+def shareLawReleaseBy : (fe : FlagElim) -> (ls : NatLeSelf) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) -> (tr : NatLeTrans) ->
+    (c : Nat) -> (j : PeerId) -> (s : PublicShare) ->
+    Path Flag (natLe (heldBy j (shareHeldOf s)) (sharePerPeerOf s)) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (shareRelease c s))) (sharePerPeerOf (shareRelease c s))) flagYes :=
+  fun (fe : FlagElim) (ls : NatLeSelf) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans) (c : Nat) (j : PeerId) (s : PublicShare)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf s)) (sharePerPeerOf s)) flagYes) =>
+    tr (heldBy j (heldDrop c (shareHeldOf s))) (heldBy j (shareHeldOf s)) (sharePerPeerOf s)
+      (heldDropByLe fe ls ao am c j (shareHeldOf s)) h
+-- E1d (u9e): a privileged peer takes no public share slot, limitDrop does
+-- not drop it, and prune never names it. The state fact "k is privileged"
+-- (rolePrivileged k r = flagYes) is a hypothesis (D0). No law here takes a
+-- DecaySide: each law holds on each side (D1).
+-- (i) netConnHook leaves the public share unchanged for a privileged k.
+-- Premise FlagElim.
+def shareLawPrivConn : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (rolePrivileged k r) flagYes ->
+    Path PublicShare (netShareOf (outNetOf (netConnHook g r c k s))) (netShareOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState)
+      (h : Path Flag (rolePrivileged k r) flagYes) =>
+    fe (fun (a : Flag) => Path PublicShare (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+        (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))))) (netShareOf s))
+      refl
+      (fe (fun (b : Flag) => Path PublicShare (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s))))) (netShareOf s))
+        refl
+        (cong (fun (d : Flag) => netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))) h)
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+-- (ii) limitDrop does not drop a privileged k. netConnectedAt (DOM:1610)
+-- gives rolePrivileged k r as the privileged flag.
+def shareLawPrivLimit : (l : SlotLimits) -> (e : Endpoint) -> (t : PeerTable) -> (r : Roles) -> (k : PeerId) ->
+    Path Flag (rolePrivileged k r) flagYes ->
+    Path Flag (limitDrop l e (rolePrivileged k r) t) flagNo :=
+  fun (l : SlotLimits) (e : Endpoint) (t : PeerTable) (r : Roles) (k : PeerId)
+      (h : Path Flag (rolePrivileged k r) flagYes) =>
+    cong (fun (d : Flag) => limitDrop l e d t) h
+-- guardTableHas: the key j is in the table (N67: DOM has no Flag member def
+-- for PeerTable; tableGet gives an Option).
+def guardTableHas : PeerId -> PeerTable -> Flag :=
+  fun (j : PeerId) (t : PeerTable) =>
+    elim (fun (u : PeerTable) => Flag) flagNo
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Flag) => flagIf (peerIdSame j h) flagYes ih) t
+-- (iii) each key j in pruneCandidates r xs is not privileged. The member
+-- form is flagIf (member) (rolePrivileged j r) flagNo = flagNo, so no Path
+-- from flagNo to flagYes is needed (N67). Premises FlagElim, PeerIdSamePath.
+def pruneLawCandidateNotPriv : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (r : Roles) -> (j : PeerId) -> (xs : PeerTable) ->
+    Path Flag (flagIf (guardTableHas j (pruneCandidates r xs)) (rolePrivileged j r) flagNo) flagNo :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (r : Roles) (j : PeerId) (xs : PeerTable) =>
+    elim (fun (t : PeerTable) => Path Flag (flagIf (guardTableHas j (pruneCandidates r t)) (rolePrivileged j r) flagNo) flagNo) refl
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (flagIf (guardTableHas j (pruneCandidates r rest)) (rolePrivileged j r) flagNo) flagNo) =>
+        fe (fun (b : Flag) => Path Flag (rolePrivileged h r) b ->
+            Path Flag (flagIf (guardTableHas j (flagIf b (pruneCandidates r rest) (ptCons h w (pruneCandidates r rest))))
+              (rolePrivileged j r) flagNo) flagNo)
+          (fun (ey : Path Flag (rolePrivileged h r) flagYes) => ih)
+          (fun (en : Path Flag (rolePrivileged h r) flagNo) =>
+            fe (fun (d : Flag) => Path Flag (peerIdSame j h) d ->
+                Path Flag (flagIf (flagIf d flagYes (guardTableHas j (pruneCandidates r rest))) (rolePrivileged j r) flagNo) flagNo)
+              (fun (u : Path Flag (peerIdSame j h) flagYes) =>
+                trans Flag (rolePrivileged j r) (rolePrivileged h r) flagNo
+                  (cong (fun (p : PeerId) => rolePrivileged p r) (ps j h u)) en)
+              (fun (v : Path Flag (peerIdSame j h) flagNo) => ih)
+              (peerIdSame j h) refl)
+          (rolePrivileged h r) refl) xs
+-- E1c (u9f): the discovery set stays at most maxDiscoveryPeers l after
+-- processPeerExchange when it starts at most there (hypothesis, D0: a set
+-- above the cap stays above it). Side (ruling 18, D1): the law takes no
+-- DecaySide, so it holds on each side. discoveryPutLen: a put adds at most
+-- 1 (a known key keeps the length). Premises FlagElim, NatAddSatMono (DOM),
+-- NatLeAddOne.
+def discoveryPutLen : (fe : FlagElim) -> (ma : NatAddSatMono) -> (lo : NatLeAddOne) ->
+    (k : PeerId) -> (a : Addrs) -> (xs : Discovery) ->
+    Path Flag (natLe (discoveryLen (discoveryPut k a xs)) (natAddSat (discoveryLen xs) 1)) flagYes :=
+  fun (fe : FlagElim) (ma : NatAddSatMono) (lo : NatLeAddOne) (k : PeerId) (a : Addrs) (xs : Discovery) =>
+    elim (fun (t : Discovery) => Path Flag (natLe (discoveryLen (discoveryPut k a t)) (natAddSat (discoveryLen t) 1)) flagYes) refl
+      (fun (h : PeerId) (w : Addrs) (rest : Discovery)
+          (ih : Path Flag (natLe (discoveryLen (discoveryPut k a rest)) (natAddSat (discoveryLen rest) 1)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (natLe (discoveryLen (flagIf c (dsCons h a rest) (dsCons h w (discoveryPut k a rest))))
+              (natAddSat (natAddSat (discoveryLen rest) 1) 1)) flagYes)
+          (lo (natAddSat (discoveryLen rest) 1))
+          (ma (discoveryLen (discoveryPut k a rest)) (natAddSat (discoveryLen rest) 1) 1 ih)
+          (peerIdSame k h)) xs
+-- exchangeFillStepLen: one fill step adds at most 1 to the discovery
+-- length (no pick keeps the set; a pick puts one key).
+def exchangeFillStepLen : (fe : FlagElim) -> (ma : NatAddSatMono) -> (lo : NatLeAddOne) ->
+    (l : SlotLimits) -> (localId : PeerId) -> (b : BannedPeers) -> (s : ExFill) ->
+    Path Flag (natLe (discoveryLen (fillDiscoveryOf (exchangeFillStep l localId b s)))
+      (natAddSat (discoveryLen (fillDiscoveryOf s)) 1)) flagYes :=
+  fun (fe : FlagElim) (ma : NatAddSatMono) (lo : NatLeAddOne) (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (s : ExFill) =>
+    elim (fun (p : ExPick) => Path Flag (natLe (discoveryLen (fillDiscoveryOf
+          (elim (fun (t : ExPick) => ExFill) (exFillOf exNil (fillDiscoveryOf s))
+            (fun (k : PeerId) (a : Addrs) (rest : Exchange) => exFillOf rest (discoveryPut k a (fillDiscoveryOf s))) p)))
+        (natAddSat (discoveryLen (fillDiscoveryOf s)) 1)) flagYes)
+      (lo (discoveryLen (fillDiscoveryOf s)))
+      (fun (k : PeerId) (a : Addrs) (rest : Exchange) => discoveryPutLen fe ma lo k a (fillDiscoveryOf s))
+      (exchangeNext l localId b (fillExchangeOf s))
+-- E1c law: the hypothesis len d <= cap gives len (processPeerExchange ...)
+-- <= cap. Full branch (cap <= len d): the set is d. Fill branch: the
+-- n = cap - len d steps add at most n (FoldFillLe), len d + (cap - len d)
+-- <= cap (NatAddSubLe), then NatLeTrans (DOM).
+def discoveryLawExchangeCap : (fe : FlagElim) -> (ma : NatAddSatMono) -> (lo : NatLeAddOne) ->
+    (ff : FoldFillLe) -> (su : NatAddSubLe) -> (tr : NatLeTrans) ->
+    (l : SlotLimits) -> (localId : PeerId) -> (b : BannedPeers) -> (xs : Exchange) -> (d : Discovery) ->
+    Path Flag (natLe (discoveryLen d) (maxDiscoveryPeers l)) flagYes ->
+    Path Flag (natLe (discoveryLen (processPeerExchange l localId b xs d)) (maxDiscoveryPeers l)) flagYes :=
+  fun (fe : FlagElim) (ma : NatAddSatMono) (lo : NatLeAddOne) (ff : FoldFillLe) (su : NatAddSubLe) (tr : NatLeTrans)
+      (l : SlotLimits) (localId : PeerId) (b : BannedPeers) (xs : Exchange) (d : Discovery)
+      (h : Path Flag (natLe (discoveryLen d) (maxDiscoveryPeers l)) flagYes) =>
+    fe (fun (c : Flag) => Path Flag (natLe (discoveryLen (flagIf c d
+          (fillDiscoveryOf (fold (fun (acc : ExFill) => exchangeFillStep l localId b acc) (exFillOf xs d)
+            (natSub (maxDiscoveryPeers l) (discoveryLen d)))))) (maxDiscoveryPeers l)) flagYes)
+      h
+      (tr (discoveryLen (fillDiscoveryOf (fold (fun (acc : ExFill) => exchangeFillStep l localId b acc) (exFillOf xs d)
+            (natSub (maxDiscoveryPeers l) (discoveryLen d)))))
+        (natAddSat (discoveryLen d) (natSub (maxDiscoveryPeers l) (discoveryLen d)))
+        (maxDiscoveryPeers l)
+        (ff (fun (acc : ExFill) => exchangeFillStep l localId b acc) (fun (s : ExFill) => discoveryLen (fillDiscoveryOf s))
+          (fun (s : ExFill) => exchangeFillStepLen fe ma lo l localId b s)
+          (natSub (maxDiscoveryPeers l) (discoveryLen d)) (exFillOf xs d))
+        (su (discoveryLen d) (maxDiscoveryPeers l) h))
+      (natLe (maxDiscoveryPeers l) (discoveryLen d))
+-- E1e (u9g): after pruneDisconnected, the Disconnected counter is at most
+-- maxDisconnectedOf l, OR each Disconnected record that stays is exempt
+-- (u8-design :27, u3j-design :85). The law does not take the N15
+-- hypothesis (counter = the count of Disconnected records): the two
+-- branches do not need it (N70). Side (ruling 18, D1): the law takes no
+-- DecaySide, so it holds on each side. Picked branch (excess <= picked):
+-- c - picked <= max (NatSubSwapLe). Other branch: no record with an instant
+-- stays (PruneKeptPicked). Premises FlagElim, NatSubSwapLe, PruneKeptPicked.
+def disconnectedLawPrune : (fe : FlagElim) -> (sw : NatSubSwapLe) -> (pk : PruneKeptPicked) ->
+    (l : SlotLimits) -> (r : Roles) -> (a : AllPeers) ->
+    Path Flag (flagIf (natLe (apDisconnectedOf (pruneDisconnected l r a)) (maxDisconnectedOf l)) flagYes
+      (guardInstantNone disconnectedInstant r (apTableOf (pruneDisconnected l r a)))) flagYes :=
+  fun (fe : FlagElim) (sw : NatSubSwapLe) (pk : PruneKeptPicked) (l : SlotLimits) (r : Roles) (a : AllPeers) =>
+    fe (fun (c : Flag) => Path Flag (natLe (disconnectedExcess l a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) c ->
+          Path Flag (flagIf c flagYes (guardInstantNone disconnectedInstant r (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) flagYes ->
+          Path Flag (flagIf (natLe (natSub (apDisconnectedOf a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) (maxDisconnectedOf l)) flagYes
+            (guardInstantNone disconnectedInstant r (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) flagYes)
+      (fun (e : Path Flag (natLe (disconnectedExcess l a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) flagYes)
+          (q : Path Flag flagYes flagYes) =>
+        cong (fun (b : Flag) => flagIf b flagYes (guardInstantNone disconnectedInstant r (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a))))
+          (sw (apDisconnectedOf a) (maxDisconnectedOf l) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a))) e))
+      (fun (e : Path Flag (natLe (disconnectedExcess l a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) flagNo)
+          (g : Path Flag (guardInstantNone disconnectedInstant r (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a))) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (flagIf c flagYes (guardInstantNone disconnectedInstant r (pruneKept disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) flagYes)
+          refl g (natLe (natSub (apDisconnectedOf a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a)))) (maxDisconnectedOf l)))
+      (natLe (disconnectedExcess l a) (tableLen (prunePicked disconnectedInstant r (disconnectedExcess l a) (apTableOf a))))
+      refl
+      (pk disconnectedInstant r (disconnectedExcess l a) (apTableOf a))
+-- A1c (u9h): the prune key reader. pruneKeyLe (DOM:1412) orders records by
+-- the aggregate score, then by peerRoutableOf. A record a with an aggregate
+-- score at or below the score of b and the same routable flag is at or below
+-- b, so a lower score never moves a record up the prune order. The state
+-- facts "the score order" and "the routable flag stays the same" are
+-- hypotheses (D0). No DOM def sets peerRoutableOf to flagYes:
+-- peerUnidentified (DOM:1344) sets flagNo and each other peerOf site copies
+-- it (N59, checked s71). No DecaySide input: each side (D1). Premise FlagElim.
+def pruneKeyCore : (fe : FlagElim) -> (sa : Signed) -> (sb : Signed) -> (r : Flag) ->
+    Path Flag (sgnLe sa sb) flagYes ->
+    Path Flag (flagIf (sgnLe sb sa) (flagIf (sgnLe sa sb) (flagIf r r flagYes) flagNo) flagYes) flagYes :=
+  fun (fe : FlagElim) (sa : Signed) (sb : Signed) (r : Flag) (h : Path Flag (sgnLe sa sb) flagYes) =>
+    trans Flag (flagIf (sgnLe sb sa) (flagIf (sgnLe sa sb) (flagIf r r flagYes) flagNo) flagYes)
+      (flagIf (sgnLe sb sa) (flagIf r r flagYes) flagYes) flagYes
+      (cong (fun (b : Flag) => flagIf (sgnLe sb sa) (flagIf b (flagIf r r flagYes) flagNo) flagYes) h)
+      (trans Flag (flagIf (sgnLe sb sa) (flagIf r r flagYes) flagYes) (flagIf (sgnLe sb sa) flagYes flagYes) flagYes
+        (cong (fun (u : Flag) => flagIf (sgnLe sb sa) u flagYes)
+          (fe (fun (u : Flag) => Path Flag (flagIf u u flagYes) flagYes) refl refl r))
+        (fe (fun (u : Flag) => Path Flag (flagIf u flagYes flagYes) flagYes) refl refl (sgnLe sb sa)))
+def pruneLawKeyLe : (fe : FlagElim) -> (a : Peer) -> (b : Peer) ->
+    Path Flag (sgnLe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b))) flagYes ->
+    Path Flag (peerRoutableOf b) (peerRoutableOf a) ->
+    Path Flag (pruneKeyLe a b) flagYes :=
+  fun (fe : FlagElim) (a : Peer) (b : Peer)
+      (h : Path Flag (sgnLe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b))) flagYes)
+      (e : Path Flag (peerRoutableOf b) (peerRoutableOf a)) =>
+    trans Flag (pruneKeyLe a b)
+      (flagIf (sgnLe (aggregateScoreOf (peerScoreOf b)) (aggregateScoreOf (peerScoreOf a)))
+        (flagIf (sgnLe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b)))
+          (flagIf (peerRoutableOf a) (peerRoutableOf a) flagYes) flagNo) flagYes)
+      flagYes
+      (cong (fun (u : Flag) => flagIf (sgnLe (aggregateScoreOf (peerScoreOf b)) (aggregateScoreOf (peerScoreOf a)))
+        (flagIf (sgnLe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b)))
+          (flagIf (peerRoutableOf a) u flagYes) flagNo) flagYes) e)
+      (pruneKeyCore fe (aggregateScoreOf (peerScoreOf a)) (aggregateScoreOf (peerScoreOf b)) (peerRoutableOf a) h)
+-- A1c (u9h): peerApplyPenalty (DOM:688) keeps peerRoutableOf, for each
+-- policy and each penalty, so the routable hypothesis of pruneLawKeyLe holds
+-- for a penalty step. Premise FlagElim.
+def peerPenaltyRoutable : (fe : FlagElim) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) ->
+    Path Flag (peerRoutableOf v) (peerRoutableOf (peerApplyPenalty p c pol x v)) :=
+  fun (fe : FlagElim) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (v : Peer) =>
+    fe (fun (q : Flag) => Path Flag (peerRoutableOf v)
+        (peerRoutableOf (flagIf q (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x)
+          (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v)))
+      refl refl (policyAppliesFlag pol x)
+-- A1d (u9h): the forget path (ruling 21; the s71 probe found it REAL). A key
+-- that keeps its record keeps it on re-entry: tablePeerOr (DOM:1350), and so
+-- registerConnection, toDisconnectedKey, toBannedKey and toDisconnectingKey,
+-- take the old record and its score, not scoreNew. The state fact "the key
+-- keeps its record" is a hypothesis (D0). Without it the score is not kept:
+-- pruneDisconnected drops the oldest non-exempt Disconnected record and the
+-- key comes back with scoreNew (guardForgetBeforeAt and guardForgetAfterAt:
+-- sgnMinus 40 goes to sgnPlus 0). That path is a stated limit of A1. Each
+-- side (D1).
+def tablePeerOrKept : (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) -> (t : PeerTable) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k t) (some v) -> Path Peer (tablePeerOr c tick k t) v :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (t : PeerTable) (v : Peer) (h : Path (Option Peer) (tableGet k t) (some v)) =>
+    cong (fun (o : Option Peer) => option (peerUnidentified c tick) (fun (w : Peer) => w) o) h
+def scoreLawKeptRecord : (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) -> (t : PeerTable) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k t) (some v) -> Path Score (peerScoreOf (tablePeerOr c tick k t)) (peerScoreOf v) :=
+  fun (c : ScoreParams) (tick : Nat) (k : PeerId) (t : PeerTable) (v : Peer) (h : Path (Option Peer) (tableGet k t) (some v)) =>
+    cong (fun (w : Peer) => peerScoreOf w) (tablePeerOrKept c tick k t v h)
+
+-- A1c (u9i): the aggregate lift (N71 (1)). scoreSettle (DOM:596) sets the
+-- aggregate to the new telcoin score, so a penalty step leaves a settled score
+-- (scoreLawPenaltySettled, refl). On a settled record (aggregate = telcoin) the
+-- A1a order lifts to the aggregate (scoreLawPenaltyAggLe), to the record
+-- (peerLawPenaltyAggLe) and to the prune key (pruneLawPenaltyKeyLe): a penalized
+-- record sorts at or before its old self. sgnLeSelf comes from SgnLeTotal.
+def scoreLawPenaltySettled : (p : Params) -> (c : ScoreParams) -> (x : Penalty) -> (s : Score) ->
+    Path Signed (aggregateScoreOf (scoreApplyPenalty p c x s)) (telcoinScoreOf (scoreApplyPenalty p c x s)) :=
+  fun (p : Params) (c : ScoreParams) (x : Penalty) (s : Score) => refl
+def sgnLeSelf : (fe : FlagElim) -> (to : SgnLeTotal) -> (a : Signed) -> Path Flag (sgnLe a a) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (a : Signed) =>
+    fe (fun (q : Flag) => Path Flag (sgnLe a a) q -> Path Flag (sgnLe a a) flagYes)
+      (fun (h : Path Flag (sgnLe a a) flagYes) => h)
+      (fun (h : Path Flag (sgnLe a a) flagNo) => to a a h)
+      (sgnLe a a) refl
+def scoreLawPenaltyAggLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (p : Params) -> (c : ScoreParams) -> (x : Penalty) -> (s : Score) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf s)) flagYes ->
+    Path Signed (aggregateScoreOf s) (telcoinScoreOf s) ->
+    Path Flag (sgnLe (aggregateScoreOf (scoreApplyPenalty p c x s)) (aggregateScoreOf s)) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (p : Params) (c : ScoreParams)
+      (x : Penalty) (s : Score) (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf s)) flagYes)
+      (e : Path Signed (aggregateScoreOf s) (telcoinScoreOf s)) =>
+    trans Flag (sgnLe (aggregateScoreOf (scoreApplyPenalty p c x s)) (aggregateScoreOf s))
+      (sgnLe (aggregateScoreOf (scoreApplyPenalty p c x s)) (telcoinScoreOf s)) flagYes
+      (cong (fun (u : Signed) => sgnLe (aggregateScoreOf (scoreApplyPenalty p c x s)) u) e)
+      (scoreLawPenaltyLe fe tr to sl p c x s ls)
+def peerLawPenaltyAggLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)) ->
+    Path Flag (sgnLe (aggregateScoreOf (peerScoreOf (peerApplyPenalty p c pol x v))) (aggregateScoreOf (peerScoreOf v))) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (p : Params) (c : ScoreParams)
+      (pol : PeerPolicy) (x : Penalty) (v : Peer)
+      (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+      (e : Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v))) =>
+    fe (fun (q : Flag) => Path Flag (sgnLe (aggregateScoreOf (peerScoreOf (flagIf q
+          (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x)
+            (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v))) (aggregateScoreOf (peerScoreOf v))) flagYes)
+      (scoreLawPenaltyAggLe fe tr to sl p c x (peerScoreOf v) ls e)
+      (sgnLeSelf fe to (aggregateScoreOf (peerScoreOf v)))
+      (policyAppliesFlag pol x)
+def pruneLawPenaltyKeyLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)) ->
+    Path Flag (pruneKeyLe (peerApplyPenalty p c pol x v) v) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (p : Params) (c : ScoreParams)
+      (pol : PeerPolicy) (x : Penalty) (v : Peer)
+      (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+      (e : Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v))) =>
+    pruneLawKeyLe fe (peerApplyPenalty p c pol x v) v
+      (peerLawPenaltyAggLe fe tr to sl p c pol x v ls e)
+      (peerPenaltyRoutable fe p c pol x v)
+-- A1c (u9i): the peerBanned reader (u8-design :60, N71 (2)). The banned
+-- reputation is scoreBanned (scoreRepBannedIs). A record at or below the
+-- aggregate of a banned record, with the same banned-IP flag, is banned too
+-- (peerLawBannedLe), also at a key (peerLawBannedKey). A penalty step keeps the
+-- IPs (peerPenaltyIps), so a penalty on a settled record never takes its key out
+-- of the ban (peerLawPenaltyBannedKey). The table write of the step is a
+-- hypothesis (the netStep lift is the S11 obligation, ruling 20).
+def scoreRepBannedIs : (fe : FlagElim) -> (c : ScoreParams) -> (s : Score) ->
+    Path Flag (reputationEq (scoreReputation c s) repBanned) (scoreBanned c s) :=
+  fun (fe : FlagElim) (c : ScoreParams) (s : Score) =>
+    fe (fun (q : Flag) => Path Flag (reputationEq (flagIf q repBanned
+          (flagIf (sgnLe (aggregateScoreOf s) (minScoreBeforeDisconnectOf c)) repDisconnected repTrusted)) repBanned) q)
+      refl
+      (fe (fun (d : Flag) => Path Flag (reputationEq (flagIf d repDisconnected repTrusted) repBanned) flagNo)
+        refl refl (sgnLe (aggregateScoreOf s) (minScoreBeforeDisconnectOf c)))
+      (scoreBanned c s)
+def peerLawBannedLe : (fe : FlagElim) -> (tr : SgnLeTrans) -> (c : ScoreParams) -> (ba : BannedPeers) -> (bb : BannedPeers) ->
+    (va : Peer) -> (vb : Peer) ->
+    Path Flag (sgnLe (aggregateScoreOf (peerScoreOf va)) (aggregateScoreOf (peerScoreOf vb))) flagYes ->
+    Path Flag (ipsAnyBanned (peerIpsOf va) ba) (ipsAnyBanned (peerIpsOf vb) bb) ->
+    Path Flag (flagIf (reputationEq (peerReputation c vb) repBanned) flagYes (ipsAnyBanned (peerIpsOf vb) bb)) flagYes ->
+    Path Flag (flagIf (reputationEq (peerReputation c va) repBanned) flagYes (ipsAnyBanned (peerIpsOf va) ba)) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (c : ScoreParams) (ba : BannedPeers) (bb : BannedPeers) (va : Peer) (vb : Peer)
+      (h : Path Flag (sgnLe (aggregateScoreOf (peerScoreOf va)) (aggregateScoreOf (peerScoreOf vb))) flagYes)
+      (ip : Path Flag (ipsAnyBanned (peerIpsOf va) ba) (ipsAnyBanned (peerIpsOf vb) bb))
+      (hb : Path Flag (flagIf (reputationEq (peerReputation c vb) repBanned) flagYes (ipsAnyBanned (peerIpsOf vb) bb)) flagYes) =>
+    fe (fun (q : Flag) => Path Flag (reputationEq (peerReputation c vb) repBanned) q ->
+          Path Flag (flagIf q flagYes (ipsAnyBanned (peerIpsOf vb) bb)) flagYes ->
+          Path Flag (flagIf (reputationEq (peerReputation c va) repBanned) flagYes (ipsAnyBanned (peerIpsOf va) ba)) flagYes)
+      (fun (e : Path Flag (reputationEq (peerReputation c vb) repBanned) flagYes) (w : Path Flag flagYes flagYes) =>
+        cong (fun (u : Flag) => flagIf u flagYes (ipsAnyBanned (peerIpsOf va) ba))
+          (trans Flag (reputationEq (peerReputation c va) repBanned) (scoreBanned c (peerScoreOf va)) flagYes
+            (scoreRepBannedIs fe c (peerScoreOf va))
+            (tr (aggregateScoreOf (peerScoreOf va)) (aggregateScoreOf (peerScoreOf vb)) (minScoreBeforeBanOf c) h
+              (trans Flag (scoreBanned c (peerScoreOf vb)) (reputationEq (peerReputation c vb) repBanned) flagYes
+                (sym (scoreRepBannedIs fe c (peerScoreOf vb))) e))))
+      (fun (e : Path Flag (reputationEq (peerReputation c vb) repBanned) flagNo) (w : Path Flag (ipsAnyBanned (peerIpsOf vb) bb) flagYes) =>
+        fe (fun (d : Flag) => Path Flag (flagIf d flagYes (ipsAnyBanned (peerIpsOf va) ba)) flagYes)
+          refl
+          (trans Flag (ipsAnyBanned (peerIpsOf va) ba) (ipsAnyBanned (peerIpsOf vb) bb) flagYes ip w)
+          (reputationEq (peerReputation c va) repBanned))
+      (reputationEq (peerReputation c vb) repBanned) refl hb
+def peerLawBannedKey : (fe : FlagElim) -> (tr : SgnLeTrans) -> (c : ScoreParams) -> (a : AllPeers) -> (b : AllPeers) ->
+    (k : PeerId) -> (j : PeerId) -> (va : Peer) -> (vb : Peer) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some va) ->
+    Path (Option Peer) (tableGet j (apTableOf b)) (some vb) ->
+    Path Flag (sgnLe (aggregateScoreOf (peerScoreOf va)) (aggregateScoreOf (peerScoreOf vb))) flagYes ->
+    Path Flag (ipsAnyBanned (peerIpsOf va) (apBannedOf a)) (ipsAnyBanned (peerIpsOf vb) (apBannedOf b)) ->
+    Path Flag (peerBanned c j b) flagYes -> Path Flag (peerBanned c k a) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (c : ScoreParams) (a : AllPeers) (b : AllPeers) (k : PeerId) (j : PeerId)
+      (va : Peer) (vb : Peer)
+      (ga : Path (Option Peer) (tableGet k (apTableOf a)) (some va))
+      (gb : Path (Option Peer) (tableGet j (apTableOf b)) (some vb))
+      (h : Path Flag (sgnLe (aggregateScoreOf (peerScoreOf va)) (aggregateScoreOf (peerScoreOf vb))) flagYes)
+      (ip : Path Flag (ipsAnyBanned (peerIpsOf va) (apBannedOf a)) (ipsAnyBanned (peerIpsOf vb) (apBannedOf b)))
+      (hb : Path Flag (peerBanned c j b) flagYes) =>
+    trans Flag (peerBanned c k a)
+      (flagIf (reputationEq (peerReputation c va) repBanned) flagYes (ipsAnyBanned (peerIpsOf va) (apBannedOf a))) flagYes
+      (cong (fun (o : Option Peer) => option flagNo (fun (v : Peer) => flagIf (reputationEq (peerReputation c v) repBanned) flagYes
+          (ipsAnyBanned (peerIpsOf v) (apBannedOf a))) o) ga)
+      (peerLawBannedLe fe tr c (apBannedOf a) (apBannedOf b) va vb h ip
+        (trans Flag (flagIf (reputationEq (peerReputation c vb) repBanned) flagYes (ipsAnyBanned (peerIpsOf vb) (apBannedOf b)))
+          (peerBanned c j b) flagYes
+          (sym (cong (fun (o : Option Peer) => option flagNo (fun (v : Peer) => flagIf (reputationEq (peerReputation c v) repBanned) flagYes
+              (ipsAnyBanned (peerIpsOf v) (apBannedOf b))) o) gb))
+          hb))
+def peerPenaltyIps : (fe : FlagElim) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) ->
+    Path IpList (peerIpsOf (peerApplyPenalty p c pol x v)) (peerIpsOf v) :=
+  fun (fe : FlagElim) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (v : Peer) =>
+    fe (fun (q : Flag) => Path IpList (peerIpsOf (flagIf q (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x)
+          (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v)) (peerIpsOf v))
+      refl refl (policyAppliesFlag pol x)
+def peerLawPenaltyBannedKey : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) -> (k : PeerId) ->
+    (a : AllPeers) -> (b : AllPeers) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some (peerApplyPenalty p c pol x v)) ->
+    Path (Option Peer) (tableGet k (apTableOf b)) (some v) ->
+    Path BannedPeers (apBannedOf a) (apBannedOf b) ->
+    Path Flag (peerBanned c k b) flagYes -> Path Flag (peerBanned c k a) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (p : Params) (c : ScoreParams)
+      (pol : PeerPolicy) (x : Penalty) (v : Peer) (k : PeerId) (a : AllPeers) (b : AllPeers)
+      (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+      (e : Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)))
+      (ga : Path (Option Peer) (tableGet k (apTableOf a)) (some (peerApplyPenalty p c pol x v)))
+      (gb : Path (Option Peer) (tableGet k (apTableOf b)) (some v))
+      (eb : Path BannedPeers (apBannedOf a) (apBannedOf b)) =>
+    peerLawBannedKey fe tr c a b k k (peerApplyPenalty p c pol x v) v ga gb
+      (peerLawPenaltyAggLe fe tr to sl p c pol x v ls e)
+      (trans Flag (ipsAnyBanned (peerIpsOf (peerApplyPenalty p c pol x v)) (apBannedOf a))
+        (ipsAnyBanned (peerIpsOf v) (apBannedOf a)) (ipsAnyBanned (peerIpsOf v) (apBannedOf b))
+        (cong (fun (l : IpList) => ipsAnyBanned l (apBannedOf a)) (peerPenaltyIps fe p c pol x v))
+        (cong (fun (n : BannedPeers) => ipsAnyBanned (peerIpsOf v) n) eb))
+
+-- Closed instances (u9b): the premises and the clamp law at closed values.
+def guardHalveUpAt : Path Nat (natHalveUp 7) 4 := refl
+def guardHalveDownAt : Path Nat (natHalveDown 7) 3 := refl
+def guardHalveUpLeAt : Path Flag (natLe (natHalveUp 7) 7) flagYes := refl
+def guardHalveDownLeAt : Path Flag (natLe (natHalveDown 7) 7) flagYes := refl
+def guardSubPlusAt : Path Flag (sgnLe (sgnSub (sgnPlus 3) 5) (sgnPlus 3)) flagYes := refl
+def guardSubMinusAt : Path Flag (sgnLe (sgnSub (sgnMinus 2) 5) (sgnMinus 2)) flagYes := refl
+def guardClampAt : Path Signed (sgnClamp (sgnMinus 10) (sgnPlus 10) (sgnMinus 12)) (sgnMinus 10) := refl
+def guardClampUse : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) ->
+    Path Flag (sgnLe (sgnClamp (sgnMinus 10) (sgnPlus 10) (sgnMinus 4)) (sgnPlus 1)) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) =>
+    sgnClampLe fe tr to (sgnMinus 10) (sgnPlus 10) (sgnMinus 4) (sgnPlus 1) refl refl
+-- Closed instances (u9c): decay at closed values. decaySlow halves up, and
+-- decayFast halves down: -7 goes to -3, -1, then +0 (sgnNorm).
+def guardDecayMagSlowAt : Path Nat (decayMag decaySlow 2 7) 2 := refl
+def guardDecayMagFastAt : Path Nat (decayMag decayFast 2 7) 1 := refl
+def guardDecayMinusAt : Path Signed (sgnDecay decayFast 3 (sgnMinus 7)) (sgnPlus 0) := refl
+-- Closed instances (u9d): the E1 premises and the share steps at closed values.
+def guardLtSuccAt : Path Flag (natLe (natAddSat 3 1) 4) flagYes := refl
+def guardLeAddOneAt : Path Flag (natLe 5 (natAddSat 5 1)) flagYes := refl
+def guardLeAddOneTopAt : Path Flag (natLe natTop (natAddSat natTop 1)) flagYes := refl
+def guardPeerSameAt : Path Flag (peerIdSame (peerIdOf 9) (peerIdOf 9)) flagYes := refl
+def guardShareFullAt : Path ShareResult
+    (shareResultOf (shareReserve 3 (peerIdOf 1) (publicShareOf 1 1 (heldCons 2 (peerIdOf 2) heldNil)))) shareFull := refl
+def guardShareLenAt : Path Nat (heldLen (shareHeldOf (shareStateOf (shareReserve 3 (peerIdOf 1) (publicShareOf 4 2 heldNil))))) 1 := refl
+def guardReleaseLenAt : Path Nat (heldLen (shareHeldOf (shareRelease 3 (publicShareOf 4 2 (heldCons 3 (peerIdOf 1) heldNil))))) 0 := refl
+-- Closed instances (u9e): E1a-cap at total 128 gives cap 78 (N65).
+-- guardParams128 takes the DOM constants for the established count and the
+-- privileged reserve; the other fields are the test/eval/slots.lang values
+-- (N68). The member def at the empty table.
+def guardParams128 : Params := paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600
+def guardShareCapAt : Path Nat (shareCapOf (publicShareAt guardParams128 maxEstablishedConnections 2)) 78 := refl
+def guardShareCapUse : Path Nat (shareCapOf (publicShareAt guardParams128 128 2)) (natSub 128 (privilegedReserve guardParams128 128)) :=
+  shareLawCapAt guardParams128 128 2
+def guardTableHasNilAt : Path Flag (guardTableHas (peerIdOf 1) ptNil) flagNo := refl
+-- Closed instances (u9f): the E1c premises and the discovery steps at
+-- closed values. Limits: target 2, so maxDiscoveryPeers is 4.
+def guardAddSubAt : Path Flag (natLe (natAddSat 3 (natSub 8 3)) 8) flagYes := refl
+def guardAddSubTopAt : Path Flag (natLe (natAddSat 9 (natSub natTop 9)) natTop) flagYes := refl
+def guardPutLenNewAt : Path Nat (discoveryLen (discoveryPut (peerIdOf 2) adNil (discoveryPut (peerIdOf 1) adNil dsNil))) 2 := refl
+def guardPutLenSameAt : Path Nat (discoveryLen (discoveryPut (peerIdOf 1) adNil (discoveryPut (peerIdOf 1) adNil dsNil))) 1 := refl
+def guardFoldFillAt : Path Flag (natLe (discoveryLen (fillDiscoveryOf (fold (fun (s : ExFill) => exFillOf (fillExchangeOf s) (discoveryPut (peerIdOf 1) adNil (fillDiscoveryOf s))) (exFillOf exNil dsNil) 3)))
+    (natAddSat (discoveryLen (fillDiscoveryOf (exFillOf exNil dsNil))) 3)) flagYes := refl
+def guardExchangeCapAt : Path Nat (discoveryLen (processPeerExchange (slotLimitsOf 2 8 8 8 2 100 100) (peerIdOf 9) (bannedPeersOf 0 icNil) exNil dsNil)) 0 := refl
+-- Closed instances (u9g): the E1e premises and the prune at closed values.
+-- guardDiscTable has one Connected record and two Disconnected records (key
+-- 3 at instant 4, key 6 at instant 2). Max 1 and counter 2 give excess 1:
+-- the prune picks key 6 (the oldest). guardDiscRoles makes key 3 exempt.
+def guardSubSwapAt : Path Flag (natLe (natSub 5 3) 2) flagYes := refl
+def guardSubSwapFloorAt : Path Flag (natLe (natSub 1 0) 4) flagYes := refl
+def guardDiscPeer : ConnStatus -> Peer :=
+  fun (s : ConnStatus) => peerOf (scoreOf (sgnPlus 5) (sgnPlus 5) 0) histLoadOnly s ipNil flagNo
+def guardDiscTable : PeerTable :=
+  ptCons (peerIdOf 1) (guardDiscPeer connConnected) (ptCons (peerIdOf 3) (guardDiscPeer (connDisconnected 4))
+    (ptCons (peerIdOf 6) (guardDiscPeer (connDisconnected 2)) ptNil))
+def guardDiscLimits : SlotLimits := slotLimitsOf 2 8 8 8 2 100 1
+def guardDiscAll : AllPeers := allPeersOf guardDiscTable (bannedPeersOf 0 icNil) 2
+def guardDiscRoles : Roles := rlCons (peerIdOf 3) (policyOf flagNo flagYes flagNo flagNo flagNo) flagNo rlNil
+def guardPrunePickedAt : Path Nat (tableLen (prunePicked disconnectedInstant rlNil 1 guardDiscTable)) 1 := refl
+def guardPruneCountAt : Path Nat (apDisconnectedOf (pruneDisconnected guardDiscLimits rlNil guardDiscAll)) 1 := refl
+def guardPruneKeptAt : Path Nat (tableLen (apTableOf (pruneDisconnected guardDiscLimits rlNil guardDiscAll))) 2 := refl
+def guardKeptPickedAt : Path Flag (flagIf (natLe 1 (tableLen (prunePicked disconnectedInstant rlNil 1 guardDiscTable))) flagYes
+    (guardInstantNone disconnectedInstant rlNil (pruneKept disconnectedInstant rlNil 1 guardDiscTable))) flagYes := refl
+def guardKeptNoneAt : Path Flag (guardInstantNone disconnectedInstant rlNil (pruneKept disconnectedInstant rlNil 5 guardDiscTable)) flagYes := refl
+def guardKeptExemptAt : Path Flag (guardInstantNone disconnectedInstant guardDiscRoles (pruneKept disconnectedInstant guardDiscRoles 1 guardDiscTable)) flagYes := refl
+def guardDisconnectedUse : (fe : FlagElim) -> (sw : NatSubSwapLe) -> (pk : PruneKeptPicked) ->
+    Path Flag (flagIf (natLe (apDisconnectedOf (pruneDisconnected guardDiscLimits rlNil guardDiscAll)) (maxDisconnectedOf guardDiscLimits)) flagYes
+      (guardInstantNone disconnectedInstant rlNil (apTableOf (pruneDisconnected guardDiscLimits rlNil guardDiscAll)))) flagYes :=
+  fun (fe : FlagElim) (sw : NatSubSwapLe) (pk : PruneKeptPicked) => disconnectedLawPrune fe sw pk guardDiscLimits rlNil guardDiscAll
+-- u9h closed instances. guardForgetTable puts key 6 at sgnMinus 40 (a
+-- penalized Disconnected record, histProtocol). guardForgetParams puts the
+-- disconnect threshold at sgnMinus 20 and the ban threshold at sgnMinus 50,
+-- so key 6 is not banned. The prune drops key 6 (the oldest) and
+-- registerConnection gives it scoreNew: the A1d forget path (s71 probe).
+def guardForgetPeer : Signed -> ConnStatus -> Peer :=
+  fun (z : Signed) (s : ConnStatus) => peerOf (scoreOf z z 0) histProtocol s ipNil flagNo
+def guardForgetTable : PeerTable :=
+  ptCons (peerIdOf 1) (guardForgetPeer (sgnPlus 5) connConnected) (ptCons (peerIdOf 3) (guardForgetPeer (sgnPlus 5) (connDisconnected 4))
+    (ptCons (peerIdOf 6) (guardForgetPeer (sgnMinus 40) (connDisconnected 2)) ptNil))
+def guardForgetAll : AllPeers := allPeersOf guardForgetTable (bannedPeersOf 0 icNil) 2
+def guardForgetParams : ScoreParams := scoreParamsOf 1 (sgnPlus 0) (sgnPlus 100) (sgnMinus 100) 10 (sgnMinus 20) (sgnMinus 50)
+def guardScoreAt : PeerId -> AllPeers -> Signed :=
+  fun (k : PeerId) (a : AllPeers) => option (sgnPlus 999) (fun (v : Peer) => telcoinScoreOf (peerScoreOf v)) (tableGet k (apTableOf a))
+def guardForgetBack : AllPeers :=
+  registerConnection guardForgetParams 9 addrNoIp (peerIdOf 6) (pruneDisconnected guardDiscLimits rlNil guardForgetAll)
+def guardForgetBeforeAt : Path Signed (guardScoreAt (peerIdOf 6) guardForgetAll) (sgnMinus 40) := refl
+def guardForgetAfterAt : Path Signed (guardScoreAt (peerIdOf 6) guardForgetBack) (sgnPlus 0) := refl
+def guardKeptRecordAt : Path Score (peerScoreOf (tablePeerOr guardForgetParams 9 (peerIdOf 6) guardForgetTable))
+    (scoreOf (sgnMinus 40) (sgnMinus 40) 0) := refl
+def guardKeyLeAt : Path Flag (pruneKeyLe (guardForgetPeer (sgnMinus 40) (connDisconnected 2))
+    (guardForgetPeer (sgnPlus 5) (connDisconnected 4))) flagYes := refl
+def guardKeptUse : Path Score (peerScoreOf (tablePeerOr guardForgetParams 9 (peerIdOf 6) guardForgetTable))
+    (scoreOf (sgnMinus 40) (sgnMinus 40) 0) :=
+  scoreLawKeptRecord guardForgetParams 9 (peerIdOf 6) guardForgetTable (guardForgetPeer (sgnMinus 40) (connDisconnected 2)) refl
+def guardKeyLeUse : (fe : FlagElim) -> Path Flag (pruneKeyLe (guardForgetPeer (sgnMinus 40) (connDisconnected 2))
+    (guardForgetPeer (sgnPlus 5) (connDisconnected 4))) flagYes :=
+  fun (fe : FlagElim) => pruneLawKeyLe fe (guardForgetPeer (sgnMinus 40) (connDisconnected 2))
+    (guardForgetPeer (sgnPlus 5) (connDisconnected 4)) refl refl
+-- u9i closed instances. guardBanTable puts key 6 at sgnMinus 60, at or below
+-- the ban threshold sgnMinus 50 of guardForgetParams, so key 6 is banned and
+-- key 1 (sgnPlus 5) is not. guardBanAfterTable writes a penMedium step at key 6
+-- (policyDefault): the aggregate goes to sgnMinus 65 and key 6 stays banned.
+def guardBanTable : PeerTable :=
+  ptCons (peerIdOf 1) (guardForgetPeer (sgnPlus 5) connConnected) (ptCons (peerIdOf 6) (guardForgetPeer (sgnMinus 60) (connDisconnected 2)) ptNil)
+def guardBanAll : AllPeers := allPeersOf guardBanTable (bannedPeersOf 0 icNil) 2
+def guardBanAfterTable : PeerTable :=
+  ptCons (peerIdOf 1) (guardForgetPeer (sgnPlus 5) connConnected) (ptCons (peerIdOf 6)
+    (peerApplyPenalty guardParams128 guardForgetParams policyDefault penMedium (guardForgetPeer (sgnMinus 60) (connDisconnected 2))) ptNil)
+def guardBanAfterAll : AllPeers := allPeersOf guardBanAfterTable (bannedPeersOf 0 icNil) 2
+def guardBannedAt : Path Flag (peerBanned guardForgetParams (peerIdOf 6) guardBanAll) flagYes := refl
+def guardNotBannedAt : Path Flag (peerBanned guardForgetParams (peerIdOf 1) guardBanAll) flagNo := refl
+def guardBannedAfterAt : Path Flag (peerBanned guardForgetParams (peerIdOf 6) guardBanAfterAll) flagYes := refl
+def guardSettledAt : Path Signed (aggregateScoreOf (scoreApplyPenalty guardParams128 guardForgetParams penMedium
+    (scoreOf (sgnMinus 60) (sgnMinus 60) 0))) (sgnMinus 65) := refl
+def guardPenaltyAggUse : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    Path Flag (sgnLe (aggregateScoreOf (scoreApplyPenalty guardParams128 guardForgetParams penMedium
+      (scoreOf (sgnMinus 60) (sgnMinus 60) 0))) (sgnMinus 60)) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) =>
+    scoreLawPenaltyAggLe fe tr to sl guardParams128 guardForgetParams penMedium (scoreOf (sgnMinus 60) (sgnMinus 60) 0) refl refl
+def guardPenaltyBannedUse : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    Path Flag (peerBanned guardForgetParams (peerIdOf 6) guardBanAfterAll) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) =>
+    peerLawPenaltyBannedKey fe tr to sl guardParams128 guardForgetParams policyDefault penMedium
+      (guardForgetPeer (sgnMinus 60) (connDisconnected 2)) (peerIdOf 6) guardBanAfterAll guardBanAll refl refl refl refl refl refl

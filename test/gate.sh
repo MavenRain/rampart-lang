@@ -102,6 +102,21 @@ while IFS= read -r line; do
 done <test/eval/expect.txt
 echo "evals: $evals checked"
 
+# test/law/retain.lang holds the P1 laws (S7 u4f). test/law/guard.lang holds
+# the A1 and E1 laws (S7 u9b). `langc --kit check` must print ok for each.
+laws=0
+for law in retain guard; do
+  status=0
+  out=$(build/langc --kit check test/law/$law.lang 2>&1) || status=$?
+  if [ "$status:$out" = "0:ok" ]; then
+    laws=$((laws + 1))
+  else
+    echo "FAIL $law.lang: want ok under --kit, got exit $status: $out"
+    fail=$((fail + 1))
+  fi
+done
+echo "law files: $laws checked"
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval examples/entries.lang
 # NAME ARGS` must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 eval_refused() {

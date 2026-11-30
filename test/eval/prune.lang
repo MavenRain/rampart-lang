@@ -1,0 +1,103 @@
+-- Eval rows for the prune event and the absent-key steps (S7, section 13
+-- row 13; test/eval/expect.txt). A kit file. An entry with no argument
+-- prints its value. pruneTable has six peers: 1 (score 5, routable), 2
+-- (score 5, not routable), 3 (score -3, routable), 4 (score 5, routable),
+-- 5 (score 9, not routable, Dialing) and 6 (score 5, not routable). Each
+-- peer but 5 is Connected. pruneRoles gives peer 2 a policy that protects
+-- retention and gives peer 3 the admission privilege. pruneOrder is the
+-- tie order 4, 9, 2, 4, 5. keysCode has one decimal digit for each key,
+-- and the last key of the list is the first digit. queueCode has two
+-- digits for each event (1 Banned, 2 Unbanned, 3 Disconnect, 4
+-- DisconnectPx, 5 PeerConnected, 6 PeerDisconnected, then the key), and
+-- the oldest event is first. statusCode:
+-- 0 Unknown, 1 Connected, 2 Dialing, 30 and 31 Disconnecting (31 has the
+-- banned flag), 4 Disconnected, 5 Banned. The tick is 7.
+def pruneScore : Option ScoreParams := scoreParamsDefault 1 1000000
+def pruneBase : Option Params := paramsAt 1 1800 600
+def limitsAt : Nat -> Nat -> SlotLimits := fun (target : Nat) (cap : Nat) => slotLimitsOf target 8 8 cap 2 100 100
+def prunePeer : Signed -> Flag -> ConnStatus -> Peer :=
+  fun (m : Signed) (rt : Flag) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipNil rt
+def pruneTable : PeerTable := ptCons (peerIdOf 1) (prunePeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 2) (prunePeer (sgnPlus 5) flagNo connConnected) (ptCons (peerIdOf 3) (prunePeer (sgnMinus 3) flagYes connConnected) (ptCons (peerIdOf 4) (prunePeer (sgnPlus 5) flagYes connConnected) (ptCons (peerIdOf 5) (prunePeer (sgnPlus 9) flagNo connDialing) (ptCons (peerIdOf 6) (prunePeer (sgnPlus 5) flagNo connConnected) ptNil)))))
+def pruneState : BanState := banStateOf (allPeersOf pruneTable (bannedPeersOf 0 icNil) 0) tbNil quNil
+def pruneOrder : PeerIds := pidCons (peerIdOf 4) (pidCons (peerIdOf 9) (pidCons (peerIdOf 2) (pidCons (peerIdOf 4) (pidCons (peerIdOf 5) pidNil))))
+def pruneRoles : Roles := rlCons (peerIdOf 2) (policyOf flagNo flagYes flagNo flagNo flagNo) flagNo (rlCons (peerIdOf 3) policyDefault flagYes rlNil)
+def orderAt : Nat -> PeerIds := fun (n : Nat) => flagIf (natEq n 1) pruneOrder pidNil
+def keysCode : PeerTable -> Nat :=
+  fun (xs : PeerTable) => elim (fun (t : PeerTable) => Nat) 0
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat) => natAddSat (peerIdKey h) (natMulSat 10 ih)) xs
+def statusCode : ConnStatus -> Nat :=
+  fun (s : ConnStatus) => elim (fun (t : ConnStatus) => Nat) 0 1 2
+    (fun (b : Flag) => flagIf b 31 30) (fun (n : Nat) => 4) (fun (n : Nat) => 5) s
+def eventCode : PeerEvent -> Nat :=
+  fun (e : PeerEvent) => elim (fun (t : PeerEvent) => Nat)
+    (fun (k : PeerId) => natAddSat 10 (peerIdKey k)) (fun (k : PeerId) => natAddSat 20 (peerIdKey k))
+    (fun (k : PeerId) => natAddSat 30 (peerIdKey k)) (fun (k : PeerId) => natAddSat 40 (peerIdKey k))
+    (fun (k : PeerId) => natAddSat 50 (peerIdKey k)) (fun (k : PeerId) => natAddSat 60 (peerIdKey k)) e
+def queueCode : EventQueue -> Nat :=
+  fun (q : EventQueue) => elim (fun (t : EventQueue) => Nat) 0
+    (fun (e : PeerEvent) (rest : EventQueue) (ih : Nat) => natAddSat (eventCode e) (natMulSat 100 ih)) q
+def statusIn : Nat -> AllPeers -> Option Nat :=
+  fun (k : Nat) (a : AllPeers) => map (fun (v : Peer) => statusCode (peerStatusOf v)) (tableGet (peerIdOf k) (apTableOf a))
+
+-- Roles: peer 2 has retention protection, peer 3 has the admission
+-- privilege, each other PeerId has the default policy.
+def rolePriv : Nat -> Flag := fun (k : Nat) => rolePrivileged (peerIdOf k) pruneRoles
+def roleRetention : Nat -> Flag := fun (k : Nat) => retentionProtectedOf (rolePolicy (peerIdOf k) pruneRoles)
+def roleAdmit : Nat -> Flag := fun (k : Nat) => roleAdmitted (peerIdOf k) pruneRoles
+
+-- The sort key: the aggregate score first, then not routable before
+-- routable. A score of minus 0 is equal to a score of plus 0.
+def leLowScore : Flag := pruneKeyLe (prunePeer (sgnMinus 3) flagYes connConnected) (prunePeer (sgnPlus 5) flagNo connConnected)
+def leHighScore : Flag := pruneKeyLe (prunePeer (sgnPlus 5) flagNo connConnected) (prunePeer (sgnMinus 3) flagYes connConnected)
+def leTieNonRoutable : Flag := pruneKeyLe (prunePeer (sgnPlus 5) flagNo connConnected) (prunePeer (sgnPlus 5) flagYes connConnected)
+def leTieRoutable : Flag := pruneKeyLe (prunePeer (sgnPlus 5) flagYes connConnected) (prunePeer (sgnPlus 5) flagNo connConnected)
+def leSame : Flag := pruneKeyLe (prunePeer (sgnPlus 5) flagYes connConnected) (prunePeer (sgnPlus 5) flagYes connConnected)
+def leZero : Flag := pruneKeyLe (prunePeer (sgnMinus 0) flagYes connConnected) (prunePeer (sgnPlus 0) flagNo connConnected)
+
+-- The tie order (argument 1 = pruneOrder, 0 = the empty order), the
+-- sorted list, the candidates and the excess for a target.
+def tieCode : Nat -> Nat := fun (n : Nat) => keysCode (pruneTieOrder (orderAt n) pruneTable)
+def sortCode : Nat -> Nat := fun (n : Nat) => keysCode (pruneSort (pruneTieOrder (orderAt n) pruneTable))
+def candCode : Nat -> Nat := fun (n : Nat) => keysCode (pruneCandidates pruneRoles (pruneSort (pruneTieOrder (orderAt n) pruneTable)))
+def excessAt : Nat -> Nat := fun (target : Nat) => pruneExcess (limitsAt target 100) pruneTable
+
+-- The prune step. Arguments: the target, the temp-ban cap, the order
+-- selector, then a peer key where the entry has one.
+def pruneOut : Nat -> Nat -> Nat -> Option BanState :=
+  fun (target : Nat) (cap : Nat) (n : Nat) => map (fun (c : ScoreParams) => pruneConnected c (limitsAt target cap) pruneRoles 7 (orderAt n) pruneState) pruneScore
+def outStatus : Nat -> Nat -> Nat -> Nat -> Option Nat :=
+  fun (target : Nat) (cap : Nat) (n : Nat) (k : Nat) => bind (pruneOut target cap n) (fun (s : BanState) => statusIn k (bsPeersOf s))
+def outTemp : Nat -> Nat -> Nat -> Nat -> Option Flag :=
+  fun (target : Nat) (cap : Nat) (n : Nat) (k : Nat) => map (fun (s : BanState) => tempBanHas (peerIdOf k) (bsTempOf s)) (pruneOut target cap n)
+def outEvents : Nat -> Nat -> Nat -> Option Nat :=
+  fun (target : Nat) (cap : Nat) (n : Nat) => map (fun (s : BanState) => queueCode (bsEventsOf s)) (pruneOut target cap n)
+def outConnected : Nat -> Nat -> Nat -> Option Nat :=
+  fun (target : Nat) (cap : Nat) (n : Nat) => map (fun (s : BanState) => tableConnected (apTableOf (bsPeersOf s))) (pruneOut target cap n)
+def outTempLen : Nat -> Nat -> Nat -> Option Nat :=
+  fun (target : Nat) (cap : Nat) (n : Nat) => map (fun (s : BanState) => tempBanLen (bsTempOf s)) (pruneOut target cap n)
+def outDisconnected : Nat -> Nat -> Nat -> Option Nat :=
+  fun (target : Nat) (cap : Nat) (n : Nat) => map (fun (s : BanState) => apDisconnectedOf (bsPeersOf s)) (pruneOut target cap n)
+
+-- The default peer and the absent-key steps. PeerId 9 is not in the table.
+def absentStatus : Nat -> Option Nat :=
+  fun (k : Nat) => map (fun (c : ScoreParams) => statusCode (peerStatusOf (tablePeerOr c 7 (peerIdOf k) pruneTable))) pruneScore
+def absentRoutable : Nat -> Option Flag :=
+  fun (k : Nat) => map (fun (c : ScoreParams) => peerRoutableOf (tablePeerOr c 7 (peerIdOf k) pruneTable)) pruneScore
+def defaultTick : Option Nat := map (fun (c : ScoreParams) => lastUpdatedOf (peerScoreOf (peerUnidentified c 7))) pruneScore
+def discOut : Nat -> Nat -> Option BanState :=
+  fun (px : Nat) (k : Nat) => map (fun (c : ScoreParams) => disconnectPeer c 100 7 (natEq px 1) (peerIdOf k) pruneState) pruneScore
+def discStatus : Nat -> Nat -> Option Nat :=
+  fun (px : Nat) (k : Nat) => bind (discOut px k) (fun (s : BanState) => statusIn k (bsPeersOf s))
+def discEvents : Nat -> Nat -> Option Nat :=
+  fun (px : Nat) (k : Nat) => map (fun (s : BanState) => queueCode (bsEventsOf s)) (discOut px k)
+def discTemp : Nat -> Nat -> Option Flag :=
+  fun (px : Nat) (k : Nat) => map (fun (s : BanState) => tempBanHas (peerIdOf k) (bsTempOf s)) (discOut px k)
+def goneOut : Nat -> Option StepOut :=
+  fun (k : Nat) => map (fun (c : ScoreParams) => toDisconnectedKey c 7 (peerIdOf k) (bsPeersOf pruneState)) pruneScore
+def goneStatus : Nat -> Option Nat := fun (k : Nat) => bind (goneOut k) (fun (o : StepOut) => statusIn k (stepPeersOf o))
+def goneCount : Nat -> Option Nat := fun (k : Nat) => map (fun (o : StepOut) => apDisconnectedOf (stepPeersOf o)) (goneOut k)
+def banOut : Nat -> Option StepOut :=
+  fun (k : Nat) => bind pruneBase (fun (p : Params) => map (fun (c : ScoreParams) => toBannedKey p c 7 (peerIdOf k) (bsPeersOf pruneState)) pruneScore)
+def banStatus : Nat -> Option Nat := fun (k : Nat) => bind (banOut k) (fun (o : StepOut) => statusIn k (stepPeersOf o))
+def banRep : Nat -> Option Flag :=
+  fun (k : Nat) => bind (banOut k) (fun (o : StepOut) => map (fun (c : ScoreParams) => peerBanned c (peerIdOf k) (stepPeersOf o)) pruneScore)
