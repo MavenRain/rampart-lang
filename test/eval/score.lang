@@ -10,7 +10,7 @@
 -- one basis: 0 Bootstrap, 1 Operator, 2 Validator, else the default policy.
 def scoreCfg : Option ScoreParams := scoreParamsDefault 1 1000000
 def scoreCfgTicks : Option ScoreParams := scoreParamsDefault 1000 1
-def scoreBase : Option Params := paramsAt 1 1800 600
+def scoreBase : Option Params := paramsAt 1 1800 600 4 1 1
 def sgnAt : (neg : Flag) -> (m : Nat) -> Signed := fun (neg : Flag) (m : Nat) => flagIf neg (sgnMinus m) (sgnPlus m)
 def sgnNeg : Signed -> Flag := fun (s : Signed) => elim (fun (t : Signed) => Flag) (fun (m : Nat) => flagNo) (fun (m : Nat) => flagYes) s
 def sgnMag : Signed -> Nat := fun (s : Signed) => elim (fun (t : Signed) => Nat) (fun (m : Nat) => m) (fun (m : Nat) => m) s

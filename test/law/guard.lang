@@ -740,7 +740,7 @@ def guardReleaseLenAt : Path Nat (heldLen (shareHeldOf (shareRelease 3 (publicSh
 -- guardParams128 takes the DOM constants for the established count and the
 -- privileged reserve; the other fields are the test/eval/slots.lang values
 -- (N68). The member def at the empty table.
-def guardParams128 : Params := paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600
+def guardParams128 : Params := paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 1
 def guardShareCapAt : Path Nat (shareCapOf (publicShareAt guardParams128 maxEstablishedConnections 2)) 78 := refl
 def guardShareCapUse : Path Nat (shareCapOf (publicShareAt guardParams128 128 2)) (natSub 128 (privilegedReserve guardParams128 128)) :=
   shareLawCapAt guardParams128 128 2

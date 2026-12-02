@@ -1,0 +1,13 @@
+-- S8 U8 eval file (law D3, E10 bounded-response). An eval file sees
+-- DOM only. w = the step window (field 19); the other fields are the
+-- fields of admitParams (test/law/admit.lang:110).
+def boundEvalParams : Nat -> Params :=
+  fun (w : Nat) => paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 w
+def boundEvalPath : Nat -> Nat := fun (w : Nat) => syncPathSteps (boundEvalParams w)
+def boundEvalBound : Nat -> Nat := fun (w : Nat) => syncResponseBound (boundEvalParams w)
+def boundEvalSteps : GapSteps := gapCons 2 (gapCons 1 (gapCons 0 gapNil))
+def boundEvalCount : Nat := gapCount boundEvalSteps
+def boundEvalSum : Nat -> Nat := fun (k : Nat) => gapSum (fun (i : Nat) => k) boundEvalSteps
+def boundEvalSumIndex : Nat := gapSum (fun (i : Nat) => i) boundEvalSteps
+def boundEvalEmpty : Nat := gapSum (fun (i : Nat) => 9) gapNil
+def boundEvalFits : Nat -> Nat -> Flag := fun (k : Nat) (w : Nat) => natLe (boundEvalSum k) (boundEvalBound w)

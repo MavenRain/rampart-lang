@@ -20,10 +20,10 @@ def privAdmitted : Flag := peerPrivileged (policyFromBases (basesOf flagNo flagN
 
 -- Row 16: the reserve at the S6 constants (50 of 128), then a share of 3
 -- slots with at most 2 for each peer.
-def reserveAt : Nat -> Option Nat := fun (total : Nat) => map (fun (p : Params) => privilegedReserve p total) (paramsAt 1 1800 600)
-def reserveZero : Nat := privilegedReserve (paramsOf 1 128 0 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600) 128
-def shareDefault : Option PublicShare := map (fun (p : Params) => publicShareAt p 128 8) (paramsAt 1 1800 600)
-def shareCeilOne : Option PublicShare := map (fun (p : Params) => publicShareAt p 12 1) (paramsAt 1 1800 600)
+def reserveAt : Nat -> Option Nat := fun (total : Nat) => map (fun (p : Params) => privilegedReserve p total) (paramsAt 1 1800 600 4 1 1)
+def reserveZero : Nat := privilegedReserve (paramsOf 1 128 0 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 1) 128
+def shareDefault : Option PublicShare := map (fun (p : Params) => publicShareAt p 128 8) (paramsAt 1 1800 600 4 1 1)
+def shareCeilOne : Option PublicShare := map (fun (p : Params) => publicShareAt p 12 1) (paramsAt 1 1800 600 4 1 1)
 def shareSmall : PublicShare := publicShareOf 3 2 heldNil
 def shareOne : ShareOut := shareReserve 10 (peerIdOf 1) shareSmall
 def shareTwo : ShareOut := shareReserve 11 (peerIdOf 1) (shareStateOf shareOne)
@@ -96,7 +96,7 @@ def eligibleLong : Flag := exchangeEligible slotCfg (peerIdOf 1) bannedNone (pee
 def eligibleBanned : Flag := exchangeEligible slotCfg (peerIdOf 1) bannedIp3 (peerIdOf 2) adA flagYes flagYes
 def cfgOne : SlotLimits := slotLimitsOf 1 4 5 100 2 100 100
 def exList : Exchange := exCons (peerIdOf 1) adA flagYes flagYes (exCons (peerIdOf 2) adA flagYes flagYes (exCons (peerIdOf 3) adNo flagYes flagYes (exCons (peerIdOf 4) adB flagYes flagYes (exCons (peerIdOf 5) adA flagYes flagYes exNil))))
-def exFits : Option Flag := map (fun (p : Params) => exchangeFits p exList) (paramsAt 1 1800 600)
+def exFits : Option Flag := map (fun (p : Params) => exchangeFits p exList) (paramsAt 1 1800 600 4 1 1)
 def exFilled : Discovery := processPeerExchange cfgOne (peerIdOf 1) bannedNone exList dsNil
 def exFilledLen : Nat := discoveryLen exFilled
 def exAtCap : Nat := discoveryLen (processPeerExchange cfgOne (peerIdOf 1) bannedNone exList exFilled)

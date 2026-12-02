@@ -1,0 +1,79 @@
+-- S8 U5 (rows 24 to 26): the sync stream serve. Test values with no pin:
+-- the opening pool 8 + 1, the slot caps 2 and 1, the read bounds 5 and 1,
+-- the class budgets (ticks = seconds). pf = the free public permits.
+def syncKeyA : BlsPublicKey := blsKeyOf 7
+def syncKeyB : BlsPublicKey := blsKeyOf 9
+def syncPoolAt : Nat -> ReservedPool := fun (pf : Nat) => reservedPoolOf pf 1 rsvNil
+def syncOpeningPool : ReservedPool := reservedPoolOf 8 1 rsvNil
+def syncOpeningBudget : HoldBudget := holdBudgetOf 1 10 300
+def syncBudgetAt : SyncClass -> HoldBudget :=
+  fun (c : SyncClass) => elim (fun (x : SyncClass) => HoldBudget) (holdBudgetOf 200 200 1000) (holdBudgetOf 60 60 300) (holdBudgetOf 60 60 300) c
+def syncKeyEpoch : Nat := syncClassIndex syncEpochPack
+def syncKeyMissing : Nat := syncClassIndex syncMissingCertificates
+def syncKeyOutput : Nat := syncClassIndex syncConsensusOutput
+def syncBasePublic : Option Nat := map (fun (p : Params) => poolPublicFreeOf (syncServePool p)) (paramsAt 1 1800 600 4 1 1)
+def syncBasePerKey : Option Nat := map (fun (p : Params) => poolPerKeyOf (syncServePool p)) (paramsAt 1 1800 600 4 1 1)
+def syncBaseRoom : Option Nat := map (fun (p : Params) => syncPoolRoom (committeeSizeOf p) (syncServePool p)) (paramsAt 1 1800 600 4 1 1)
+def syncOpeningRoom : Option Nat := map (fun (p : Params) => syncPoolRoom (committeeSizeOf p) syncOpeningPool) (paramsAt 1 1800 600 4 1 1)
+def syncReadCapBase : Option Nat :=
+  map (fun (p : Params) => syncReadPhaseCap p (committeeSizeOf p) syncOpeningPool) (paramsAt 1 1800 600 4 1 1)
+def syncReadHeldBase : Option Nat :=
+  map (fun (p : Params) => syncReadPhaseHeld p (committeeSizeOf p) syncOpeningPool) (paramsAt 1 1800 600 4 1 1)
+def syncBoundPublic : Nat := syncReadBound tierPublic 5 1
+def syncBoundCommittee : Nat := syncReadBound tierCommittee 5 1
+def syncLateAt : (bound : Nat) -> (elapsed : Nat) -> Flag := fun (bound : Nat) (elapsed : Nat) => syncLateFlag bound elapsed
+def syncCommitteeAt : (pf : Nat) -> Nat := fun (pf : Nat) => syncAdmitIndex (syncAdmitCommittee syncKeyA (syncPoolAt pf))
+def syncCommitteeReserveAt : (pf : Nat) -> Flag :=
+  fun (pf : Nat) => syncReserveFlag (poolPermitOf (poolTryAcquire syncKeyA tierCommittee (syncPoolAt pf)))
+def syncCommitteeTwiceAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => syncAdmitIndex (syncAdmitCommittee syncKeyA (poolStateOf (poolTryAcquire syncKeyA tierCommittee (syncPoolAt pf))))
+def syncCommitteeOtherAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => syncAdmitIndex (syncAdmitCommittee syncKeyB (poolStateOf (poolTryAcquire syncKeyA tierCommittee (syncPoolAt pf))))
+def syncCommitteeServeAt : (live : Nat) -> (used : Nat) -> Nat :=
+  fun (live : Nat) (used : Nat) =>
+    syncAdmitIndex (syncServeAdmit tierCommittee 1 live (syncBudgetAt syncEpochPack) (holdUseOf used 0) 0 syncKeyA (syncPoolAt 0))
+def syncCommitteeOpeningAt : (live : Nat) -> Nat :=
+  fun (live : Nat) => syncAdmitIndex (syncOpeningAdmit tierCommittee 2 live syncOpeningBudget holdUseNone 0 syncKeyA (reservedPoolOf 0 1 rsvNil))
+def syncPublicAt : (cap : Nat) -> (live : Nat) -> (pf : Nat) -> Nat :=
+  fun (cap : Nat) (live : Nat) (pf : Nat) =>
+    syncAdmitIndex (syncAdmitPublic cap live (syncBudgetAt syncEpochPack) holdUseNone 0 syncKeyB (syncPoolAt pf))
+def syncPublicUnitsAt : (cap : Nat) -> (live : Nat) -> (pf : Nat) -> Nat :=
+  fun (cap : Nat) (live : Nat) (pf : Nat) =>
+    syncServeUnits (syncAdmitPublic cap live (syncBudgetAt syncEpochPack) holdUseNone 0 syncKeyB (syncPoolAt pf))
+def syncPublicReserveAt : (pf : Nat) -> Flag :=
+  fun (pf : Nat) => syncReserveFlag (poolPermitOf (poolTryAcquire syncKeyB tierPublic (syncPoolAt pf)))
+def syncPublicLeftAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => poolPublicFreeOf (poolStateOf (poolTryAcquire syncKeyB tierPublic (syncPoolAt pf)))
+def syncPublicUsedAt : (used : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t : Nat) =>
+    syncAdmitIndex (syncAdmitPublic 1 0 (syncBudgetAt syncEpochPack) (holdUseOf used 0) t syncKeyB (syncPoolAt 5))
+def syncDropUsedAt : (since : Nat) -> (t2 : Nat) -> Nat :=
+  fun (since : Nat) (t2 : Nat) => huUsedOf (syncServeDrop (syncBudgetAt syncEpochPack) holdUseNone since t2)
+def syncDropTickAt : (since : Nat) -> (t2 : Nat) -> Nat :=
+  fun (since : Nat) (t2 : Nat) => huAtOf (syncServeDrop (syncBudgetAt syncEpochPack) holdUseNone since t2)
+def syncStallAt : (since : Nat) -> (t2 : Nat) -> Flag :=
+  fun (since : Nat) (t2 : Nat) => syncStallFlag (hbHoldOf (syncBudgetAt syncEpochPack)) since t2
+def syncAfterStallAt : (t : Nat) -> Nat :=
+  fun (t : Nat) => syncAdmitIndex (syncAdmitPublic 1 0 (syncBudgetAt syncEpochPack)
+    (syncServeDrop (syncBudgetAt syncEpochPack) holdUseNone 10 5000) t syncKeyB (syncPoolAt 5))
+def syncAfterStallMissingAt : (t : Nat) -> Nat :=
+  fun (t : Nat) => syncAdmitIndex (syncAdmitPublic 1 0 (syncBudgetAt syncMissingCertificates)
+    (syncServeDrop (syncBudgetAt syncMissingCertificates) holdUseNone 10 5000) t syncKeyB (syncPoolAt 5))
+def syncMildStall : Nat := syncMildCount tierPublic syncStalled flagNo
+def syncMildStallLate : Nat := syncMildCount tierPublic syncStalled flagYes
+def syncMildBad : Nat := syncMildCount tierPublic syncBadOpening flagYes
+def syncMildRefused : Nat := syncMildCount tierPublic syncRefused flagNo
+def syncMildRefusedLate : Nat := syncMildCount tierPublic syncRefused flagYes
+def syncMildDone : Nat := syncMildCount tierPublic syncCompleted flagNo
+def syncMildDoneLate : Nat := syncMildCount tierPublic syncCompleted flagYes
+def syncMildCommittee : Nat := syncMildCount tierCommittee syncStalled flagYes
+def syncReleaseLeftAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => poolPublicFreeOf (poolRelease syncKeyB (poolPermitOf (poolTryAcquire syncKeyB tierPublic (syncPoolAt pf)))
+    (poolStateOf (poolTryAcquire syncKeyB tierPublic (syncPoolAt pf))))
+def syncReserveLeftAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => reserveFree 1 syncKeyA (poolReservesOf (poolStateOf (poolTryAcquire syncKeyA tierCommittee (syncPoolAt pf))))
+def syncReserveBackAt : (pf : Nat) -> Nat :=
+  fun (pf : Nat) => reserveFree 1 syncKeyA (poolReservesOf (poolRelease syncKeyA permitReserve
+    (poolStateOf (poolTryAcquire syncKeyA tierCommittee (syncPoolAt pf)))))
+def syncOpeningChargeBase : Nat := syncChargeCap 2 syncOpeningBudget
+def syncServeChargeBase : Nat := syncChargeCap 1 (syncBudgetAt syncEpochPack)

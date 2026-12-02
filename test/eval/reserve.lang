@@ -1,0 +1,27 @@
+-- S8 unit U7 eval defs: law D2 (reserved capacity, rows 20 and 26),
+-- the example program E3 `reserved-slots`, at small values. A flood is
+-- two public requests (keys 1 and 2). The committee key is 3; the other
+-- committee key is 4. pf = the free public permits; k = the reserve of
+-- each committee key; the reserve list is empty at the start.
+def reserveFlood : Nat -> Nat -> ReservedPool :=
+  fun (pf : Nat) (k : Nat) =>
+    poolStateOf (poolTryAcquire (blsKeyOf 2) tierPublic
+      (poolStateOf (poolTryAcquire (blsKeyOf 1) tierPublic (reservedPoolOf pf k rsvNil))))
+def reserveFloodPublicAt : Nat -> Nat -> Nat :=
+  fun (pf : Nat) (k : Nat) => poolPublicFreeOf (reserveFlood pf k)
+def reserveFloodFreeAt : Nat -> Nat -> Nat :=
+  fun (pf : Nat) (k : Nat) =>
+    reserveFree (poolPerKeyOf (reserveFlood pf k)) (blsKeyOf 3) (poolReservesOf (reserveFlood pf k))
+def reserveFloodGrantAt : Nat -> Nat -> Flag :=
+  fun (pf : Nat) (k : Nat) =>
+    syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 3) tierCommittee (reserveFlood pf k)))
+def reserveAfter : Nat -> Nat -> ReservedPool :=
+  fun (pf : Nat) (k : Nat) => poolStateOf (poolTryAcquire (blsKeyOf 3) tierCommittee (reserveFlood pf k))
+def reserveAfterFreeAt : Nat -> Nat -> Nat :=
+  fun (pf : Nat) (k : Nat) =>
+    reserveFree (poolPerKeyOf (reserveAfter pf k)) (blsKeyOf 3) (poolReservesOf (reserveAfter pf k))
+def reserveAfterOtherAt : Nat -> Nat -> Nat :=
+  fun (pf : Nat) (k : Nat) =>
+    reserveFree (poolPerKeyOf (reserveAfter pf k)) (blsKeyOf 4) (poolReservesOf (reserveAfter pf k))
+def reserveAfterPublicAt : Nat -> Nat -> Nat :=
+  fun (pf : Nat) (k : Nat) => poolPublicFreeOf (reserveAfter pf k)

@@ -416,25 +416,25 @@ def futureSkewSecs : Nat := 300
 --     crates/config/src/network.rs:964, default 30 * 60 s at :991 (OI-12).
 --   reconnectTicksOf: PeerConfig::excess_peers_reconnection_timeout in
 --     ticks; crates/config/src/network.rs:872, default 600 s at :902 (OI-12).
--- The n, f, w and t values wait for S8 (OI-13).
+-- The S8 fields for n, f and w (Q-S8-6): see committeeBoundFlag, the first S8 U1 def.
 family Params := paramsOf (bannedPerIpOf : Nat) (peerExchangeOf : Nat) (establishedOf : Nat)
   (privilegedReserveOf : Nat) (perPublicPeerOf : Nat) (permitsPerPeerOf : Nat) (epochStreamsOf : Nat)
   (committeeStreamsOf : Nat) (batchDigestsOf : Nat) (syncFrameOf : Nat) (gossipTransmitOf : Nat)
-  (kadRecordsOf : Nat) (futureSkewSecsOf : Nat) (ticksPerSecondOf : Nat) (banTicksOf : Nat) (reconnectTicksOf : Nat)
--- paramsAt rate banSecs reconnectSecs: the record at the tick rate rate,
--- with the two config values in seconds. A duration of s seconds is
--- s * rate ticks. wideMul of two Nat values always fits and wideNarrow
--- gives none past the Nat range, so the builder gives none when a duration
--- in ticks is past the range (R0: no run-time error).
-def paramsAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Params :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) =>
+  (kadRecordsOf : Nat) (futureSkewSecsOf : Nat) (ticksPerSecondOf : Nat) (banTicksOf : Nat) (reconnectTicksOf : Nat) (committeeSizeOf : Nat) (faultBoundOf : Nat) (stepWindowOf : Nat)
+-- paramsAt rate banSecs reconnectSecs n f w: the record at the tick rate
+-- rate, with the two config values in seconds and the S8 values n, f, w
+-- as given. A duration of s seconds is s * rate ticks. wideMul always
+-- fits and wideNarrow gives none past the Nat range, so the builder gives
+-- none when a tick duration is past the range (R0: no run-time error).
+def paramsAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Params :=
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => fun (n : Nat) => fun (f : Nat) => fun (w : Nat) =>
     bind (wideNarrow (wideMul banSecs rate)) (fun (banTicks : Nat) =>
       bind (wideNarrow (wideMul reconnectSecs rate)) (fun (reconnectTicks : Nat) =>
         some (paramsOf bannedPeersPerIpThreshold maxPeerExchangeEntries maxEstablishedConnections
           privilegedEstablishedConnectionReserve maxEstablishedConnectionsPerPublicPeer maxPermitsPerPeer
           maxConcurrentEpochStreams committeeReservedSyncStreams maxBatchDigestsPerRequest
           maxSyncRequestFrameSize gossipMaxTransmitSize kadMaxStoredRecords futureSkewSecs
-          rate banTicks reconnectTicks)))
+          rate banTicks reconnectTicks n f w)))
 
 -- The peer score (S7): rows 1 to 6. Each cite is telcoin-network at
 -- 6167184c0 (PLAN section 13).
@@ -2557,3 +2557,330 @@ def banLawTempForgiveOrder : (fe : FlagElim) -> (ks : PeerIds) -> (s : BanState)
     Path Flag (tempBanSorted (bsTempOf s)) flagYes ->
     Path Flag (tempBanSorted (bsTempOf (forgiveTemp ks s))) flagYes :=
   fun (fe : FlagElim) (ks : PeerIds) (s : BanState) => tempBanLawForgiveOrder fe ks (bsTempOf s)
+
+-- S8 (U1, Q-S8-6 (a), Q-S6-4, OI-13): the config-fed Params fields.
+--   committeeSizeOf: the committee size n.
+--   faultBoundOf: the bound f on the count of faulty committee peers.
+--   stepWindowOf: the window w of law D3, a count of step events.
+-- No telcoin-network constant gives these values: the config gives them,
+-- and paramsAt takes them as given. A law that uses them states the
+-- premises CommitteeBound (3 * f + 1 <= n) and StepWindowPositive (w > 0).
+-- committeeBoundFlag adds in Wide, so the sum is exact for each Nat f (it
+-- does not wrap and does not saturate). The bound t of law D3 is a def of
+-- a later S8 unit.
+def committeeBoundFlag : (p : Params) -> Flag :=
+  fun (p : Params) => option flagNo (fun (s : Wide) => wideLe s (wideOf (committeeSizeOf p)))
+    (wideAdd (wideMul 3 (faultBoundOf p)) (wideOf 1))
+def stepWindowFlag : (p : Params) -> Flag := fun (p : Params) => natLe 1 (stepWindowOf p)
+def CommitteeBound : (p : Params) -> Type 0 := fun (p : Params) => Path Flag (committeeBoundFlag p) flagYes
+def StepWindowPositive : (p : Params) -> Type 0 := fun (p : Params) => Path Flag (stepWindowFlag p) flagYes
+
+-- S8 (U2, row 21, Q-S8-3 (a), Q-S8-4 (a), Q-S8-7 (a)): the hold budget of
+-- one key. Source: HoldBudget in
+-- crates/network-libp2p/src/sync/admission.rs (try_lease is row 21; the
+-- leak fn; the drop of a lease). Each time value is a count of ticks.
+--   hbHoldOf: the longest hold of one lease. A lease needs this much of
+--     the budget left.
+--   hbBudgetOf: the hold time that a key can use in one window.
+--   hbWindowOf: the window in which the budget fills again.
+-- HoldUse is the ledger entry of one key: huUsedOf is the charged time
+-- that had not leaked at the tick huAtOf. A key with no entry has the
+-- charge 0 (holdUseNone). Each step reads and writes the entry of one
+-- key, so the model has the entry and not the map.
+family HoldBudget := holdBudgetOf (hbHoldOf : Nat) (hbBudgetOf : Nat) (hbWindowOf : Nat)
+family HoldUse := holdUseOf (huUsedOf : Nat) (huAtOf : Nat)
+def holdUseNone : HoldUse := holdUseOf 0 0
+-- holdLeak b e: the charge that leaks in e ticks at budget / window, in
+-- whole ticks (the floor). With e = q * window + r the value is
+-- q * budget + (r * budget) / window, so the product stays small. It is
+-- the exact floor when (window - 1) * budget is in the Nat range. Past
+-- that range natMulSat stops at the top and the value is low. A window of
+-- 0 divides by 1, as the source does.
+def holdLeak : HoldBudget -> Nat -> Nat :=
+  fun (b : HoldBudget) (e : Nat) =>
+    option (natMulSat e (hbBudgetOf b))
+      (fun (w : NonZero Nat) => natAddSat (natMulSat (natDiv e w) (hbBudgetOf b)) (natDiv (natMulSat (natMod e w) (hbBudgetOf b)) w))
+      (nonZero (hbWindowOf b))
+-- holdLeft b u t: the charge of the entry u that has not leaked at the
+-- tick t. A tick before huAtOf gives no leak.
+def holdLeft : HoldBudget -> HoldUse -> Nat -> Nat :=
+  fun (b : HoldBudget) (u : HoldUse) (t : Nat) => natSub (huUsedOf u) (holdLeak b (natSub t (huAtOf u)))
+-- holdRemaining b u t: the hold time that the key can use at t.
+def holdRemaining : HoldBudget -> HoldUse -> Nat -> Nat :=
+  fun (b : HoldBudget) (u : HoldUse) (t : Nat) => natSub (hbBudgetOf b) (holdLeft b u t)
+-- holdLeaseFlag b u t: the lease step. flagYes is a grant: the key has
+-- one full hold of budget left. A grant does not change the entry; the
+-- caller keeps the tick of the grant. holdLeaseUnits is the count of
+-- serve units of the step (Q-S8-4 (a)): 1 for a grant, 0 for a refusal.
+def holdLeaseFlag : HoldBudget -> HoldUse -> Nat -> Flag :=
+  fun (b : HoldBudget) (u : HoldUse) (t : Nat) => natLe (hbHoldOf b) (holdRemaining b u t)
+def holdLeaseUnits : HoldBudget -> HoldUse -> Nat -> Nat :=
+  fun (b : HoldBudget) (u : HoldUse) (t : Nat) => flagIf (holdLeaseFlag b u t) 1 0
+-- holdDrop b u since t: the end of a lease that started at the tick
+-- since. The entry gets the charge left at t plus the ticks held, and
+-- the tick t. The add stops at the top of the Nat range.
+def holdDrop : HoldBudget -> HoldUse -> Nat -> Nat -> HoldUse :=
+  fun (b : HoldBudget) (u : HoldUse) (since : Nat) (t : Nat) => holdUseOf (natAddSat (holdLeft b u t) (natSub t since)) t
+-- The source gives each duration in nanoseconds. wholeTicksFlag p nanos
+-- ticks: a duration of nanos nanoseconds is exactly ticks ticks at the
+-- rate of p (nanos * ticksPerSecondOf p = ticks * nanosPerSecond, in
+-- Wide, exact). WholeTicks is the premise of the law of row 21
+-- (Q-S8-7 (a)). HoldPositive: the hold of a lease is 1 tick or more.
+def nanosPerSecond : Nat := 1000000000
+def wholeTicksFlag : Params -> Nat -> Nat -> Flag :=
+  fun (p : Params) (nanos : Nat) (ticks : Nat) => wideEq (wideMul nanos (ticksPerSecondOf p)) (wideMul ticks nanosPerSecond)
+def WholeTicks : (p : Params) -> (nanos : Nat) -> (ticks : Nat) -> Type 0 :=
+  fun (p : Params) (nanos : Nat) (ticks : Nat) => Path Flag (wholeTicksFlag p nanos ticks) flagYes
+def HoldPositive : (b : HoldBudget) -> Type 0 := fun (b : HoldBudget) => Path Flag (natLe 1 (hbHoldOf b)) flagYes
+-- holdBudgetAt p holdSecs budgetSecs windowSecs: the budget at the rate
+-- of p, with the three durations in seconds. A duration of s seconds is
+-- s * ticksPerSecondOf p ticks. The builder gives none when a duration
+-- in ticks is past the Nat range (R0: no run-time error).
+def holdBudgetAt : Params -> Nat -> Nat -> Nat -> Option HoldBudget :=
+  fun (p : Params) (holdSecs : Nat) (budgetSecs : Nat) (windowSecs : Nat) =>
+    bind (wideNarrow (wideMul holdSecs (ticksPerSecondOf p))) (fun (h : Nat) =>
+    bind (wideNarrow (wideMul budgetSecs (ticksPerSecondOf p))) (fun (g : Nat) =>
+    map (fun (w : Nat) => holdBudgetOf h g w) (wideNarrow (wideMul windowSecs (ticksPerSecondOf p)))))
+
+-- S8 (U3, rows 29 and 30, Q-S8-4 (a)): the read of one sync frame.
+-- Source: read_frame in crates/network-libp2p/src/sync/frame.rs (row 29)
+-- gives the work to decode_message in
+-- crates/network-libp2p/src/codec.rs. The wire form is two prefixes of
+-- 4 bytes each and a body. FrameHead has the two prefix values:
+--   frameRawOf: the length of the message before the compression.
+--   frameBodyOf: the length of the body (the compressed bytes).
+-- The peer selects the two values and the bytes that it sends.
+family FrameHead := frameHeadOf (frameRawOf : Nat) (frameBodyOf : Nat)
+def framePrefixBytes : Nat := 4
+def frameHeadBytes : Nat := 8
+-- frameBodyCap n: the largest body that the reader accepts for a raw
+-- length of n. It is max_compress_len of the snap crate: 32 + n + n / 6,
+-- and 0 when that sum is above snapInputMax (the largest u32).
+def snapInputMax : Nat := 4294967295
+def frameBodySum : Nat -> Nat :=
+  fun (n : Nat) => natAddSat 32 (natAddSat n (option 0 (fun (six : NonZero Nat) => natDiv n six) (nonZero 6)))
+def frameBodyCap : Nat -> Nat := fun (n : Nat) => flagIf (natLe (frameBodySum n) snapInputMax) (frameBodySum n) 0
+-- frameRawFlag limit h: the first check. flagYes when the raw length is
+-- at most the limit (a raw length equal to the limit passes).
+-- frameBodyFlag h: the second check, on the body length.
+def frameRawFlag : Nat -> FrameHead -> Flag := fun (limit : Nat) (h : FrameHead) => natLe (frameRawOf h) limit
+def frameBodyFlag : FrameHead -> Flag := fun (h : FrameHead) => natLe (frameBodyOf h) (frameBodyCap (frameRawOf h))
+-- frameWireBytes h: the wire bytes of one full frame with the head h.
+-- frameWireCap limit: the most wire bytes of one frame that passes the
+-- two checks. frameHeldBytes h: the most bytes that the two buffers of
+-- one read hold (the body and the decoded message). frameHeldCap limit:
+-- the bound of that value.
+def frameWireBytes : FrameHead -> Nat := fun (h : FrameHead) => natAddSat frameHeadBytes (frameBodyOf h)
+def frameWireCap : Nat -> Nat := fun (limit : Nat) => natAddSat frameHeadBytes (frameBodyCap limit)
+def frameHeldBytes : FrameHead -> Nat := fun (h : FrameHead) => natAddSat (frameBodyOf h) (frameRawOf h)
+def frameHeldCap : Nat -> Nat := fun (limit : Nat) => natAddSat (frameBodyCap limit) limit
+-- FrameInRange limit: the limit is in the range of the snap crate, so
+-- frameBodyCap limit is the sum and not 0. Each law has this premise.
+def FrameInRange : (limit : Nat) -> Type 0 := fun (limit : Nat) => Path Flag (natLe (frameBodySum limit) snapInputMax) flagYes
+-- frameReadBytes limit h sent: the bytes that the reader takes from the
+-- stream for one frame when the peer sends sent bytes of body. A refusal
+-- at the first check takes 4 bytes. A refusal at the second takes 8.
+def frameReadBytes : Nat -> FrameHead -> Nat -> Nat :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) =>
+    flagIf (frameRawFlag limit h) (flagIf (frameBodyFlag h) (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes) framePrefixBytes
+-- frameServeUnits limit h sent decoded: the serve units of one frame
+-- read (Q-S8-4 (a)). The value is 1 when the two checks pass, the full
+-- body is there and the decode step accepts (decoded; the model has no
+-- decoder). If not, the value is 0.
+def frameServeUnits : Nat -> FrameHead -> Nat -> Flag -> Nat :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (decoded : Flag) =>
+    flagIf (frameRawFlag limit h) (flagIf (frameBodyFlag h) (flagIf (natLe (frameBodyOf h) sent) (flagIf decoded 1 0) 0) 0) 0
+-- syncFrameReadCap p: the wire byte bound of one opening request frame
+-- (row 30: the limit is syncFrameOf p).
+def syncFrameReadCap : Params -> Nat := fun (p : Params) => frameWireCap (syncFrameOf p)
+
+-- S8 (U4, rows 22 and 23, Q-S8-11 (a)): the serve permits of one service
+-- class. Rust: crates/network-libp2p/src/serve_permits.rs:174-198 (row
+-- 22, ClassPermits::try_acquire) and :64 (row 23, the per-peer cap 2).
+-- The class key is ServiceClass (service_class.rs:15, 6 values, no row).
+-- The capacity is config (ServeBudget): 0 is the default, and a class
+-- with capacity 0 has no limit and no count for each peer. ClassUse is
+-- the view of one peer: the permits out of the class pool and the
+-- permits of that peer. A grant is one serve unit (Q-S8-4 (a)).
+family ServiceClass := classVote | classEpochRecord | classCertificateSync | classBatch | classGossip | classOther
+family ClassPermits := classPermitsOf (cpClassOf : ServiceClass) (cpCapacityOf : Nat)
+family ClassUse := classUseOf (cuHeldOf : Nat) (cuMineOf : Nat)
+def classUseNone : ClassUse := classUseOf 0 0
+def classIndex : ServiceClass -> Nat :=
+  fun (c : ServiceClass) => elim (fun (t : ServiceClass) => Nat) 0 1 2 3 4 5 c
+def classEnforceFlag : ClassPermits -> Flag := fun (pool : ClassPermits) => natLe 1 (cpCapacityOf pool)
+def classPeerFlag : Nat -> ClassUse -> Flag :=
+  fun (perPeer : Nat) (u : ClassUse) => natLe (natAddSat (cuMineOf u) 1) perPeer
+def classPoolFlag : ClassPermits -> ClassUse -> Flag :=
+  fun (pool : ClassPermits) (u : ClassUse) => natLe (natAddSat (cuHeldOf u) 1) (cpCapacityOf pool)
+def classGrantFlag : Nat -> ClassPermits -> ClassUse -> Flag :=
+  fun (perPeer : Nat) (pool : ClassPermits) (u : ClassUse) =>
+    flagIf (classEnforceFlag pool) (flagIf (classPeerFlag perPeer u) (classPoolFlag pool u) flagNo) flagYes
+def classTake : ClassUse -> ClassUse :=
+  fun (u : ClassUse) => classUseOf (natAddSat (cuHeldOf u) 1) (natAddSat (cuMineOf u) 1)
+def classTakeOther : ClassUse -> ClassUse :=
+  fun (u : ClassUse) => classUseOf (natAddSat (cuHeldOf u) 1) (cuMineOf u)
+def classDrop : ClassUse -> ClassUse :=
+  fun (u : ClassUse) => classUseOf (natSub (cuHeldOf u) 1) (natSub (cuMineOf u) 1)
+def classDropOther : ClassUse -> ClassUse :=
+  fun (u : ClassUse) => classUseOf (natSub (cuHeldOf u) 1) (cuMineOf u)
+def classAcquire : Nat -> ClassPermits -> ClassUse -> ClassUse :=
+  fun (perPeer : Nat) (pool : ClassPermits) (u : ClassUse) =>
+    flagIf (classEnforceFlag pool) (flagIf (classGrantFlag perPeer pool u) (classTake u) u) (classTakeOther u)
+def classRelease : ClassPermits -> ClassUse -> ClassUse :=
+  fun (pool : ClassPermits) (u : ClassUse) => flagIf (classEnforceFlag pool) (classDrop u) (classDropOther u)
+def classServeUnits : Nat -> ClassPermits -> ClassUse -> Nat :=
+  fun (perPeer : Nat) (pool : ClassPermits) (u : ClassUse) => flagIf (classGrantFlag perPeer pool u) 1 0
+def classPeerCap : Params -> Nat := fun (p : Params) => permitsPerPeerOf p
+def ClassEnforcing : (pool : ClassPermits) -> Type 0 :=
+  fun (pool : ClassPermits) => Path Flag (natLe 1 (cpCapacityOf pool)) flagYes
+
+-- S8 (U5, rows 24 to 26, Q-S8-12 (a), Q-S8-13 (a), Q-S8-14 (a)): the
+-- sync stream serve. Rust: crates/consensus/primary/src/network/mod.rs
+-- :1144-1237 (row 24), :78 (row 25, the public share 5 of a class pool),
+-- :89 (row 26, the reserve 1 of each committee key). SyncClass
+-- (:545-552, no row) is the key of a request. Each class has one pool of
+-- rows 25 and 26 (syncServePool). The opening pool, the two slot caps,
+-- the read bounds and each hold budget have no pin: they are arguments,
+-- and the test files give the Rust values. Each time value is a count
+-- of ticks.
+family SyncClass := syncEpochPack | syncMissingCertificates | syncConsensusOutput
+def syncClassIndex : SyncClass -> Nat :=
+  fun (c : SyncClass) => elim (fun (x : SyncClass) => Nat) 0 1 2 c
+def syncServePool : Params -> ReservedPool :=
+  fun (p : Params) => reservedPoolOf (epochStreamsOf p) (committeeStreamsOf p) rsvNil
+-- syncPoolRoom keys s: the most permits that the pool s can give when
+-- keys committee keys ask (the public share and one reserve for each).
+def syncPoolRoom : Nat -> ReservedPool -> Nat :=
+  fun (keys : Nat) (s : ReservedPool) => natAddSat (poolPublicFreeOf s) (natMulSat keys (poolPerKeyOf s))
+-- The read phase: each opening read has one permit of the opening pool
+-- and reads one frame of row 30 (U3). Cap = bytes from the wire, Held =
+-- bytes in memory.
+def syncReadPhaseCap : Params -> Nat -> ReservedPool -> Nat :=
+  fun (p : Params) (keys : Nat) (opening : ReservedPool) => natMulSat (syncPoolRoom keys opening) (syncFrameReadCap p)
+def syncReadPhaseHeld : Params -> Nat -> ReservedPool -> Nat :=
+  fun (p : Params) (keys : Nat) (opening : ReservedPool) => natMulSat (syncPoolRoom keys opening) (frameHeldCap (syncFrameOf p))
+-- The read bound of a tier, and the late check (elapsed > bound / 2) in
+-- whole ticks: bound + 1 <= 2 * elapsed.
+def syncReadBound : PeerTier -> Nat -> Nat -> Nat :=
+  fun (tr : PeerTier) (committeeBound : Nat) (publicBound : Nat) => elim (fun (x : PeerTier) => Nat) committeeBound publicBound tr
+def syncLateFlag : Nat -> Nat -> Flag :=
+  fun (bound : Nat) (elapsed : Nat) => natLe (natAddSat bound 1) (natMulSat 2 elapsed)
+-- A slot of one key (PeerSlots): the live slots + 1 <= cap.
+def syncSlotFlag : Nat -> Nat -> Flag :=
+  fun (cap : Nat) (live : Nat) => natLe (natAddSat live 1) cap
+def syncPermitFlag : PermitSource -> Flag :=
+  fun (src : PermitSource) => elim (fun (x : PermitSource) => Flag) flagNo flagYes flagYes src
+def syncReserveFlag : PermitSource -> Flag :=
+  fun (src : PermitSource) => elim (fun (x : PermitSource) => Flag) flagNo flagYes flagNo src
+-- The two results of a public take (the two branches of poolTakePublic).
+def syncPublicRefuse : ReservedPool -> PoolOut := fun (s : ReservedPool) => poolOutOf s permitNone
+def syncPublicGrant : ReservedPool -> PoolOut :=
+  fun (s : ReservedPool) => poolOutOf (reservedPoolOf (natSub (poolPublicFreeOf s) 1) (poolPerKeyOf s) (poolReservesOf s)) permitPublic
+-- The answer of an admit step. A grant is one serve unit (Q-S8-4 (a)).
+family SyncAdmit := syncGranted | syncDenyBusy | syncDenyAtCapacity
+def syncAdmitIndex : SyncAdmit -> Nat := fun (a : SyncAdmit) => elim (fun (x : SyncAdmit) => Nat) 0 1 2 a
+def syncServeUnits : SyncAdmit -> Nat := fun (a : SyncAdmit) => elim (fun (x : SyncAdmit) => Nat) 1 0 0 a
+-- A committee key takes a permit only. A public key takes a slot, then a
+-- lease (row 21), then a permit of the public share (row 20).
+def syncAdmitCommittee : BlsPublicKey -> ReservedPool -> SyncAdmit :=
+  fun (k : BlsPublicKey) (s : ReservedPool) =>
+    flagIf (syncPermitFlag (poolPermitOf (poolTryAcquire k tierCommittee s))) syncGranted syncDenyAtCapacity
+def syncAdmitPublic : Nat -> Nat -> HoldBudget -> HoldUse -> Nat -> BlsPublicKey -> ReservedPool -> SyncAdmit :=
+  fun (cap : Nat) (live : Nat) (b : HoldBudget) (u : HoldUse) (t : Nat) (k : BlsPublicKey) (s : ReservedPool) =>
+    flagIf (syncSlotFlag cap live)
+      (flagIf (holdLeaseFlag b u t)
+        (flagIf (syncPermitFlag (poolPermitOf (poolTryAcquire k tierPublic s))) syncGranted syncDenyAtCapacity)
+        syncDenyBusy)
+      syncDenyBusy
+-- The opening step: the slot cap holds for each tier. The serve step: a
+-- committee key has no slot cap and no lease.
+def syncOpeningAdmit : PeerTier -> Nat -> Nat -> HoldBudget -> HoldUse -> Nat -> BlsPublicKey -> ReservedPool -> SyncAdmit :=
+  fun (tr : PeerTier) (cap : Nat) (live : Nat) (b : HoldBudget) (u : HoldUse) (t : Nat) (k : BlsPublicKey) (s : ReservedPool) =>
+    elim (fun (x : PeerTier) => SyncAdmit)
+      (flagIf (syncSlotFlag cap live) (syncAdmitCommittee k s) syncDenyBusy)
+      (syncAdmitPublic cap live b u t k s) tr
+def syncServeAdmit : PeerTier -> Nat -> Nat -> HoldBudget -> HoldUse -> Nat -> BlsPublicKey -> ReservedPool -> SyncAdmit :=
+  fun (tr : PeerTier) (cap : Nat) (live : Nat) (b : HoldBudget) (u : HoldUse) (t : Nat) (k : BlsPublicKey) (s : ReservedPool) =>
+    elim (fun (x : PeerTier) => SyncAdmit) (syncAdmitCommittee k s) (syncAdmitPublic cap live b u t k s) tr
+-- The pool and the permit after an admit step with the answer a.
+def syncAdmitPool : SyncAdmit -> PeerTier -> BlsPublicKey -> ReservedPool -> ReservedPool :=
+  fun (a : SyncAdmit) (tr : PeerTier) (k : BlsPublicKey) (s : ReservedPool) =>
+    elim (fun (x : SyncAdmit) => ReservedPool) (poolStateOf (poolTryAcquire k tr s)) s s a
+def syncAdmitPermit : SyncAdmit -> PeerTier -> BlsPublicKey -> ReservedPool -> PermitSource :=
+  fun (a : SyncAdmit) (tr : PeerTier) (k : BlsPublicKey) (s : ReservedPool) =>
+    elim (fun (x : SyncAdmit) => PermitSource) (poolPermitOf (poolTryAcquire k tr s)) permitNone permitNone a
+-- The serve of a public key has a cut at the class bound (the hold of
+-- the class budget). syncStallFlag: the serve is live at the bound tick.
+-- syncStallDrop: the lease drop at the cut; it books the full bound.
+-- syncServeDrop: the lease drop of a serve that would end at t2.
+def syncStallFlag : Nat -> Nat -> Nat -> Flag :=
+  fun (bound : Nat) (since : Nat) (t2 : Nat) => natLe (natAddSat since bound) t2
+def syncStallDrop : HoldBudget -> HoldUse -> Nat -> HoldUse :=
+  fun (b : HoldBudget) (u : HoldUse) (since : Nat) =>
+    holdUseOf (natAddSat (holdLeft b u (natAddSat since (hbHoldOf b))) (hbHoldOf b)) (natAddSat since (hbHoldOf b))
+def syncServeDrop : HoldBudget -> HoldUse -> Nat -> Nat -> HoldUse :=
+  fun (b : HoldBudget) (u : HoldUse) (since : Nat) (t2 : Nat) =>
+    flagIf (syncStallFlag (hbHoldOf b) since t2) (syncStallDrop b u since) (holdDrop b u since t2)
+-- The Mild reports of one stream (Q-S8-13 (a)): 1 for a bad opening or a
+-- stall, and 1 more for a late opening that is not a bad opening. A
+-- committee key gets none.
+family SyncOutcome := syncBadOpening | syncRefused | syncCompleted | syncStalled
+def syncMildBase : SyncOutcome -> Nat := fun (o : SyncOutcome) => elim (fun (x : SyncOutcome) => Nat) 1 0 0 1 o
+def syncLateAdd : SyncOutcome -> Nat := fun (o : SyncOutcome) => elim (fun (x : SyncOutcome) => Nat) 0 1 1 1 o
+def syncMildCount : PeerTier -> SyncOutcome -> Flag -> Nat :=
+  fun (tr : PeerTier) (o : SyncOutcome) (late : Flag) =>
+    elim (fun (x : PeerTier) => Nat) 0 (natAddSat (syncMildBase o) (flagIf late (syncLateAdd o) 0)) tr
+-- syncChargeCap cap b: the most charge of one key when cap leases can be
+-- live (the ledger gets a write only at a drop): budget + (cap - 1) * hold.
+def syncChargeCap : Nat -> HoldBudget -> Nat :=
+  fun (cap : Nat) (b : HoldBudget) => natAddSat (hbBudgetOf b) (natMulSat (natSub cap 1) (hbHoldOf b))
+
+-- S8 unit U6: law D1 (amplification), rulings Q-S8-15 (a), Q-S8-16 (b),
+-- Q-S8-17 (a) and Q-S8-18 (a). AmpLedger is the count of one peer: the
+-- serve units (the work) and the request frame bytes of each request
+-- whose frame head arrived. A lease with no frame is not in the ledger:
+-- the charge laws of row 21 bound it with the hold budget.
+family AmpLedger := ampLedgerOf (ampWorkOf : Nat) (ampBytesOf : Nat)
+def ampLedgerNone : AmpLedger := ampLedgerOf 0 0
+-- One step: w serve units and n request frame bytes.
+def ampStep : AmpLedger -> Nat -> Nat -> AmpLedger :=
+  fun (l : AmpLedger) (w : Nat) (n : Nat) => ampLedgerOf (natAddSat (ampWorkOf l) w) (natAddSat (ampBytesOf l) n)
+-- The total of two ledgers.
+def ampJoin : AmpLedger -> AmpLedger -> AmpLedger :=
+  fun (l : AmpLedger) (m : AmpLedger) => ampLedgerOf (natAddSat (ampWorkOf l) (ampWorkOf m)) (natAddSat (ampBytesOf l) (ampBytesOf m))
+-- The unit cap of one request (Q-S8-18 (a)): a lease (row 21), a permit
+-- (row 22) and a served frame (row 29).
+def ampUnitCap : Nat := 3
+def ampRequestUnits : Nat -> Nat -> Nat -> Nat :=
+  fun (ua : Nat) (ub : Nat) (uc : Nat) => natAddSat ua (natAddSat ub uc)
+-- The scaled form of D1 (Q-S8-16 (b)):
+-- frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes.
+def ampScaled : Nat -> Nat := fun (w : Nat) => natMulSat frameHeadBytes w
+def ampBound : Nat -> Nat -> Nat :=
+  fun (b : Nat) (n : Nat) => natAddSat (natMulSat frameHeadBytes b) (natMulSat ampUnitCap n)
+def ampFlag : Nat -> AmpLedger -> Flag :=
+  fun (b : Nat) (l : AmpLedger) => natLe (ampScaled (ampWorkOf l)) (ampBound b (ampBytesOf l))
+-- The step premise of D1: w units for n bytes.
+def ampStepFlag : Nat -> Nat -> Flag := fun (w : Nat) (n : Nat) => natLe (ampScaled w) (natMulSat ampUnitCap n)
+-- The b of one peer: the permits that a peer can hold at the start of
+-- the count (row 23).
+def ampBase : Params -> Nat := fun (p : Params) => classPeerCap p
+
+-- S8 unit U8 (law D3, bounded response): the path steps of one served
+-- request: the opening, the request read and the serve admit, plus one
+-- handler step for each served frame (row 27 caps the frames of one
+-- request, Q-S8-22 (a)). t = syncResponseBound.
+def syncFixedSteps : Nat := 3
+def syncPathSteps : Params -> Nat := fun (p : Params) => natAddSat syncFixedSteps (batchDigestsOf p)
+def syncResponseBound : Params -> Nat := fun (p : Params) => natMulSat (stepWindowOf p) (syncPathSteps p)
+-- Nat has no eliminator, so the steps of a path are a list (Q-S8-26
+-- (a)): each entry is the index i of a handler step, and g i is the
+-- count of events between step i and step i + 1 (Q-S8-23 (a)).
+family GapSteps := gapNil | gapCons (gapStepOf : Nat) (gapTailOf : GapSteps)
+def gapCount : GapSteps -> Nat :=
+  fun (ss : GapSteps) => elim (fun (u : GapSteps) => Nat) 0
+    (fun (i : Nat) (rest : GapSteps) (ih : Nat) => natAddSat 1 ih) ss
+def gapSum : (g : Nat -> Nat) -> (ss : GapSteps) -> Nat :=
+  fun (g : Nat -> Nat) (ss : GapSteps) => elim (fun (u : GapSteps) => Nat) 0
+    (fun (i : Nat) (rest : GapSteps) (ih : Nat) => natAddSat (g i) ih) ss

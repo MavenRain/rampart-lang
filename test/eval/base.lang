@@ -1,15 +1,15 @@
 -- Eval rows for the rampart base (S6, test/eval/expect.txt). Each entry
 -- gives one field of paramsAt as a number, or none past the Nat range.
 def banTicksAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Nat :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => banTicksOf p) (paramsAt rate banSecs reconnectSecs)
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => banTicksOf p) (paramsAt rate banSecs reconnectSecs 4 1 1)
 def reconnectTicksAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Nat :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => reconnectTicksOf p) (paramsAt rate banSecs reconnectSecs)
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => reconnectTicksOf p) (paramsAt rate banSecs reconnectSecs 4 1 1)
 def rateAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Nat :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => ticksPerSecondOf p) (paramsAt rate banSecs reconnectSecs)
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => ticksPerSecondOf p) (paramsAt rate banSecs reconnectSecs 4 1 1)
 def gossipTransmitAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Nat :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => gossipTransmitOf p) (paramsAt rate banSecs reconnectSecs)
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => gossipTransmitOf p) (paramsAt rate banSecs reconnectSecs 4 1 1)
 def futureSkewAt : (rate : Nat) -> (banSecs : Nat) -> (reconnectSecs : Nat) -> Option Nat :=
-  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => futureSkewSecsOf p) (paramsAt rate banSecs reconnectSecs)
+  fun (rate : Nat) => fun (banSecs : Nat) => fun (reconnectSecs : Nat) => map (fun (p : Params) => futureSkewSecsOf p) (paramsAt rate banSecs reconnectSecs 4 1 1)
 def peerSame : Sum Unit Unit := peerIdEq (peerIdOf 7) (peerIdOf 7)
 def peerOther : Sum Unit Unit := peerIdEq (peerIdOf 7) (peerIdOf 8)
 def ipSame : Sum Unit Unit := ipAddrEq (ipAddrOf 7) (ipAddrOf 7)
@@ -18,3 +18,15 @@ def addrSame : Sum Unit Unit := multiaddrEq (multiaddrOf 7) (multiaddrOf 7)
 def addrOther : Sum Unit Unit := multiaddrEq (multiaddrOf 7) (multiaddrOf 8)
 def blsSame : Sum Unit Unit := blsKeyEq (blsKeyOf 7) (blsKeyOf 7)
 def blsOther : Sum Unit Unit := blsKeyEq (blsKeyOf 7) (blsKeyOf 8)
+-- S8 U1 (Q-S8-6 (a)): the config-fed fields n, f, w and the two premise
+-- flags, at the base rate and durations.
+def committeeSizeAt : (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Nat :=
+  fun (n : Nat) => fun (f : Nat) => fun (w : Nat) => map (fun (p : Params) => committeeSizeOf p) (paramsAt 1 1800 600 n f w)
+def faultBoundAt : (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Nat :=
+  fun (n : Nat) => fun (f : Nat) => fun (w : Nat) => map (fun (p : Params) => faultBoundOf p) (paramsAt 1 1800 600 n f w)
+def stepWindowAt : (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Nat :=
+  fun (n : Nat) => fun (f : Nat) => fun (w : Nat) => map (fun (p : Params) => stepWindowOf p) (paramsAt 1 1800 600 n f w)
+def committeeBoundAt : (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Flag :=
+  fun (n : Nat) => fun (f : Nat) => fun (w : Nat) => map (fun (p : Params) => committeeBoundFlag p) (paramsAt 1 1800 600 n f w)
+def stepWindowFlagAt : (n : Nat) -> (f : Nat) -> (w : Nat) -> Option Flag :=
+  fun (n : Nat) => fun (f : Nat) => fun (w : Nat) => map (fun (p : Params) => stepWindowFlag p) (paramsAt 1 1800 600 n f w)

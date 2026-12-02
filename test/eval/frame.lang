@@ -1,0 +1,21 @@
+-- Eval rows for the frame read (S8 U3, section 13 rows 29 and 30;
+-- test/eval/expect.txt). A kit file. An entry with no argument prints its
+-- value. The small limit is 60 bytes: the body cap is 32 + 60 + 10 = 102
+-- and the wire cap is 110. A head is given as its raw length (raw) and
+-- its body length (body). dec is the decode result: 1 is accept.
+def frameSumAt : (n : Nat) -> Nat := fun (n : Nat) => frameBodySum n
+def frameCapAt : (n : Nat) -> Nat := fun (n : Nat) => frameBodyCap n
+def frameRawAt : (limit : Nat) -> (raw : Nat) -> Flag := fun (limit : Nat) (raw : Nat) => frameRawFlag limit (frameHeadOf raw 0)
+def frameBodyAt : (raw : Nat) -> (body : Nat) -> Flag := fun (raw : Nat) (body : Nat) => frameBodyFlag (frameHeadOf raw body)
+def frameWireAt : (body : Nat) -> Nat := fun (body : Nat) => frameWireBytes (frameHeadOf 0 body)
+def frameWireCapAt : (limit : Nat) -> Nat := fun (limit : Nat) => frameWireCap limit
+def frameHeldAt : (raw : Nat) -> (body : Nat) -> Nat := fun (raw : Nat) (body : Nat) => frameHeldBytes (frameHeadOf raw body)
+def frameHeldCapAt : (limit : Nat) -> Nat := fun (limit : Nat) => frameHeldCap limit
+def frameReadAt : (limit : Nat) -> (raw : Nat) -> (body : Nat) -> (sent : Nat) -> Nat :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) => frameReadBytes limit (frameHeadOf raw body) sent
+def frameUnitsAt : (limit : Nat) -> (raw : Nat) -> (body : Nat) -> (sent : Nat) -> (dec : Nat) -> Nat :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) (dec : Nat) => frameServeUnits limit (frameHeadOf raw body) sent (natLe 1 dec)
+-- The limit and the wire cap of the opening read at the base Params of
+-- test/eval/base.lang.
+def frameSyncLimit : Option Nat := map (fun (p : Params) => syncFrameOf p) (paramsAt 1 1800 600 4 1 1)
+def frameSyncCap : Option Nat := map (fun (p : Params) => syncFrameReadCap p) (paramsAt 1 1800 600 4 1 1)

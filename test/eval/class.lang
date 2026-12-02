@@ -1,0 +1,28 @@
+-- S8 U4 (rows 22 and 23): the serve permits of one service class. The
+-- per-peer cap is 2 (row 23). Arguments c h m: the capacity, the permits
+-- out of the class pool, the permits of the peer. Capacity 0 = no limit.
+def classPoolAt : Nat -> ClassPermits := fun (c : Nat) => classPermitsOf classVote c
+def classGrantAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Flag :=
+  fun (c : Nat) (h : Nat) (m : Nat) => classGrantFlag maxPermitsPerPeer (classPoolAt c) (classUseOf h m)
+def classUnitsAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Nat :=
+  fun (c : Nat) (h : Nat) (m : Nat) => classServeUnits maxPermitsPerPeer (classPoolAt c) (classUseOf h m)
+def classHeldAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Nat :=
+  fun (c : Nat) (h : Nat) (m : Nat) => cuHeldOf (classAcquire maxPermitsPerPeer (classPoolAt c) (classUseOf h m))
+def classMineAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Nat :=
+  fun (c : Nat) (h : Nat) (m : Nat) => cuMineOf (classAcquire maxPermitsPerPeer (classPoolAt c) (classUseOf h m))
+def classDropHeldAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Nat :=
+  fun (c : Nat) (h : Nat) (m : Nat) => cuHeldOf (classRelease (classPoolAt c) (classUseOf h m))
+def classDropMineAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Nat :=
+  fun (c : Nat) (h : Nat) (m : Nat) => cuMineOf (classRelease (classPoolAt c) (classUseOf h m))
+def classAgainAt : (c : Nat) -> (h : Nat) -> (m : Nat) -> Flag :=
+  fun (c : Nat) (h : Nat) (m : Nat) =>
+    classGrantFlag maxPermitsPerPeer (classPoolAt c) (classRelease (classPoolAt c) (classUseOf h m))
+def classEnforceAt : (c : Nat) -> Flag := fun (c : Nat) => classEnforceFlag (classPoolAt c)
+def classKeyVote : Nat := classIndex classVote
+def classKeyBatch : Nat := classIndex classBatch
+def classKeyOther : Nat := classIndex classOther
+def classPeerCapBase : Option Nat := map (fun (p : Params) => classPeerCap p) (paramsAt 1 1800 600 4 1 1)
+def classBaseUnits : Option Nat :=
+  map (fun (p : Params) => classServeUnits (classPeerCap p) (classPoolAt 3) (classUseOf 1 1)) (paramsAt 1 1800 600 4 1 1)
+def classBaseFull : Option Nat :=
+  map (fun (p : Params) => classServeUnits (classPeerCap p) (classPoolAt 3) (classUseOf 2 2)) (paramsAt 1 1800 600 4 1 1)

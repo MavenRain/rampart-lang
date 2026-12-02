@@ -8,9 +8,10 @@ paths. Each base name cites a file and a line range, and a gate row hashes
 each cited span. The checker refuses any program that can have a runtime
 error. It comes from lang-template with the tcc-wasm host.
 
-Status: S6 DONE (the kernel, the total Wasm writer, `Wide`, the trap row,
-the state cell monad, the Mealy step, the span pins and the base carriers
-with the cited constants).
+Status: S8 DONE. Done: the kernel, the total Wasm writer, `Wide`, the
+trap row, the state cell monad, the Mealy step, the span pins, the base
+carriers with the cited constants, the peers (laws A1, E1, E2, P1) and
+admission and permits (laws D1, D2, D3).
 The plan is `docs/PLAN.md`.
 
 ## When to reach for rampart-lang (DRAFT)

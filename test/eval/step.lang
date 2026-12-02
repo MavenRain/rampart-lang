@@ -57,7 +57,7 @@
 -- with the connection ids 1 and 2, then PeerId 6 with 3 and 4: a full
 -- share), then two inputs with the arguments of at2.
 def stepScore : Option ScoreParams := scoreParamsDefault 1 1000000
-def stepBase : Option Params := paramsAt 1 1800 600
+def stepBase : Option Params := paramsAt 1 1800 600 4 1 1
 def limitsAt : Nat -> Nat -> SlotLimits := fun (target : Nat) (cap : Nat) => slotLimitsOf target 8 8 cap 2 100 100
 def configAt : Nat -> Nat -> Option NetConfig :=
   fun (target : Nat) (cap : Nat) => bind stepBase (fun (p : Params) => map (fun (c : ScoreParams) => netConfigOf p c (limitsAt target cap) (sourceLimitsOf 4 2 2 3 2) (peerIdOf 8)) stepScore)

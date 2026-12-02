@@ -144,7 +144,7 @@ def quAppend : EventQueue := queueAppend (expiredEvents tbTwo) (quCons (evBanned
 -- score and the addresses ipA and ipB. The score -19,999,999 is Trusted,
 -- and one Mild penalty makes it Disconnected. Each penalty row uses the
 -- policy with no trust basis and the tick 50.
-def peersBase : Option Params := paramsAt 1 1800 600
+def peersBase : Option Params := paramsAt 1 1800 600 4 1 1
 def peerScored : Signed -> ConnStatus -> Peer := fun (m : Signed) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipsAB flagNo
 def peersWith : Peer -> AllPeers := fun (v : Peer) => allPeersOf (ptCons keyP v ptNil) bannedBase 5
 def repOf : Option Peer -> Option Reputation := fun (ov : Option Peer) => bind ov (fun (v : Peer) => map (fun (c : ScoreParams) => peerReputation c v) peersCfg)

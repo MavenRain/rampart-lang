@@ -21,9 +21,13 @@ Status: S6 DONE (2026-11-14): the base. `domain/domain.lang` keeps the
 kernel part (line 3 of the file gives its extent) and adds the carriers `PeerId`, `IpAddr`,
 `Multiaddr` and `BlsPublicKey`, 13 cited constants, the `Params` record and
 `paramsAt` (section 1.6). The 40 spans of section 13 are CONFIRMED.
-Now: S7 DONE (2026-11-29): peers: score, penalty, bans, the peer table;
-laws A1, E1, E2, P1 (section 6). The S7 gate passes (section 10, S7 gate
-counts). Next: S8 (section 14).
+S7 DONE (2026-11-29): peers: score, penalty, bans, the peer table; laws
+A1, E1, E2, P1 (section 6).
+Now: S8 DONE (2026-12-01): admission and permits for rows 20 to 26, 29,
+30 and 35: the hold budget, the frame read, the class permits and the
+sync stream serve; the `Params` fields `n`, `f`, `w`; laws D1, D2, D3
+(section 6, `test/law/admit.lang`). The S8 gate passes (section 10, S8
+gate counts). Next: S9 (section 14).
 
 ## 1. Rulings and questions
 
@@ -82,6 +86,32 @@ counts). Next: S8 (section 14).
 | 2026-11-13 | Q-S5-1 (a): `langc pins bump NEWSHA --tn DIR [--spans FILE]` hashes each span at NEWSHA. For each row that changed, it finds the declaration again by name in the file at NEWSHA and keeps the old line count. It prints one row for each name with FOUND, AMBIGUOUS (all lines) or MISSING. It does not change `pins/spans.tsv`. A human or an agent confirms each new span. | USER, S5 |
 | 2026-11-13 | Q-S5-2 (a): With `RAMPART_TN` unset or empty, the gate row prints `pins: SKIPPED (no RAMPART_TN)` and passes. With `RAMPART_TN` set to a checkout that does not have the pin object, the row prints `FAIL pins: RAMPART_TN has no 6167184c0` and the gate fails. | USER, S5 |
 | 2026-11-13 | Q-S5-3 (a): `langc pins hash --tn DIR [--spans FILE]` reads rows of 4 or 5 columns and prints each row with the sha256 of its span at the pin. `pins/spans.tsv` comes from this command, not from a hand edit. | USER, S5 |
+| 2026-11-29 | Q-S8-1 (a): S8 owns the rows 24 to 26 (`admit_and_serve_sync_stream` and its two constants). S8 makes a thin model of row 24 (read bound, serve pools, stall charge) for the laws D2 and D3. Row 26 is the committee reserve of law D2. | USER, S8 |
+| 2026-11-29 | Q-S8-2 (a): No new row. The part "admission" is the rows 20, 21 and 35. The part "service class" is the class key of row 22. Q-S8-2 (section 1.8) gives the reason. The build reads the source at the pin first. If it finds a separate service class type with its own limit, the build stops and there is a new question. | USER, S8 |
+| 2026-11-29 | Q-S8-3 (a): S8 owns the rows 20, 21 and 35 and uses the S7 defs (`ReservedPool`, `budgetAcquire`) with no change. OI-30 stays open only for the rows 16, 17, 19 and 34 (S10). | USER, S8 |
+| 2026-11-29 | Q-S8-4 (a): The unit of work in law D1 is the serve unit: one unit for each granted permit (row 22), each lease (row 21) and each served frame. The attacker bytes are the request frame bytes (rows 29 and 30). `a` and `b` are defs of the cited constants. | USER, S8 |
+| 2026-11-29 | Q-S8-5 (a): In S8, law D3 has the def-level premise form of the laws A1 and E1 (Q-S7-10). Each def proves its part of the bound for one step. The window premise is a law premise. S11 gets an obligation for the trace law (as Q-S7-20). | USER, S8 |
+| 2026-11-29 | Q-S8-6 (a): `n`, `f` and `w` are fields of `Params`. The laws state the premises `3 * f + 1 <= n` and `w > 0`. `t` is a def over `w` and the cited capacities (reserved slots, queue capacities, permits). Law D3 proves the bound for this `t`. | USER, S8 |
+| 2026-11-29 | Q-S8-7 (a): The law of row 21 has a premise: each budget duration of `HoldBudget` is a whole count of ticks at `ticksPerSecond`. | USER, S8 |
+| 2026-11-29 | Q-S8-8 (a): E3 `reserved-slots` serves law D2 only. S8 adds a new example program for law D3 (bounded response). | USER, S8 |
+| 2026-11-29 | Q-S8-9 (a): The S8 laws go into a new file `test/law/admit.lang` that has no copies of step.lang defs (as `guard.lang`). The gate loop becomes `for law in retain guard admit`. | USER, S8 |
+| 2026-11-29 | Q-S8-10 (a): Law D2 covers each pool whose span has a committee reserve: row 20, row 26 (by Q-S8-1 (a)), and row 22 if its class semaphore has a reserve. | USER, S8 |
+| 2026-11-30 | Q-S8-11 (a): `ClassPermits` has the class key (`ServiceClass`, 6 values) and the capacity as carrier fields, as the Rust struct does. Each law holds for each capacity and takes the premise capacity > 0. No `ServeBudget` model, no `Params` field, no new row or pin. | USER, S8 |
+| 2026-11-30 | Q-S8-12 (a): `SyncClass` (3 values) is a key type. The serve pool of each class is one `ReservedPool` from rows 25 and 26. The class `HoldBudget` is an argument of the model; the values with no pin are closed test values. No new row, pin or `Params` field. | USER, S8 |
+| 2026-11-30 | Q-S8-13 (a): the stall charge has two thin parts: the hold charge with the row 21 defs (the held time, cut at the class bound) and the count of Mild reports of one stream (0, 1 or 2). No link to the S7 score defs in this unit. | USER, S8 |
+| 2026-11-30 | Q-S8-14 (a): the opening set is in the model as carrier values: the opening pool is a second `ReservedPool` value and the two slot caps are `Nat` arguments, with the Rust values as closed test values. No new row or pin. | USER, S8 |
+| 2026-11-30 | Q-S8-15 (a): law D1 has the ledger form: `AmpLedger` is the count of one peer (work, bytes), D1 is a flag on the ledger, a step law keeps it for each step, and a join law gives the total of two ledgers. No new row, pin or `Params` field. | USER, S8 |
+| 2026-11-30 | Q-S8-16 (b): D1 has the scaled exact form `8 * work <= 3 * bytes + 8 * b`: the constants are `frameHeadBytes` (8) and the unit cap of one request (3). For S8 this is the shape `work <= a * bytes + b` of Q-S0-11 with `a` = 3 / 8, times 8. | USER, S8 |
+| 2026-11-30 | Q-S8-17 (a): D1 has two clauses. The byte clause counts the units of each request whose frame arrived. A lease with no frame has the clock clause: the charge laws of row 21 bound it, not the bytes. No new law on the count of leases. | USER, S8 |
+| 2026-11-30 | Q-S8-18 (a): the work of D1 is the three ruled units: a lease (row 21), a permit (row 22) and a served frame (row 29), 3 for each request at most. A sync grant has no unit of its own. Row 35 gets a note only. Capacity 0 needs no premise. | USER, S8 |
+| 2026-12-01 | Q-S8-19 (a): law D2 has the generic pool form: D2 holds for each `ReservedPool` s and each committee key, with `k` = `poolPerKeyOf s`, any reserve list and the premise "the key has free reserve" (`reserveFree (poolPerKeyOf s) key (poolReservesOf s)` is not 0). Row 26 is closed instances at `syncServePool p` (`k` = `committeeStreamsOf p`). No new row, pin or `Params` field; the S7 defs do not change. | USER, S8 |
+| 2026-12-01 | Q-S8-20 (b): law D2 has the fold form. A public step (grant or refuse) keeps the reserve list (law 1). A committee step with free reserve gets a reserve permit and lowers the free reserve of that key only, by 1 (law 2). After a public step the committee step still gets its reserve permit (law 3, the join). After each count of public steps the reserve list is the same (the fold law). | USER, S8 |
+| 2026-12-01 | Q-S8-21 (a): the opening pool gets closed instances of the generic law of D2, with no new def. The release of a reserve permit (`poolRelease`) has eval rows only; a later law is an open item. | USER, S8 |
+| 2026-12-01 | Q-S8-22 (a): `t` has the served-frame form: `t p = w * (fixed path steps + batchDigestsOf p)`. The fixed path steps are the opening, the request read and the serve admit (3). Each served frame adds one handler step, and row 27 caps the frames of one request. The row 26 reserve comes in through the D2 free-reserve premise. "Queue capacities" have no S8 def, so `t` cites none. `t` is a count def; there is no new step def in DOM. | USER, S8 |
+| 2026-12-01 | Q-S8-23 (a): law D3 takes a gap function `g : Nat -> Nat` (the count of events between handler step `i` and step `i + 1`) with the premise "each `g i <= w`", and `StepWindowPositive p`. The law proves that the sum of the gaps over the path steps is at most `t p` (a new premise def; an induction with `natAddSat` and `natMulSat`). | USER, S8 |
+| 2026-12-01 | Q-S8-24 (a): a new section 12 row E10 `bounded-response` for law D3 cites `test/law/admit.lang` and its eval rows (as E5 and E7). There is no `examples/*.lang` file for D3, so only the `evals` and law gate lines can change. | USER, S8 |
+| 2026-12-01 | Q-S8-25 (a): law D3 states `StepWindowPositive p` and the D2 free-reserve premise of the committee key (the honest committee scope). `CommitteeBound p` goes to the S11 trace law. An explicit refusal is `syncDenyBusy`, `syncDenyAtCapacity` or a `SyncOutcome` other than `syncCompleted`. | USER, S8 |
+| 2026-12-01 | Q-S8-26 (a): a new family at the end of `domain/domain.lang`, `GapSteps` (`gapNil`, and `gapCons` with the fields `gapStepOf` and `gapTailOf`), with the defs `gapCount` and `gapSum` (rule R1: only `domain/domain.lang` can declare a family). `g : Nat -> Nat` and the premise "each `g i <= w`" stay as ruled (Q-S8-23 (a)). | USER, S8 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -519,6 +549,196 @@ law D2 uses `k`.
   an E1 clause that needs a policy change.
   RULED (s63): the first option, the stated limit C9. No model change.
 
+### 1.8 Questions for the USER (S8)
+
+- Q-S8-1 The owner of the rows 24 to 26 (OI-25,
+  `admit_and_serve_sync_stream` and its two constants). (a) S8 owns
+  them. S8 writes a thin model of row 24 (the read bound, the serve
+  pools, the stall charge) for laws D2 and D3. Row 26 is the committee
+  reserve of D2. (b) S10 owns them. S8 uses only the constants of rows
+  25 and 26 from `Params`. Recommended: (a).
+  RULED: (a).
+- Q-S8-2 The parts "admission" and "service class" (OI-26). They have no
+  section 13 row. (a) No new row. PLAN maps "admission" to the rows 20,
+  21 and 35 and "service class" to the class key of row 22, and gives
+  this as the reason (OI-26 permits a reason). The S8 build first reads
+  the source at the pin. If the source has a separate service class type
+  with its own limit, the build stops and asks a new question. (b) A pin
+  bump: S8 adds rows for `admission/` and the service class type. The
+  pins change from 40 SAME. Recommended: (a).
+  RULED: (a).
+- Q-S8-3 The owner of the rows 20, 21 and 35 (OI-30). S7 already models
+  the rows 20 (`ReservedPool`) and 35 (`budgetAcquire`). (a) S8 owns the
+  three rows and uses the S7 defs with no change. The S7 laws keep their
+  use. OI-30 stays open only for the rows 16, 17, 19 and 34 (S10). (b) S8
+  owns the three rows and can change the S7 defs. Each change runs the
+  S7 laws again in the gate. Recommended: (a).
+  RULED: (a).
+- Q-S8-4 The unit of work in law D1 (`work <= a * attacker bytes + b`).
+  (a) Serve units: one unit for each granted permit (row 22), lease (row
+  21) or served frame. The attacker bytes are the request frame bytes
+  (rows 29 and 30). `a` and `b` are defs of the cited constants. (b)
+  Response bytes. This needs a bound on the size of each response, and
+  that bound can need new rows (a pin bump). (c) Both. Recommended: (a).
+  RULED: (a).
+- Q-S8-5 The S8 form of law D3 (bounded response). (a) The def-level
+  premise form, as for A1 and E1 (Q-S7-10): each def proves its part of
+  the bound for one step, and the window premise is a premise of the law.
+  S8 adds an S11 obligation for the trace law, as Q-S7-20 did for the
+  netStep lift. (b) The full trace law in S8. This needs a step relation
+  over traces now, and the closed instances can go above the fuel limit.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-6 The config-fed fields `n`, `f`, `w` and `t` (Q-S6-4, OI-13). (a)
+  `n`, `f` and `w` are fields of `Params`. A law that uses them states the
+  premises `3 * f + 1 <= n` and `w > 0`. `t` is a def: an expression of
+  `w` and the cited capacities (reserved slots, queue capacities,
+  permits). Law D3 proves the bound for this `t`. (b) All four are fields.
+  Law D3 has the premise that `t` is large enough. (c) `w` and `t` are
+  fixed defs of the cited constants, with no config field. Recommended:
+  (a).
+  RULED: (a).
+- Q-S8-7 The nanosecond leak of `HoldBudget` (row 21, OI-31). The `leak`
+  fn divides whole nanoseconds. (a) A premise in the law of row 21: each
+  duration of the budget is a whole count of ticks at `ticksPerSecond`.
+  (b) One tick is one nanosecond for row 21 only. (c) A stated limit C13:
+  the model rounds to ticks, and PLAN gives the gap. Recommended: (a).
+  RULED: (a).
+- Q-S8-8 The example programs of D2 and D3 (OI-29). E3 `reserved-slots`
+  serves both laws now. (a) E3 serves D2 only. S8 adds a new example
+  program for D3 (a bounded response). (b) E3 serves both laws, with one
+  program. Recommended: (a).
+  RULED: (a).
+- Q-S8-9 The law file and the gate. (a) A new file `test/law/admit.lang`
+  with no step.lang copies (as `guard.lang`). The gate loop becomes `for
+  law in retain guard admit`. (b) The S8 laws go into `guard.lang`.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-10 The pools in the scope of law D2. (a) Each pool whose span has
+  a committee reserve: row 20, row 26 (if Q-S8-1 (a)), and row 22 if its
+  class semaphore has a reserve. (b) Row 20 only. Recommended: (a).
+  RULED: (a).
+- Q-S8-11 The class key of row 22 is the type `ServiceClass` (6
+  values), and each class has a capacity from config (`ServeBudget`).
+  Q-S8-2 (a) said: stop at a separate service class type. (a) Carrier
+  fields: the class key and the capacity are fields of `ClassPermits`;
+  each law holds for each capacity and takes the premise capacity > 0;
+  no `ServeBudget` model, no `Params` field, no new row or pin. (b)
+  New rows and pins for the class type and the budget. (c) Five
+  `Params` fields. (d) The per-peer cap only. Recommended: (a).
+  RULED: (a).
+- Q-S8-12 The class type of rows 24 to 26 is `SyncClass` (3 values).
+  Each value has a pool and a hold budget of its own, and the budget
+  values have no pin. Q-S8-2 (a) said: stop at a separate service class
+  type. (a) Carrier form: `SyncClass` is a key; one `ReservedPool` from
+  rows 25 and 26; the class `HoldBudget` is an argument; the values
+  with no pin are closed test values; no new row, pin or `Params`
+  field. (b) New rows and pins. (c) The pool only. Recommended: (a).
+  RULED: (a).
+- Q-S8-13 The stall charge of row 24. (a) Two thin parts: the hold
+  charge with the row 21 defs (the held time, cut at the class bound)
+  and the count of Mild reports of one stream (0, 1 or 2) as a `Nat`;
+  no link to the S7 score defs in this unit. (b) The hold charge only.
+  (c) The penalty through the S7 score defs. Recommended: (a).
+  RULED: (a).
+- Q-S8-14 The opening set (slot cap, lease, opening pool) is taken
+  before the span of row 24 and has no row. (a) It is in the model as
+  carrier values: the opening pool is a second `ReservedPool` value and
+  the two slot caps are `Nat` arguments, with the Rust values as closed
+  test values; no new row or pin. (b) The span of row 24 only. (c) New
+  rows and pins. Recommended: (a).
+  RULED: (a).
+- Q-S8-15 The form of law D1. No ruling names the count of work over
+  many requests or the total. (a) The ledger form: `AmpLedger` is the
+  count of one peer (work, bytes), D1 is a flag on the ledger, a step
+  law keeps it, and a join law gives the total of two ledgers; no new
+  row, pin or `Params` field. (b) Laws on one step only. (c) A fold
+  over a list of requests. Recommended: (a).
+  RULED: (a).
+- Q-S8-16 The defs of `a` and `b` and the byte measure. No cited
+  constant is a rate of units for each byte. (a) `a` = 1 and `b` =
+  `classPeerCap p`, with two more laws for the tight facts. (b) The
+  scaled exact form `8 * work <= 3 * bytes + 8 * b`: the constants
+  are `frameHeadBytes` (8) and the unit cap of one request (3); the
+  shape of Q-S0-11 changes. (c) A count of frames, not bytes.
+  Recommended: (a).
+  RULED: (b).
+- Q-S8-17 A lease with no bytes. A public key gets an opening lease
+  before the server reads the request frame, so the count of leases
+  grows with the clock and not with the bytes (N81). (a) Two
+  clauses: the byte clause counts the units of each request whose
+  frame arrived, and the charge laws of row 21 bound a lease with no
+  frame; no new law on the count of leases. (b) A clock term in D1.
+  (c) The bytes of a stream open as attacker bytes (a new row and
+  pin). Recommended: (a).
+  RULED: (a).
+- Q-S8-18 The parts of D1. (a) The three ruled units: a lease (row
+  21), a permit (row 22) and a served frame (row 29), at most 3 for
+  each request; a sync grant has no unit of its own, row 35 gets a
+  note only, and capacity 0 needs no premise. (b) The sync grant is
+  a 4th unit. (c) The sync grant and row 35 are units 4 and 5.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-19 The pool form of law D2. No ruling names `k`, the flood,
+  the start state or the keep form. (a) The generic pool form: D2
+  holds for each `ReservedPool` and each committee key, with `k` =
+  `poolPerKeyOf s`, any reserve list and the premise "the key has
+  free reserve"; row 26 is closed instances at `syncServePool p`;
+  no new row, pin or `Params` field. (b) Row 26 only, at the empty
+  reserve list (the form of the U5 law
+  `syncLawCommitteeUnderFlood`). Recommended: (a).
+  RULED: (a).
+- Q-S8-20 The keep form of law D2. (a) Step laws: a public step keeps
+  the reserve list, a committee step with free reserve gets a
+  reserve permit and lowers the free reserve of that key only, and a
+  join law. (b) The step laws of (a) and a fold law: after each count
+  of public steps the reserve list is the same. Recommended: (a).
+  RULED: (b).
+- Q-S8-21 The opening pool and the release. (a) The opening pool gets
+  closed instances of the generic law, with no new def; the release
+  of a reserve permit (`poolRelease`) has eval rows only, and an open
+  item records a later law. (b) A law for the release in S8 too.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-22 The form of `t` (OI-13). (a) The served-frame form:
+  `t p = w * (fixed path steps + batchDigestsOf p)`: the opening,
+  the request read and the serve admit, plus one handler step for
+  each served frame (row 27 caps the frames of one request); the
+  row 26 reserve comes in through the D2 free-reserve premise; `t`
+  cites no queue capacity; no new step def in DOM. (b) A fixed path:
+  `t p` is `w` times the fixed path steps, with no frame term.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-23 The window premise of law D3. (a) A gap function
+  `g : Nat -> Nat` (the events between handler step `i` and step
+  `i + 1`) with the premise "each `g i <= w`", plus
+  `StepWindowPositive p`; the law proves that the sum of the gaps
+  over the path steps is at most `t p`. (b) One fixed gap of `w`
+  events for each step, with no gap function. Recommended: (a).
+  RULED: (a).
+- Q-S8-24 The example program of law D3 (Q-S8-8 (a)). (a) A new
+  section 12 row E10 `bounded-response` that cites
+  `test/law/admit.lang` and its eval rows (as E5 and E7); no
+  `examples/*.lang` file. (b) A new `examples/*.lang` program for
+  E10, with its own gate line. Recommended: (a).
+  RULED: (a).
+- Q-S8-25 The scope of law D3 in S8. (a) D3 states
+  `StepWindowPositive p` and the D2 free-reserve premise of the
+  committee key (the honest committee scope); `CommitteeBound p`
+  goes to the S11 trace law; an explicit refusal is
+  `syncDenyBusy`, `syncDenyAtCapacity` or a `SyncOutcome` other than
+  `syncCompleted`. (b) D3 also states `CommitteeBound p` in S8.
+  Recommended: (a).
+  RULED: (a).
+- Q-S8-26 The list of path steps. Rule R1: only
+  `domain/domain.lang` can declare a family, so the list family of
+  the probe cannot be in `test/law/admit.lang`. (a) A new family
+  `GapSteps` at the end of `domain/domain.lang`, with `gapCount` and
+  `gapSum`; `g` and the premise "each `g i <= w`" stay as ruled.
+  (b) No new family: the sum law for closed step counts only.
+  Recommended: (a).
+  RULED: (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -701,6 +921,269 @@ the bound after it. The lift needs frame laws for each field:
 counter can change under `inPenalty`, `inConnected`, `inCommittee`
 and `inClosed`; each of these inputs needs its own preservation case.
 
+S8 U2, the hold budget (row 21, `HoldBudget`; Q-S8-3, Q-S8-4, Q-S8-7,
+Q-S8-9): `test/law/admit.lang`, premise form (Q-S7-10), def level. The
+model is the ledger entry of one key (`HoldUse`), in ticks. The file
+has 23 defs: 7 premises, 4 laws, 2 closed values and 10 closed
+instances. Each law is a full proof term.
+- Premises of the file: `NatSubAddLe`, `NatAddSatMonoRight`,
+  `NatSubAntiRight`, `NatSubMonoLeft`, `HoldLeakMono`,
+  `WideMulMonoLeft`, `WideLeEqRight`. Each is a fact of the Nat, Wide
+  or `holdLeak` defs. The laws also take the domain premises
+  `NatLeTrans` and `NatAddSatMono`.
+- `holdLawGrantRoom`: `HoldPositive b` and a grant at the tick `t`
+  (`holdLeaseFlag b u t` is `flagYes`) give
+  `natLe (natAddSat (holdLeft b u t) (hbHoldOf b)) (hbBudgetOf b)`.
+  One full hold is in the budget.
+- `holdLawLeftMono`: `natLe t t2` gives
+  `natLe (holdLeft b u t2) (holdLeft b u t)`. The charge does not
+  grow with time.
+- `holdLawDropInBudget` (the step lemma of row 21): `HoldPositive b`,
+  a grant at the tick `since`, `natLe since t` and
+  `natLe (natSub t since) (hbHoldOf b)` give
+  `natLe (huUsedOf (holdDrop b u since t)) (hbBudgetOf b)`. The
+  entry `u` is the same at the grant and at the drop: the key has one
+  lease at a time.
+- `holdLawDropInBudgetNanos` (the law of row 21, Q-S8-7 (a)): the
+  premises are those of the step lemma and `WholeTicks p hn
+  (hbHoldOf b)`, `WholeTicks p gn (hbBudgetOf b)`, `WholeTicks p wn
+  (hbWindowOf b)`. The charge after the drop is at most the source
+  budget of `gn` nanoseconds: `wideLe (wideMul c nanosPerSecond)
+  (wideMul gn (ticksPerSecondOf p))`, where `c` is
+  `huUsedOf (holdDrop b u since t)`. The proof uses the budget
+  premise. The hold premise and the window premise give the scope.
+Limits of U2. The tick leak is the floor of the nanosecond leak, so
+the model charge is not less than the source charge. A law on the
+count of grants (D1) needs a slack term or a tick of 1 nanosecond. A
+key that takes c leases before a drop can get a charge of
+budget + (c - 1) * hold; the permit rows give c.
+
+S8 U3, the frame read (rows 29 and 30; Q-S8-4, Q-S8-9):
+`test/law/admit.lang`, premise form, def level. Row 29 gives the work
+to `decode_message` (crates/network-libp2p/src/codec.rs:32-101). The
+model is the head of one frame (`FrameHead`: the raw length and the
+body length), the two checks (`frameRawFlag`, `frameBodyFlag`) and the
+body cap `frameBodyCap n` = 32 + n + n / 6 (`max_compress_len` of the
+snap crate; 0 past the largest u32). U3 adds 13 defs to the file: 1
+premise, 3 laws and 9 closed instances.
+- Premise of U3: `FrameBodyCapMono` (`natLe a b` and `FrameInRange b`
+  give `natLe (frameBodyCap a) (frameBodyCap b)`). Each law also has
+  the premise `FrameInRange limit`: the limit is in the snap range. The
+  laws take the domain premises `NatLeTrans` and `NatAddSatMono` and
+  the file premise `NatAddSatMonoRight`.
+- `frameLawBodyCap`: a head that passes the two checks has
+  `natLe (frameBodyOf h) (frameBodyCap limit)`.
+- `frameLawWireCap` (the step lemma of row 29): a head that passes the
+  two checks has `natLe (frameWireBytes h) (frameWireCap limit)`. One
+  frame is at most 8 + `frameBodyCap limit` wire bytes.
+- `frameLawHeldCap`: the two buffers of one read hold at most
+  `frameHeldCap limit` bytes (`frameBodyCap limit` + limit).
+At the limit of row 30 (4194304) the body cap is 4893386, the wire cap
+is 4893394 and the held cap is 9087690 (closed instances).
+Limits of U3. The model has no decoder: the decode result is an input
+of `frameServeUnits`. The laws are on a head that passes the two
+checks; `frameReadBytes` and `frameServeUnits` have eval rows and
+closed instances only. The stall of a body that does not come and the
+count of reads at one time are in the rows 24 to 26. The body cap
+formula is that of snap 1.1.1 and has no pin.
+
+S8 unit U4 (rows 22 and 23, ruling Q-S8-11 (a)): the serve permits of
+one service class. The carrier `ClassPermits` has the class key (a
+`ServiceClass` value: vote, epoch record, certificate sync, batch,
+gossip, other) and the capacity. The capacity is config: the default
+is 0, and a class with capacity 0 has no limit and no count for each
+peer. The state `ClassUse` is the view of one peer: the permits out
+of the class pool and the permits of that peer. `classGrantFlag` is
+the check of row 22: in a class with a limit, the peer has fewer
+than `permitsPerPeerOf` permits (row 23, the value 2) and the pool
+has a free permit. `classAcquire` is the step, `classRelease` gives
+one permit back, and a grant is one serve unit (`classServeUnits`).
+
+The laws are in `test/law/admit.lang` (Q-S8-9). `classLawPeerCap` is
+the step lemma: after a grant the count of the peer is at most the
+per-peer cap. `classLawOtherPeer`: a grant to a different peer does
+not change the count of the peer. `classLawPoolCap`: after a grant
+the permits out are at most the capacity. `classLawRoom`: if the
+permits out are at most `bound` and `bound + 1` is at most the
+capacity, the pool check passes. `classLawFirst`: a class with a
+limit and no permit out passes the pool check. The class cap laws
+take the premise `ClassEnforcing` (capacity > 0). Each law has a
+premise for each check that passes; `classAcquire` and
+`classRelease` have eval rows and closed instances only (as U3).
+
+Row 22 has one semaphore for each class and no committee reserve: a
+committee peer has the same per-peer cap. Law D2 does not cover row
+22 (Q-S8-10 (a)).
+
+S8 unit U5 (rows 24 to 26, rulings Q-S8-12 (a), Q-S8-13 (a),
+Q-S8-14 (a)): the sync stream serve. `SyncClass` (epoch pack, missing
+certificates, consensus output) is the key of a request. Each class
+has one pool, `syncServePool`: the public share of row 25 and the
+reserve of row 26 for each committee key. The opening pool, the two
+slot caps, the read bounds and each hold budget have no pin: they are
+arguments of the model, and the test files give the Rust values.
+`syncAdmitPublic` is the step of a public key: a slot, then a lease
+(row 21), then a permit of the public share (row 20). A slot or lease
+refusal is Deny(Busy), and a pool refusal is Deny(AtCapacity).
+`syncAdmitCommittee` is the step of a committee key: a permit only,
+from its reserve first. `syncOpeningAdmit` and `syncServeAdmit` select
+by tier; the opening slot cap holds for each tier. A grant is one
+serve unit (`syncServeUnits`). `syncReadPhaseCap` is the bound of the
+read phase: the room of the opening pool times the frame cap of row
+30. `syncServeDrop` is the lease drop of a public serve with the cut
+at the class bound, and `syncMildCount` is the count of Mild reports
+of one stream. `syncChargeCap` is the most charge of one key when
+more than one lease can be live.
+
+The laws are in `test/law/admit.lang` (Q-S8-9). The step lemma has two
+parts. Part 1: a public key does not get a permit of the committee
+reserve. `syncLawPublicPath`: the acquire of a public key is
+`poolTakePublic` for each key and each pool. `syncLawPublicSplit`:
+that step is one of two results. `syncLawGrantNotReserve`,
+`syncLawGrantKeepsReserves`, `syncLawRefuseNotReserve` and
+`syncLawRefuseKeepsPool`: each result has a permit that is not a
+reserve permit and does not change the reserve list.
+`syncLawCommitteeUnderFlood`: a committee key with a reserve that is
+not in use gets a reserve permit for each count of free public
+permits. `syncLawCommitteeServe`: the serve step of that key is a
+grant for each slot count, budget and ledger entry. Part 2: a stall
+has a charge. `syncLawStallBooks` and `syncLawStallTick`: the drop at
+the cut books the full class bound at the bound tick.
+`syncLawCommitteeNoMild`: a committee key gets no Mild report. The
+Mild count of a stall is 1 or 2 (two closed instances, one for each
+value of the late flag). The steps with a check on a variable flag
+have eval rows and closed instances only (as U3 and U4).
+
+Law D2 covers the pool of rows 25 and 26 (Q-S8-10 (a)). The link from
+the Mild count to the score defs of S7 is not in this unit
+(Q-S8-13 (a)).
+
+S8 unit U6 (law D1; rows 21, 22, 23, 29, 30; rulings Q-S8-4 (a),
+Q-S8-15 (a), Q-S8-16 (b), Q-S8-17 (a), Q-S8-18 (a)): amplification.
+`AmpLedger` is the count of one peer: the work (serve units) and the
+attacker bytes (request frame bytes). `ampStep` adds the units and
+the bytes of one request, and `ampJoin` gives the total of two
+ledgers. Law D1 is the flag `ampFlag b l`:
+`frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes`.
+`frameHeadBytes` is 8: a request frame has a head of 8 bytes.
+`ampUnitCap` is 3: one request gets a lease of row 21, a permit of
+row 22 and a served frame of row 29 at most. This is the shape
+`work <= a * bytes + b` of Q-S0-11 with `a` = 3 / 8, times 8
+(ruling Q-S8-16 (b)). `ampBase p` is `classPeerCap p` (row 23): the
+`b` of one peer, the units that a peer can hold at the start of the
+count.
+
+Premises of D1. The step premise is `ampStepFlag w n`:
+`frameHeadBytes * w <= ampUnitCap * n` for a step with `w` units and
+`n` bytes. The file premises are facts of saturating arithmetic with
+no proof in the kit: `NatLeTrans`, `NatAddSatMono`,
+`NatAddSatMonoRight`, `NatAddSatLeLeft`, `NatMulSatMonoRight`,
+`NatMulSatSplit`, `AmpBoundStep` and `AmpBoundJoin`.
+
+Laws of D1 (in `test/law/admit.lang`):
+- `ampLawStep`: if `ampFlag b l` holds and the step premise holds
+  for `w` and `n`, then `ampFlag b (ampStep l w n)` holds.
+- `ampLawRequest`: `w <= ampUnitCap` and `frameHeadBytes <= n` give
+  the step premise.
+- `ampLawUnitCap`: three units of 1 at most give
+  `ampRequestUnits <= ampUnitCap`.
+- `frameLawWireHead`: `frameHeadBytes <= frameWireBytes h`.
+- `ampLawServe`: D1 for one peer. If `ampFlag b l` holds, then it
+  holds after one request with three units of 1 at most and the
+  bytes `frameWireBytes h`.
+- `ampLawStart`: a ledger with `w <= b` units has `ampFlag b`.
+- `ampLawJoin`: D1 in total. `ampFlag b l` and `ampFlag b2 m` give
+  `ampFlag (b + b2) (ampJoin l m)`: the total of the peers has the
+  sum of the `b` values.
+
+Limits of D1. (1) The byte clause counts a request only if its frame
+head arrived. A lease with no frame is not in the ledger: an opening
+lease comes before the read of the request frame, and the charge
+laws of row 21 (`holdLawGrantRoom`, `holdLawDropInBudget`) bound it
+with the clock (ruling Q-S8-17 (a)). There is no law on the count of
+leases. (2) No law says that a unit def (`holdLeaseUnits`,
+`classServeUnits`, `frameServeUnits`) is 1 at most for each
+argument: `flagIf` is stuck on a variable flag. The premises of
+`ampLawUnitCap` have this fact, and closed instances check it.
+(3) The arithmetic stops at `natTop`: if the right side is `natTop`,
+the flag holds for each count of work. (4) A sync grant (rows 20,
+24) has no unit of its own. Row 35 (`budgetAcquire`) is not a part
+of D1: its bound is the S7 law (ruling Q-S8-18 (a)). (5) A class
+pool with capacity 0 grants each request. The byte clause holds,
+because one request has 3 units at most. (6) The ledger is a count.
+No law links a ledger to the sequence of the model steps of one
+peer.
+
+Law D2 (rows 20 and 26; rulings Q-S8-10 (a), Q-S8-19 (a),
+Q-S8-20 (b), Q-S8-21 (a)): reserved capacity. A public flood does
+not take the committee reserve. `ReservedPool` is the pool of rows
+20 and 26: the free public permits, the reserve `k` of each
+committee key (`poolPerKeyOf s`) and the reserve list.
+`poolKeyFree s key` is the free reserve of a key. The premise "the
+key has free reserve" is `natEq (poolKeyFree s key) 0` = `flagNo`.
+The laws hold for each pool `s` and each key, with any reserve list.
+Law 1 (`poolLawPublicKeeps`, `poolLawPublicView`): a public step,
+grant or refuse, keeps the reserve list and the free reserve of each
+key.
+Law 2 (`poolLawCommitteeReserve`, `poolLawCommitteePublicSame`,
+`poolLawCommitteeCount`, `poolLawCommitteeOther`): a committee step
+with free reserve gets a reserve permit, keeps the public share and
+lowers the free reserve of that key only, by 1. The list lemmas are
+`poolLawSetFree` and `poolLawSetOther`.
+The fold law (`poolLawPublicRunKeeps`, `poolLawPublicRunView`):
+after a run of public requests of each length (`poolPublicRun`, a
+list of keys of the family `BlsKeys`), the reserve list and the
+free reserve of each key are the same.
+Law 3, the join (`poolLawPublicThenCommittee`,
+`poolLawPublicRunThenCommittee`): after a public step, and after a
+run of public requests of each length, the committee step still
+gets its reserve permit.
+Row 26 is closed instances at `syncServePool admitParams`
+(`poolSeesServeFlood`, `poolSeesServeCount`,
+`poolSeesServeOther`). The opening pool `reservedPoolOf 8 1 rsvNil`
+gets closed instances of the same laws, with no new def
+(`poolSeesOpeningFlood`, ruling Q-S8-21 (a)). Row 22
+(`ClassPermits`) has no reserve, so D2 does not cover it (ruling
+Q-S8-10 (a)). The release of a reserve permit (`poolRelease`) has
+eval rows only; a later law is an open item. Law premises:
+`FlagElim`, `NatEqSelf`, `NatEqChain`.
+
+Law D3 (rows 24, 26 and 27; rulings Q-S1-1 (a), Q-S1-2 (b),
+Q-S8-5 (a), Q-S8-6 (a), Q-S8-22 (a) to Q-S8-26 (a)): bounded
+response. An admitted request of an honest committee peer ends
+within `t` events. The path of one served request has
+`syncPathSteps p` handler steps: the opening, the request read and
+the serve admit (`syncFixedSteps`, 3), plus one step for each
+served frame (`batchDigestsOf p`; row 27 caps the frames of one
+request). `t` is the def `syncResponseBound p`: `w` times
+`syncPathSteps p`, saturating, with `w` = `stepWindowOf p`. The
+steps of a path are a list of the family `GapSteps`; a gap function
+`g : Nat -> Nat` gives the count of events between step `i` and
+step `i + 1`. The window premise is a law premise: `GapsWithin w g`
+(each `g i` is at most `w`).
+The sum law (`boundLawGapSum`): the sum of the gaps of a step list
+(`gapSum`) is at most `w` times the count of its steps
+(`gapCount`).
+Part 1 (`boundLawResponse`): a path of at most `syncPathSteps p`
+steps, with each gap at most `w`, ends within
+`syncResponseBound p` events.
+Part 2 (`boundLawCommitteeGrant`): after a run of public requests
+of each length, the committee request gets its reserve permit at
+`syncServePool p` (the D2 join), so the serve admit gives no
+explicit refusal.
+The scope (ruling Q-S8-25 (a)): each part states
+`StepWindowPositive p` and the D2 free-reserve premise of the
+committee key at `syncServePool p`. The proof of part 1 does not
+use these two premises: part 1 follows from the window premise and
+the premise on the path length only. An explicit refusal is
+`syncDenyBusy`, `syncDenyAtCapacity` or a `SyncOutcome` other than
+`syncCompleted`. `CommitteeBound p` is a premise of the trace law,
+which S11 owes (ruling Q-S8-5 (a)). The closed instances
+(`boundSees*`) use `boundParams`, which is `admitParams` with
+`w` = 2. Law premises: `NatLeTrans`, `NatAddSatMono`,
+`NatAddSatMonoRight`, `NatMulSatMonoRight`, `FlagElim`. File
+premises: `NatZeroLe`, `NatMulSatStep`.
+
 ## 7. Refusals
 
 Ten codes (Q-S0-24). `langc check --json` gives each with a fix hint.
@@ -853,6 +1336,17 @@ with the two law fixtures `retain-key-committee-wrong.lang` and
 not change. One run takes about 7 minutes (415 s). With `RAMPART_TN` set,
 the pins row gives `pins: 40 SAME, 0 CHANGED`.
 
+S8 gate counts (serial run, clean build, `RAMPART_TN` unset).
+Check refusals 222 (S7: 222): S8 adds no refusal row. Evals 1932
+(1625): 307 new rows in `test/eval/expect.txt`. The new eval files are
+`hold.lang`, `frame.lang`, `class.lang`, `sync.lang`, `amp.lang`,
+`reserve.lang` and `bound.lang` in `test/eval`. The law row gives
+`law files: 3 checked` (S7: 2): the new file `test/law/admit.lang` (133
+defs) has the laws D1, D2 and D3 of section 6. The other counts do not
+change (`spine evals: 10 checked`, 32 pin tests). One run takes about 7
+minutes (398 s). With `RAMPART_TN` set, the pins row gives
+`pins: 40 SAME, 0 CHANGED`.
+
 ## 11. Port sources
 
 | Source | What |
@@ -881,14 +1375,15 @@ layer. Six siblings name Telcoin Network for another reason:
 | Id | Example | Laws |
 |---|---|---|
 | E1 | `oom-bound`: queues, caches, pending maps, peer tables and kad records stay under a `Params` cap | O1 |
-| E2 | `dos-amplify`: honest work is at most `a * attacker bytes + b` | D1 |
-| E3 | `reserved-slots`: committee peers keep `k` slots or permits under a flood | D2, D3 |
+| E2 | `dos-amplify`: honest work (serve units) is at most `a * attacker bytes + b` (law D1 has the exact form `frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes`, section 6) | D1, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/amp.lang`) |
+| E3 | `reserved-slots`: committee peers keep `k` slots or permits under a flood | D2, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/reserve.lang`) |
 | E4 | `privesc-role`: no event at role `r` changes state above `r` | P1 |
 | E5 | `arbitrage-cycle`: no attacker cycle gains score, permits, slots or retention priority | A1, DONE in S7 (`test/law/guard.lang`) |
 | E6 | `gossip-lead`: a bound on the lead to a batch or a certificate | A2 |
 | E7 | `eclipse`: the attacker cannot fill all peer slots | E1, DONE in S7 (`test/law/guard.lang`) |
 | E8 | `ban-evasion`: a fresh PeerId after a ban gets the budget of a new peer | E2 |
 | E9 | `stale-record`: a stale or replayed record is a `reject` | E3 |
+| E10 | `bounded-response`: an admitted request of an honest committee peer ends within `t` events | D3, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/bound.lang`) |
 
 ## 13. Base draft (R2, Q-S0-15)
 
@@ -940,6 +1435,66 @@ telcoin-network at `6167184c0`. S5 wrote the hash of each span to
 | 39 | `FUTURE_SKEW` | const | crates/network-libp2p/src/freshness.rs:13-13 | E9 | 300 s |
 | 40 | `RecordExchange::allow_request` | method | crates/network-libp2p/src/record_exchange.rs:59-63 | E1, E9 | pending and interval caps |
 
+Part note (S8, Q-S8-2 (a)). The part "admission" is the rows 20, 21
+and 35. Row 21 has the model defs `HoldBudget`, `HoldUse`, `holdLeak`,
+`holdLeaseFlag` and `holdDrop` (S8 U2) and the laws of
+`test/law/admit.lang`.
+
+Part note (S8 U3). The part "sync frame" is the rows 29 and 30. Row 29
+gives the work to `decode_message`
+(crates/network-libp2p/src/codec.rs:32-101), which has each length
+check; that span has no row and no pin. The model defs are
+`FrameHead`, `frameBodyCap`, `frameRawFlag`, `frameBodyFlag`,
+`frameReadBytes` and `frameServeUnits` (S8 U3), with the laws of
+`test/law/admit.lang`.
+
+S8 U4 part note (rows 22 and 23). The part "service class" is the
+class key of row 22: the type `ServiceClass`
+(crates/network-libp2p/src/service_class.rs:15, 6 values, no row and
+no pin). The class capacity is config (`ServeBudget`,
+crates/config/src/network_budget.rs:140; the default 0 = no limit,
+and then no per-peer cap). It is a carrier field and has no row
+(ruling Q-S8-11 (a)). The release (`Drop`, serve_permits.rs:290-303)
+has no row; the model has it as `classRelease`. Row 22 has no
+committee reserve, so law D2 does not cover it (Q-S8-10 (a)). The
+laws are in `test/law/admit.lang`.
+
+S8 U5 part note (rows 24 to 26). The class type `SyncClass`
+(crates/consensus/primary/src/network/mod.rs:545-552) has no row and
+no pin (ruling Q-S8-12 (a)). These constants of the row 24 path have
+no row and no pin, and the model has them as arguments (rulings
+Q-S8-12 (a) and Q-S8-14 (a)): the opening pool 8 and 1 (mod.rs:98,
+:109), the slot caps 2 and 1 (:153, :283), the read bounds 5 s and
+1 s (:201, :210), the class budgets (:226, :251, :265, :275) and the
+opening budget (:299, :305). The opening set is taken before the span
+of row 24 (mod.rs:1009-1028, no row). The stall charge is the hold
+charge of row 21 with the cut at the class bound and the count of
+Mild reports (ruling Q-S8-13 (a)). The laws are in
+`test/law/admit.lang`.
+
+S8 U6 part note (law D1; rows 21, 22, 23, 29, 30). U6 adds no row
+and no pin. The unit cap 3 of one request has no pin: it is the
+count of the unit kinds of ruling Q-S8-4 (a) (ruling Q-S8-18 (a)).
+The head of a request frame is 8 bytes (`frameHeadBytes`, row 29).
+Row 35 (`budgetAcquire`) is in the U6 list of the S8 design, and it
+is not a part of D1 (ruling Q-S8-18 (a)). The laws are in
+`test/law/admit.lang`.
+
+S8 U7 part note (law D2; rows 20 and 26). U7 adds no row, no pin
+and no `Params` field (ruling Q-S8-19 (a)). Row 22 has no reserve
+(ruling Q-S8-10 (a)). The run of public requests is a list of keys
+of the family `BlsKeys` (ruling Q-S8-20 (b)). The eval rows of E3
+`reserved-slots` are in `test/eval/reserve.lang`. The laws are in
+`test/law/admit.lang`.
+
+S8 U8 part note (law D3; rows 24, 26 and 27). U8 adds no row, no
+pin and no `Params` field. `t` is the def `syncResponseBound p`
+(ruling Q-S8-22 (a)); it reads `stepWindowOf p` (field 19) and
+`batchDigestsOf p` (field 9, row 27). The steps of a path are a
+list of the family `GapSteps` in `domain/domain.lang` (ruling
+Q-S8-26 (a)). The eval rows of E10 `bounded-response` are in
+`test/eval/bound.lang`. The laws are in `test/law/admit.lang`.
+
 Coverage notes. E6 has the fewest rows (4). The gossip heartbeat is an
 inline literal at `gossip_config.rs:215`, and no mesh constant is inside
 the three paths (OI-11). The ban duration and the excess-peer
@@ -962,10 +1517,10 @@ span is 94 lines (row 24).
 | S5 | Span pins: `pins/spans.tsv`, `langc pins verify`, `langc pins bump`, the gate row (Q-S0-16) | DONE |
 | S6 | Base carriers, `Params` and cited constants; confirm the section 13 spans (Q-S0-4, Q-S0-15) | DONE |
 | S7 | Peers: score, penalty, bans, the peer table; laws A1, E1, E2, P1 | DONE |
-| S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | |
+| S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | DONE |
 | S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | |
 | S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | |
-| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20) | |
+| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)) | |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -1026,6 +1581,13 @@ span is 94 lines (row 24).
   S8 reads them from the cited capacities (reserved slots, queue capacities,
   permits) and puts them in `Params`. If the span gives no bound, it is a
   question for S8.
+  S8 (Q-S8-6 (a)): `w` is a `Params` field with the premise `w > 0`.
+  `t` is a def over `w` and the cited capacities. The S8 build writes
+  the def.
+  CLOSED (S8, Q-S8-22 (a)): `t` is the def `syncResponseBound p` in
+  `domain/domain.lang`: `w` times `syncPathSteps p` (3 fixed steps
+  plus `batchDigestsOf p`), saturating. Law D3 proves the bound for
+  this `t`.
 - OI-14 The kernel family `Word` is `SwapWord` in the ported kernel. The
   name `Word` is free for the domain words.
 - OI-15 CLOSED (S6, Q-S6-2 (a)). Kept: each def has a gate row.
@@ -1092,10 +1654,14 @@ span is 94 lines (row 24).
   S10. S9 decides.
 - OI-25 The rows 24 to 26 (`crates/consensus/primary/src/network/mod.rs`)
   belong to S8 or S10. S8 decides.
+  CLOSED (S8, Q-S8-1 (a)): S8 owns the rows 24 to 26.
 - OI-26 The S8 parts "admission" and "service class" and the S9 part
   "retention" have no section 13 row, but design sec 1 lists `admission/`
   and `retention.rs`. S8 and S9 add the rows (a pin bump) or give the
   reason that they do not.
+  S8 (Q-S8-2 (a)): no new row. "admission" is the rows 20, 21 and 35.
+  "service class" is the class key of row 22. The S9 part "retention"
+  stays open.
 - OI-27 Row 32 is the sum of two constants: `GOSSIP_FRAME_BOUND` (16387)
   and `GOSSIP_READ_CHUNK` (8192). S10 decides if `GOSSIP_READ_CHUNK` gets
   its own row.
@@ -1103,12 +1669,18 @@ span is 94 lines (row 24).
   has no mesh constant (OI-11). S10.
 - OI-29 Design sec 4 gives one example program for each class, but E3
   serves both D2 and D3. S8 decides.
+  CLOSED (S8, Q-S8-8 (a)): E3 serves law D2 only. S8 adds a new example
+  program for law D3.
 - OI-30 The S7 laws use rows of the S8 and S10 themes (16, 17, 19, 20,
   21, 34, 35). S7 states which slice owns each of these rows.
+  S8 (Q-S8-3 (a)): S8 owns the rows 20, 21 and 35 and uses the S7 defs
+  with no change. The rows 16, 17, 19 and 34 stay open for S10.
 - OI-31 For S8: `HoldBudget` (row 21) works in nanoseconds. Its `leak` fn
   (`crates/network-libp2p/src/sync/admission.rs:257-259`) divides whole
   nanoseconds. The law of row 21 needs a premise on `ticksPerSecond` that
   makes each of its durations a whole count of ticks.
+  CLOSED (S8, Q-S8-7 (a)): the law of row 21 has the premise that each
+  budget duration is a whole count of ticks at `ticksPerSecond`.
 - OI-32 For S7: no section 13 span names `Multiaddr`. Its cite is
   `crates/network-libp2p/src/peers/all_peers.rs:250`, the first use after
   the import in the file of row 7. S7 confirms that E1 and E2 need

@@ -13,7 +13,7 @@
 -- 0 Unknown, 1 Connected, 2 Dialing, 30 and 31 Disconnecting (31 has the
 -- banned flag), 4 Disconnected, 5 Banned. The tick is 7.
 def pruneScore : Option ScoreParams := scoreParamsDefault 1 1000000
-def pruneBase : Option Params := paramsAt 1 1800 600
+def pruneBase : Option Params := paramsAt 1 1800 600 4 1 1
 def limitsAt : Nat -> Nat -> SlotLimits := fun (target : Nat) (cap : Nat) => slotLimitsOf target 8 8 cap 2 100 100
 def prunePeer : Signed -> Flag -> ConnStatus -> Peer :=
   fun (m : Signed) (rt : Flag) (st : ConnStatus) => peerOf (scoreOf m m 0) histLoadOnly st ipNil rt

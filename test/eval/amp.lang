@@ -1,0 +1,26 @@
+-- S8 unit U6 eval defs: law D1 (amplification) at small values.
+-- The flag: 8 * work <= 8 * b + 3 * bytes (frameHeadBytes = 8,
+-- ampUnitCap = 3).
+def ampFlagAt : (b : Nat) -> (w : Nat) -> (n : Nat) -> Flag :=
+  fun (b : Nat) (w : Nat) (n : Nat) => ampFlag b (ampLedgerOf w n)
+def ampStepFlagAt : (w : Nat) -> (n : Nat) -> Flag := fun (w : Nat) (n : Nat) => ampStepFlag w n
+def ampStepAt : (b : Nat) -> (w0 : Nat) -> (n0 : Nat) -> (w : Nat) -> (n : Nat) -> Flag :=
+  fun (b : Nat) (w0 : Nat) (n0 : Nat) (w : Nat) (n : Nat) => ampFlag b (ampStep (ampLedgerOf w0 n0) w n)
+def ampJoinAt : (b : Nat) -> (b2 : Nat) -> (w : Nat) -> (n : Nat) -> (w2 : Nat) -> (n2 : Nat) -> Flag :=
+  fun (b : Nat) (b2 : Nat) (w : Nat) (n : Nat) (w2 : Nat) (n2 : Nat) =>
+    ampFlag (natAddSat b b2) (ampJoin (ampLedgerOf w n) (ampLedgerOf w2 n2))
+def ampUnitsAt : (ua : Nat) -> (ub : Nat) -> (uc : Nat) -> Nat :=
+  fun (ua : Nat) (ub : Nat) (uc : Nat) => ampRequestUnits ua ub uc
+def ampWorkAfter : (w0 : Nat) -> (w : Nat) -> Nat :=
+  fun (w0 : Nat) (w : Nat) => ampWorkOf (ampStep (ampLedgerOf w0 0) w 0)
+def ampBoundAt : (b : Nat) -> (n : Nat) -> Nat := fun (b : Nat) (n : Nat) => ampBound b n
+-- One request with the Rust values: an opening lease, a vote permit and
+-- a frame with a body of 16 bytes, of which sent bytes arrived.
+def ampRequestAt : (sent : Nat) -> Nat :=
+  fun (sent : Nat) =>
+    ampRequestUnits (holdLeaseUnits (holdBudgetOf 1 10 300) holdUseNone 0)
+      (classServeUnits maxPermitsPerPeer (classPermitsOf classVote 3) classUseNone)
+      (frameServeUnits maxSyncRequestFrameSize (frameHeadOf 16 16) sent flagYes)
+def ampWireAt : (n : Nat) -> Nat := fun (n : Nat) => frameWireBytes (frameHeadOf n n)
+def ampBaseBase : Option Nat := map (fun (p : Params) => ampBase p) (paramsAt 1 1800 600 4 1 1)
+def ampUnitCapIs : Nat := ampUnitCap

@@ -1,0 +1,46 @@
+-- Eval rows for the hold budget (S8 U2, section 13 row 21;
+-- test/eval/expect.txt). A kit file. An entry with no argument prints its
+-- value. holdOpen is the budget of the opening read at 1 tick for each
+-- second: hold 1, budget 10, window 300 (PUBLIC_SYNC_REQUEST_READ_TIMEOUT,
+-- PUBLIC_OPENING_HOLD_BUDGET and PUBLIC_OPENING_HOLD_WINDOW in
+-- crates/consensus/primary/src/network/mod.rs). holdServe is a serve
+-- budget: hold 60, budget 60, window 300 (PUBLIC_SYNC_SERVE_TIMEOUT and
+-- its window). An entry of a key is given as its charge (used) and its
+-- tick (t0).
+def holdOpen : HoldBudget := holdBudgetOf 1 10 300
+def holdServe : HoldBudget := holdBudgetOf 60 60 300
+def holdLeakAt : (e : Nat) -> Nat := fun (e : Nat) => holdLeak holdOpen e
+def holdLeakNoWindowAt : (e : Nat) -> Nat := fun (e : Nat) => holdLeak (holdBudgetOf 1 10 0) e
+def holdLeftAt : (used : Nat) -> (t0 : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t0 : Nat) (t : Nat) => holdLeft holdOpen (holdUseOf used t0) t
+def holdRemainingAt : (used : Nat) -> (t0 : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t0 : Nat) (t : Nat) => holdRemaining holdOpen (holdUseOf used t0) t
+def holdLeaseAt : (used : Nat) -> (t0 : Nat) -> (t : Nat) -> Flag :=
+  fun (used : Nat) (t0 : Nat) (t : Nat) => holdLeaseFlag holdOpen (holdUseOf used t0) t
+def holdUnitsAt : (used : Nat) -> (t0 : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t0 : Nat) (t : Nat) => holdLeaseUnits holdOpen (holdUseOf used t0) t
+def holdFreshLease : Flag := holdLeaseFlag holdOpen holdUseNone 0
+def holdServeLeaseAt : (used : Nat) -> (t0 : Nat) -> (t : Nat) -> Flag :=
+  fun (used : Nat) (t0 : Nat) (t : Nat) => holdLeaseFlag holdServe (holdUseOf used t0) t
+-- The drop of a lease that started at the tick since. holdDropAt is the
+-- charge of the new entry and holdDropTickAt is its tick.
+-- holdLeaseAfterDropAt is the lease step at the tick t2 on the new entry.
+def holdDropAt : (used : Nat) -> (t0 : Nat) -> (since : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t0 : Nat) (since : Nat) (t : Nat) => huUsedOf (holdDrop holdOpen (holdUseOf used t0) since t)
+def holdDropTickAt : (used : Nat) -> (t0 : Nat) -> (since : Nat) -> (t : Nat) -> Nat :=
+  fun (used : Nat) (t0 : Nat) (since : Nat) (t : Nat) => huAtOf (holdDrop holdOpen (holdUseOf used t0) since t)
+def holdLeaseAfterDropAt : (used : Nat) -> (t0 : Nat) -> (since : Nat) -> (t : Nat) -> (t2 : Nat) -> Flag :=
+  fun (used : Nat) (t0 : Nat) (since : Nat) (t : Nat) (t2 : Nat) => holdLeaseFlag holdOpen (holdDrop holdOpen (holdUseOf used t0) since t) t2
+-- The builder and the whole-tick flag at the tick rate rate, with the base
+-- durations and the base n, f, w of test/eval/base.lang. The three
+-- holdBudget entries give the fields of the budget one at a time.
+def holdBudgetBase : (rate : Nat) -> (hs : Nat) -> (gs : Nat) -> (ws : Nat) -> Option HoldBudget :=
+  fun (rate : Nat) (hs : Nat) (gs : Nat) (ws : Nat) => bind (paramsAt rate 1800 600 4 1 1) (fun (p : Params) => holdBudgetAt p hs gs ws)
+def holdBudgetHoldAt : (rate : Nat) -> (hs : Nat) -> (gs : Nat) -> (ws : Nat) -> Option Nat :=
+  fun (rate : Nat) (hs : Nat) (gs : Nat) (ws : Nat) => map (fun (b : HoldBudget) => hbHoldOf b) (holdBudgetBase rate hs gs ws)
+def holdBudgetBudgetAt : (rate : Nat) -> (hs : Nat) -> (gs : Nat) -> (ws : Nat) -> Option Nat :=
+  fun (rate : Nat) (hs : Nat) (gs : Nat) (ws : Nat) => map (fun (b : HoldBudget) => hbBudgetOf b) (holdBudgetBase rate hs gs ws)
+def holdBudgetWindowAt : (rate : Nat) -> (hs : Nat) -> (gs : Nat) -> (ws : Nat) -> Option Nat :=
+  fun (rate : Nat) (hs : Nat) (gs : Nat) (ws : Nat) => map (fun (b : HoldBudget) => hbWindowOf b) (holdBudgetBase rate hs gs ws)
+def wholeTicksAt : (rate : Nat) -> (nanos : Nat) -> (ticks : Nat) -> Option Flag :=
+  fun (rate : Nat) (nanos : Nat) (ticks : Nat) => map (fun (p : Params) => wholeTicksFlag p nanos ticks) (paramsAt rate 1800 600 4 1 1)
