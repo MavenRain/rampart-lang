@@ -1487,3 +1487,132 @@ def netSeesLeadPathUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetN
       (ms : NetNatMulSatStep) (mr : NetNatMulSatMonoRight) =>
     gossipLawPathLead tr am ar zl ms mr netCaseParams netSeesLeadWindow 10 10 netSeesLeadDelivWithin
       (fun (i : Nat) => 2) (fun (i : Nat) => refl) netCasePath netSeesLeadPathWithin
+
+-- Part 5 (S11a U4, Q-S11-1 (a) to Q-S11-4 (a), Deviation D3):
+-- initial and trace laws for the five S10 bounded queues and caches (O1),
+-- the decode ledger (D1; decodeLawNone at line 686 is reused directly), and
+-- the gossip path lead bound (A2).
+-- Zero-shift: lines 1..1489 do not change.
+
+-- Initial cap laws (O1).
+def cmdLawInitCap : (zl : NetNatZeroLe) -> (l : NetLimits) -> CmdWithinCap l cqNil :=
+  fun (zl : NetNatZeroLe) (l : NetLimits) => zl (nlCommandChannelCapOf l)
+def evLawInitCap : (zl : NetNatZeroLe) -> (cap : Nat) -> EpochVotesWithinCap cap evNil :=
+  fun (zl : NetNatZeroLe) (cap : Nat) => zl cap
+def certLawInitCap : (zl : NetNatZeroLe) -> (p : Params) -> CertTalliesWithinCap (certTallyCap p) ctNil :=
+  fun (zl : NetNatZeroLe) (p : Params) => zl (certTallyCap p)
+def rejectedLawInitCap : (zl : NetNatZeroLe) -> (cap : Nat) -> RejectedWithinCap cap rbNil :=
+  fun (zl : NetNatZeroLe) (cap : Nat) => zl cap
+def prefetchLawInitCap : (zl : NetNatZeroLe) -> (cap : Nat) -> PrefetchWithinCap cap pfNil :=
+  fun (zl : NetNatZeroLe) (cap : Nat) => zl cap
+
+-- Trace cap laws for CmdQueue, EpochVotes, CertTallies, RejectedBatches and
+-- PrefetchPool (O1).
+def cmdLawStepCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) -> (ao : NetNatLeAddOne) ->
+    (l : NetLimits) -> (q : CmdQueue) -> (e : CmdEvent) ->
+    CmdWithinCap l q -> CmdWithinCap l (first (cmdMealy l q e)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne)
+      (l : NetLimits) (q : CmdQueue) (e : CmdEvent) (hc : CmdWithinCap l q) =>
+    elim (fun (ev : CmdEvent) => CmdWithinCap l (first (cmdMealy l q ev)))
+      (fun (x : Nat) => cmdLawSendCap fe lt l x q hc)
+      (fun (u : Unit) => cmdLawPopCap tr ao l q hc) e
+def cmdLawTraceCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) -> (ao : NetNatLeAddOne) ->
+    (l : NetLimits) -> (q0 : CmdQueue) -> CmdWithinCap l q0 -> (n : Size) -> (es : Stream CmdEvent) ->
+    CmdWithinCap l (mealyAfter CmdQueue CmdEvent (Option CmdSendVerdict) (cmdMealy l) q0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (l : NetLimits) =>
+    mealyInv CmdQueue CmdEvent (Option CmdSendVerdict) (cmdMealy l) (fun (q : CmdQueue) => CmdWithinCap l q)
+      (fun (q : CmdQueue) (e : CmdEvent) => cmdLawStepCap fe tr lt ao l q e)
+def evLawTraceCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (cap : Nat) -> CapPositive cap ->
+    (xs0 : EpochVotes) -> EpochVotesWithinCap cap xs0 -> (n : Size) -> (es : Stream EpochVoteKey) ->
+    EpochVotesWithinCap cap (mealyAfter EpochVotes EpochVoteKey Unit (epochVotesMealy cap) xs0 n es) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (cap : Nat) (hp : CapPositive cap) =>
+    mealyInv EpochVotes EpochVoteKey Unit (epochVotesMealy cap) (fun (xs : EpochVotes) => EpochVotesWithinCap cap xs)
+      (fun (xs : EpochVotes) (k : EpochVoteKey) => evLawRecordCap fe lt cap k xs hp)
+def evLawTraceMaxCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (xs0 : EpochVotes) ->
+    EpochVotesWithinCap maxEpochVotes xs0 -> (n : Size) -> (es : Stream EpochVoteKey) ->
+    EpochVotesWithinCap maxEpochVotes (mealyAfter EpochVotes EpochVoteKey Unit (epochVotesMealy maxEpochVotes) xs0 n es) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => evLawTraceCap fe lt maxEpochVotes refl
+def certLawTraceCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (p : Params) -> (xs0 : CertTallies) -> CertTalliesWithinCap (certTallyCap p) xs0 ->
+    (n : Size) -> (es : Stream CertTallyEvent) ->
+    CertTalliesWithinCap (certTallyCap p) (mealyAfter CertTallies CertTallyEvent CertTallyVerdict (certTallyMealy p) xs0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (p : Params) =>
+    mealyInv CertTallies CertTallyEvent CertTallyVerdict (certTallyMealy p)
+      (fun (xs : CertTallies) => CertTalliesWithinCap (certTallyCap p) xs)
+      (fun (xs : CertTallies) (e : CertTallyEvent) =>
+        certLawStepCap fe tr ls lt ao p (first e) (first (second e)) (second (second e)) xs)
+def rejectedLawTraceCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (cap : Nat) -> (xs0 : RejectedBatches) -> RejectedWithinCap cap xs0 -> (n : Size) -> (es : Stream RejectedEvent) ->
+    RejectedWithinCap cap (mealyAfter RejectedBatches RejectedEvent Unit (rejectedMealy cap) xs0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (cap : Nat) =>
+    mealyInv RejectedBatches RejectedEvent Unit (rejectedMealy cap)
+      (fun (xs : RejectedBatches) => RejectedWithinCap cap xs)
+      (fun (xs : RejectedBatches) (e : RejectedEvent) => rejectedLawRecordCap fe tr am ao cap (first e) (second e) xs)
+def rejectedLawTraceMaxCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (xs0 : RejectedBatches) -> RejectedWithinCap rejectedBatchDigestsCapacity xs0 ->
+    (n : Size) -> (es : Stream RejectedEvent) ->
+    RejectedWithinCap rejectedBatchDigestsCapacity
+      (mealyAfter RejectedBatches RejectedEvent Unit (rejectedMealy rejectedBatchDigestsCapacity) xs0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) =>
+    rejectedLawTraceCap fe tr am ao rejectedBatchDigestsCapacity
+def prefetchLawStepCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (cap : Nat) -> (xs : PrefetchPool) -> (e : PrefetchEvent) ->
+    PrefetchWithinCap cap xs -> PrefetchWithinCap cap (first (prefetchMealy cap xs e)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne)
+      (cap : Nat) (xs : PrefetchPool) (e : PrefetchEvent) (hc : PrefetchWithinCap cap xs) =>
+    elim (fun (ev : PrefetchEvent) => PrefetchWithinCap cap (first (prefetchMealy cap xs ev)))
+      (fun (d : Digest) => prefetchLawAdmitCap fe lt cap d xs hc)
+      (fun (d : Digest) => prefetchLawReleaseCap fe tr am ao cap d xs hc) e
+def prefetchLawTraceCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (cap : Nat) -> (xs0 : PrefetchPool) -> PrefetchWithinCap cap xs0 ->
+    (n : Size) -> (es : Stream PrefetchEvent) ->
+    PrefetchWithinCap cap (mealyAfter PrefetchPool PrefetchEvent (Option PrefetchVerdict) (prefetchMealy cap) xs0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (cap : Nat) =>
+    mealyInv PrefetchPool PrefetchEvent (Option PrefetchVerdict) (prefetchMealy cap)
+      (fun (xs : PrefetchPool) => PrefetchWithinCap cap xs)
+      (fun (xs : PrefetchPool) (e : PrefetchEvent) => prefetchLawStepCap fe tr am lt ao cap xs e)
+def prefetchLawTraceMaxCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (xs0 : PrefetchPool) -> PrefetchWithinCap maxConcurrentGossipPrefetches xs0 ->
+    (n : Size) -> (es : Stream PrefetchEvent) ->
+    PrefetchWithinCap maxConcurrentGossipPrefetches
+      (mealyAfter PrefetchPool PrefetchEvent (Option PrefetchVerdict) (prefetchMealy maxConcurrentGossipPrefetches) xs0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) =>
+    prefetchLawTraceCap fe tr am lt ao maxConcurrentGossipPrefetches
+
+-- Trace bound laws for DecodeLedger (D1) and gossip lead (A2).
+def decodeLawTraceBound : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) -> (limit : Nat) -> (l0 : DecodeLedger) ->
+    DecodeWithinBound limit l0 -> (n : Size) -> (es : Stream DecodeEvent) ->
+    DecodeWithinBound limit (mealyAfter DecodeLedger DecodeEvent Unit (decodeMealy limit) l0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge) (limit : Nat) =>
+    mealyInv DecodeLedger DecodeEvent Unit (decodeMealy limit)
+      (fun (l : DecodeLedger) => DecodeWithinBound limit l)
+      (fun (l : DecodeLedger) (e : DecodeEvent) =>
+        decodeLawFrameStep fe tr am ar ls zl al mr mc sp mg limit l (first e) (first (second e)) (second (second e)))
+def decodeLawTraceBoundRpc : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) -> (nl : NetLimits) -> (l0 : DecodeLedger) ->
+    DecodeWithinBound (nlMaxRpcMessageSizeOf nl) l0 -> (n : Size) -> (es : Stream DecodeEvent) ->
+    DecodeWithinBound (nlMaxRpcMessageSizeOf nl)
+      (mealyAfter DecodeLedger DecodeEvent Unit (decodeMealy (nlMaxRpcMessageSizeOf nl)) l0 n es) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge) (nl : NetLimits) =>
+    decodeLawTraceBound fe tr am ar ls zl al mr mc sp mg (nlMaxRpcMessageSizeOf nl)
+def gossipLawTracePathLead : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (zl : NetNatZeroLe) -> (ms : NetNatMulSatStep) -> (mr : NetNatMulSatMonoRight) ->
+    (p : Params) -> StepWindowPositive p -> (g : Nat) -> (deliv : Nat) ->
+    GossipDeliveryWithin g deliv -> (stepGap : Nat -> Nat) -> NetGapsWithin (stepWindowOf p) stepGap ->
+    (n : Size) -> (es : Stream Nat) -> GossipPathWithin (traceGaps n es) ->
+    Path Flag (natLe (gossipPathLead deliv stepGap (traceGaps n es)) (gossipLeadBound p g)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (zl : NetNatZeroLe)
+      (ms : NetNatMulSatStep) (mr : NetNatMulSatMonoRight) (p : Params) (sw : StepWindowPositive p)
+      (g : Nat) (deliv : Nat) (hd : GossipDeliveryWithin g deliv) (stepGap : Nat -> Nat)
+      (hg : NetGapsWithin (stepWindowOf p) stepGap) (n : Size) (es : Stream Nat)
+      (hp : GossipPathWithin (traceGaps n es)) =>
+    gossipLawPathLead tr am ar zl ms mr p sw g deliv hd stepGap hg (traceGaps n es) hp

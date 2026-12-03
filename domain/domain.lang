@@ -3516,3 +3516,111 @@ def GossipDeliveryWithin : (g : Nat) -> (deliv : Nat) -> Type 0 :=
   fun (g : Nat) (deliv : Nat) => Path Flag (natLe deliv g) flagYes
 def GossipPathWithin : (ss : GapSteps) -> Type 0 :=
   fun (ss : GapSteps) => Path Flag (natLe (gapCount ss) gossipCheckSteps) flagYes
+
+-- S11a (U2, Q-S11-1 (a) to Q-S11-4 (a), UN-1 (a), UN-2 (a), UN-6 (a)):
+-- shared defs of the trace and initial laws, with no kernel change. The
+-- premises stay arguments (def-level premise form, Q-S10-6 (a)).
+-- Zero-shift: lines 1..3518 do not change.
+
+-- DomNatZeroLe: the zero-le premise of the domain (UN-2 (a)). S11b
+-- replaces it, admit.lang NatZeroLe, net.lang NetNatZeroLe and guard.lang
+-- NatLeZero with one proved lemma (Q-S11-8 (a)).
+def DomNatZeroLe : Type 0 := (n : Nat) -> Path Flag (natLe 0 n) flagYes
+-- StreamAll E Q n xs: Q holds at each of the first n events of xs
+-- (UN-1 (a)). The elim on Size gives Unit at sz0 and a pair of the head
+-- premise and the premise of the tail at szS k.
+def StreamAll : (E : Type 0) -> (Q : E -> Type 0) -> Size -> Stream E -> Type 0 :=
+  fun (E : Type 0) (Q : E -> Type 0) (n : Size) =>
+    elim (fun (k : Size) => Stream E -> Type 0) (fun (xs : Stream E) => Unit)
+      (fun (k : Size) (ih : Stream E -> Type 0) => fun (xs : Stream E) => Prod (Q (sHead E xs)) (ih (sTail E xs))) n
+-- The invariant principle with an event premise (UN-1 (a)): when the step
+-- keeps P at each event that satisfies Q, P holds after the first n events
+-- of a trace whose first n events satisfy Q. mealyInvAllFrom is the
+-- induction on Size (the motive of mealyInvFrom with the StreamAll
+-- argument). mealyInvAll puts the start state first, as mealyInv does.
+def mealyInvAllFrom : (S : Type 0) -> (E : Type 0) -> (O : Type 0) -> (step : Mealy S E O) -> (P : S -> Type 0) -> (Q : E -> Type 0) ->
+    ((s : S) -> (e : E) -> Q e -> P s -> P (first (step s e))) ->
+    (n : Size) -> (s : S) -> (xs : Stream E) -> StreamAll E Q n xs -> P s -> P (mealyFrom S E O step n s xs) :=
+  fun (S : Type 0) (E : Type 0) (O : Type 0) (step : Mealy S E O) (P : S -> Type 0) (Q : E -> Type 0)
+      (keep : (s : S) -> (e : E) -> Q e -> P s -> P (first (step s e))) (n : Size) =>
+    elim (fun (k : Size) => (s : S) -> (xs : Stream E) -> StreamAll E Q k xs -> P s -> P (mealyFrom S E O step k s xs))
+      (fun (s : S) (xs : Stream E) (q : StreamAll E Q sz0 xs) (h : P s) => h)
+      (fun (k : Size) (ih : (s : S) -> (xs : Stream E) -> StreamAll E Q k xs -> P s -> P (mealyFrom S E O step k s xs)) =>
+        fun (s : S) (xs : Stream E) (q : StreamAll E Q (szS k) xs) (h : P s) =>
+          ih (first (step s (sHead E xs))) (sTail E xs) (second q) (keep s (sHead E xs) (first q) h)) n
+def mealyInvAll : (S : Type 0) -> (E : Type 0) -> (O : Type 0) -> (step : Mealy S E O) -> (P : S -> Type 0) -> (Q : E -> Type 0) ->
+    ((s : S) -> (e : E) -> Q e -> P s -> P (first (step s e))) ->
+    (s0 : S) -> P s0 -> (n : Size) -> (es : Stream E) -> StreamAll E Q n es -> P (mealyAfter S E O step s0 n es) :=
+  fun (S : Type 0) (E : Type 0) (O : Type 0) (step : Mealy S E O) (P : S -> Type 0) (Q : E -> Type 0)
+      (keep : (s : S) -> (e : E) -> Q e -> P s -> P (first (step s e)))
+      (s0 : S) (h0 : P s0) (n : Size) (es : Stream E) (qs : StreamAll E Q n es) =>
+    mealyInvAllFrom S E O step P Q keep n s0 es qs h0
+-- traceGaps n es: the first n step gaps of a trace as GapSteps (line 2880),
+-- the input of the D3 and A2 trace laws (Deviation D3: no StreamAll).
+def traceGaps : Size -> Stream Nat -> GapSteps :=
+  fun (n : Size) =>
+    elim (fun (k : Size) => Stream Nat -> GapSteps) (fun (es : Stream Nat) => gapNil)
+      (fun (k : Size) (ih : Stream Nat -> GapSteps) => fun (es : Stream Nat) => gapCons (sHead Nat es) (ih (sTail Nat es))) n
+
+-- Carrier adapters: one Mealy step for each S8 to S10 carrier step law.
+-- An event type packs the step arguments; a pair helper turns the output
+-- record into the next state and the output.
+-- KadStore (lines 3018 and 3038): inl is a local put, inr is a remote accept.
+def KadEvent : Type 0 := Sum (Prod KadRecord RecordStamp) (Prod Nat (Prod RecordStamp KadRecord))
+def kadOutPair : KadPut -> Prod KadStore KadVerdict := fun (o : KadPut) => pair (kpStoreOf o) (kpVerdictOf o)
+def kadMealy : Params -> RecordLimits -> RecordRetention -> RecordKey -> Mealy KadStore KadEvent KadVerdict :=
+  fun (p : Params) (l : RecordLimits) (r : RecordRetention) (k : RecordKey) (s : KadStore) (e : KadEvent) =>
+    either (fun (a : Prod KadRecord RecordStamp) => kadOutPair (kadPut p l r k (first a) (second a) s))
+      (fun (b : Prod Nat (Prod RecordStamp KadRecord)) => kadOutPair (kadAccept p l r k (first b) (first (second b)) (second (second b)) s)) e
+-- RecordExchange (line 3077): one request to a peer at a tick.
+def RxEvent : Type 0 := Prod Nat PeerId
+def rxMealy : RecordLimits -> Mealy RecordExchange RxEvent Unit :=
+  fun (l : RecordLimits) (x : RecordExchange) (e : RxEvent) => pair (rxRequest l (first e) (second e) x) unit
+-- TempBans (line 922): the single insert step (UN-6 (a)).
+def TempBanEvent : Type 0 := Prod PeerId Nat
+def tempBanOutPair : TempInsert -> Prod TempBans Evicted := fun (o : TempInsert) => pair (insertCacheOf o) (insertEvictedOf o)
+def tempBanMealy : Nat -> Mealy TempBans TempBanEvent Evicted :=
+  fun (cap : Nat) (xs : TempBans) (e : TempBanEvent) => tempBanOutPair (tempBanInsert cap (first e) (second e) xs)
+-- NetState peer exchange (line 1530).
+def exchangeMealy : NetConfig -> Mealy NetState Exchange Unit :=
+  fun (g : NetConfig) (s : NetState) (xs : Exchange) => pair (netExchange g xs s) unit
+-- CmdQueue (lines 3152 and 3158): inl is a send, inr is a pop.
+def CmdEvent : Type 0 := Sum Nat Unit
+def cmdOutPair : CmdSendOut -> Prod CmdQueue (Option CmdSendVerdict) := fun (o : CmdSendOut) => pair (csoQueueOf o) (some (csoVerdictOf o))
+def cmdMealy : NetLimits -> Mealy CmdQueue CmdEvent (Option CmdSendVerdict) :=
+  fun (l : NetLimits) (q : CmdQueue) (e : CmdEvent) =>
+    either (fun (x : Nat) => cmdOutPair (cmdQueueSend l x q)) (fun (u : Unit) => pair (cmdQueuePop q) none) e
+-- EpochVotes (line 3209).
+def epochVotesMealy : Nat -> Mealy EpochVotes EpochVoteKey Unit :=
+  fun (cap : Nat) (xs : EpochVotes) (k : EpochVoteKey) => pair (epochVotesRecord cap k xs) unit
+-- CertTallies (line 3294).
+def CertTallyEvent : Type 0 := Prod Digest (Prod Nat BlsPublicKey)
+def certOutPair : CertTallyOut -> Prod CertTallies CertTallyVerdict := fun (o : CertTallyOut) => pair (ctoTalliesOf o) (ctoVerdictOf o)
+def certTallyMealy : Params -> Mealy CertTallies CertTallyEvent CertTallyVerdict :=
+  fun (p : Params) (xs : CertTallies) (e : CertTallyEvent) =>
+    certOutPair (certTallyStep p (first e) (first (second e)) (second (second e)) xs)
+-- RejectedBatches (line 3328; faultBody reduces to rejectedPut, line 3323).
+def RejectedEvent : Type 0 := Prod Digest BatchFault
+def rejectedMealy : Nat -> Mealy RejectedBatches RejectedEvent Unit :=
+  fun (cap : Nat) (xs : RejectedBatches) (e : RejectedEvent) => pair (rejectedRecordFailure cap (first e) (second e) xs) unit
+-- PrefetchPool (lines 3346 and 3351): inl is an admit, inr is a release.
+def PrefetchEvent : Type 0 := Sum Digest Digest
+def prefetchOutPair : PrefetchOut -> Prod PrefetchPool (Option PrefetchVerdict) := fun (o : PrefetchOut) => pair (pfoPoolOf o) (some (pfoVerdictOf o))
+def prefetchMealy : Nat -> Mealy PrefetchPool PrefetchEvent (Option PrefetchVerdict) :=
+  fun (cap : Nat) (xs : PrefetchPool) (e : PrefetchEvent) =>
+    either (fun (d : Digest) => prefetchOutPair (prefetchAdmit cap d xs)) (fun (d : Digest) => pair (prefetchRelease d xs) none) e
+-- DecodeLedger (line 3403).
+def DecodeEvent : Type 0 := Prod FrameHead (Prod Nat Nat)
+def decodeMealy : Nat -> Mealy DecodeLedger DecodeEvent Unit :=
+  fun (limit : Nat) (l : DecodeLedger) (e : DecodeEvent) =>
+    pair (decodeFrameStep limit l (first e) (first (second e)) (second (second e))) unit
+-- AmpLedger (line 2847).
+def AmpEvent : Type 0 := Prod Nat Nat
+def ampMealy : Mealy AmpLedger AmpEvent Unit :=
+  fun (l : AmpLedger) (e : AmpEvent) => pair (ampStep l (first e) (second e)) unit
+-- NetState through netStep (line 1808): the roles, the tick and the input.
+def NetEvent : Type 0 := Prod Roles (Prod Nat NetInput)
+def netOutPair : NetOut -> Prod NetState NetReply := fun (o : NetOut) => pair (outNetOf o) (outReplyOf o)
+def netMealy : NetConfig -> Mealy NetState NetEvent NetReply :=
+  fun (g : NetConfig) (s : NetState) (e : NetEvent) =>
+    netOutPair (netStep g (first e) (first (second e)) (second (second e)) s)

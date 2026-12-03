@@ -834,3 +834,2428 @@ def guardPenaltyBannedUse : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeT
   fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) =>
     peerLawPenaltyBannedKey fe tr to sl guardParams128 guardForgetParams policyDefault penMedium
       (guardForgetPeer (sgnMinus 60) (connDisconnected 2)) (peerIdOf 6) guardBanAfterAll guardBanAll refl refl refl refl refl refl
+
+-- S11a (U6a, Q-S11-1 (a) to Q-S11-4 (a), UN-4 (a), Q-S11-10 (b)): E1 frame
+-- laws, netConnHook lifts, initial laws, disconnectedLawNetClosed, per-input
+-- concrete netStep laws (replacing the 4 13-way
+-- netStep laws), and the share-scoped Mealy adapter over inConnHook,
+-- inConnFree and inConnected (analogues of shareLawTraceLen/Cap/By;
+-- discoveryLawTraceCap has no adapter and is dropped under Q-S11-10 (b)).
+-- The premises stay arguments (def-level premise form, Q-S10-6 (a)).
+-- Zero-shift: lines 1..836 do not change.
+
+-- (i) The 14 passing non-13-way E1 defs (verbatim from s7).
+def guardFrameConnectedShare : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netConnected g r tick k d x s))) (netShareOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) =>
+    (fun (b : BanState) =>
+      fe (fun (c : Flag) => Path PublicShare
+          (netShareOf (outNetOf (flagIf c
+            (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s)
+              (replyConnect connectDropped))
+            (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk)))))
+          (netShareOf s))
+        refl refl
+        (limitDrop (cfgLimitsOf g) d (rolePrivileged k r) (apTableOf (bsPeersOf b))))
+      (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))
+        (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s)))
+
+def guardFrameConnHookDiscovery : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netConnHook g r c k s))) (netDiscoveryOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState) =>
+    fe (fun (a : Flag) => Path Discovery (netDiscoveryOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+        (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))))) (netDiscoveryOf s))
+      refl
+      (fe (fun (b : Flag) => Path Discovery (netDiscoveryOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s))))) (netDiscoveryOf s))
+        refl
+        (fe (fun (d : Flag) => Path Discovery (netDiscoveryOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))) (netDiscoveryOf s))
+          refl refl
+          (rolePrivileged k r))
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+
+def guardFrameConnectedDiscovery : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netConnected g r tick k d x s))) (netDiscoveryOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) =>
+    (fun (b : BanState) =>
+      fe (fun (c : Flag) => Path Discovery
+          (netDiscoveryOf (outNetOf (flagIf c
+            (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s)
+              (replyConnect connectDropped))
+            (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk)))))
+          (netDiscoveryOf s))
+        refl refl
+        (limitDrop (cfgLimitsOf g) d (rolePrivileged k r) (apTableOf (bsPeersOf b))))
+      (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))
+        (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s)))
+
+def guardFramePruneInstantNone : (fe : FlagElim) -> (g : ConnStatus -> Option Nat) ->
+    (r : Roles) -> (x : Nat) -> (xs : PeerTable) ->
+    Path Flag (guardInstantNone disconnectedInstant r xs) flagYes ->
+    Path Flag (guardInstantNone disconnectedInstant r (pruneKept g r x xs)) flagYes :=
+  fun (fe : FlagElim) (g : ConnStatus -> Option Nat) (r : Roles) (x : Nat) (xs : PeerTable) =>
+    (fun (tail : (a : Flag) -> (e : Flag) -> (st : ConnStatus) ->
+        Path Flag (option a (fun (n : Nat) => flagNo) (flagIf e instantNone (disconnectedInstant st))) flagYes ->
+        Path Flag a flagYes) =>
+      elim (fun (t0 : PeerTable) =>
+          Path Flag (guardInstantNone disconnectedInstant r t0) flagYes ->
+          Path Flag (guardInstantNone disconnectedInstant r
+            (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+              (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+                flagIf (pruneGoes g r x xs h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t0)) flagYes)
+        (fun (hp : Path Flag flagYes flagYes) => refl)
+        (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+            (ih : Path Flag (guardInstantNone disconnectedInstant r rest) flagYes ->
+              Path Flag (guardInstantNone disconnectedInstant r
+                (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+                  (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+                    flagIf (pruneGoes g r x xs h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest)) flagYes)
+            (hp : Path Flag (guardInstantNone disconnectedInstant r (ptCons h w rest)) flagYes) =>
+          (fun (ha : Path Flag (guardInstantNone disconnectedInstant r rest) flagYes) =>
+            (fun (rsub : PeerTable) (hc : Path Flag (guardInstantNone disconnectedInstant r rsub) flagYes) =>
+              fe (fun (b : Flag) =>
+                  Path Flag (guardInstantNone disconnectedInstant r (flagIf b rsub (ptCons h w rsub))) flagYes)
+                hc
+                (trans Flag
+                  (option (guardInstantNone disconnectedInstant r rsub) (fun (n : Nat) => flagNo)
+                    (pruneInstant disconnectedInstant r h w))
+                  (option (guardInstantNone disconnectedInstant r rest) (fun (n : Nat) => flagNo)
+                    (pruneInstant disconnectedInstant r h w))
+                  flagYes
+                  (cong (fun (u : Flag) => option u (fun (n : Nat) => flagNo) (pruneInstant disconnectedInstant r h w))
+                    (trans Flag (guardInstantNone disconnectedInstant r rsub) flagYes
+                      (guardInstantNone disconnectedInstant r rest) hc (sym ha)))
+                  hp)
+                (pruneGoes g r x xs h w rest))
+              (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+                (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+                  flagIf (pruneGoes g r x xs h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest)
+              (ih ha))
+            (tail (guardInstantNone disconnectedInstant r rest) (pruneExempt r h) (peerStatusOf w) hp))
+        xs)
+      (fun (a : Flag) (e : Flag) (st : ConnStatus) =>
+        fe (fun (d : Flag) =>
+            Path Flag (option a (fun (n : Nat) => flagNo) (flagIf d instantNone (disconnectedInstant st))) flagYes ->
+            Path Flag a flagYes)
+          (fun (hp : Path Flag a flagYes) => hp)
+          (elim (fun (s : ConnStatus) =>
+              Path Flag (option a (fun (n : Nat) => flagNo) (disconnectedInstant s)) flagYes ->
+              Path Flag a flagYes)
+            (fun (hp : Path Flag a flagYes) => hp)
+            (fun (hp : Path Flag a flagYes) => hp)
+            (fun (hp : Path Flag a flagYes) => hp)
+            (fun (fl : Flag) (hp : Path Flag a flagYes) => hp)
+            (fun (n : Nat) (hp : Path Flag flagNo flagYes) => fe (fun (u : Flag) => Path Flag u flagYes) refl hp a)
+            (fun (n : Nat) (hp : Path Flag a flagYes) => hp)
+            st)
+          e)
+
+def guardFrameApplyPeers : (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (act : PeerAction) -> (s : BanState) ->
+    Path AllPeers (bsPeersOf (applyAction cap tick k act s)) (bsPeersOf s) :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (act : PeerAction) (s : BanState) =>
+    elim (fun (t : PeerAction) => Path AllPeers (bsPeersOf (applyAction cap tick k t s)) (bsPeersOf s))
+      refl (fun (ips : IpList) => refl) refl refl (fun (ips : IpList) => refl) act
+
+def guardFrameBanOnlyPeers : (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (o : StepOut) -> (s : BanState) ->
+    Path AllPeers (bsPeersOf (banOnlyApply cap tick k o s)) (stepPeersOf o) :=
+  fun (cap : Nat) (tick : Nat) (k : PeerId) (o : StepOut) (s : BanState) =>
+    elim (fun (t : PeerAction) =>
+        Path AllPeers (bsPeersOf (elim (fun (u : PeerAction) => BanState)
+          (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+          (fun (ips : IpList) => reportApply cap tick k o s)
+          (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+          (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+          (fun (ips : IpList) => banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s))
+          t)) (stepPeersOf o))
+      refl
+      (fun (ips : IpList) =>
+        guardFrameApplyPeers cap tick k (stepActionOf o) (banStateOf (stepPeersOf o) (bsTempOf s) (bsEventsOf s)))
+      refl refl (fun (ips : IpList) => refl) (stepActionOf o)
+
+def shareLawNetConnHookLen : (fe : FlagElim) -> (lt : NatLtSuccLe) ->
+    (g : NetConfig) -> (r : Roles) -> (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (netConnHook g r c k s)))))
+      (shareCapOf (netShareOf (outNetOf (netConnHook g r c k s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState)
+      (h : Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes) =>
+    fe (fun (a : Flag) => Path Flag
+        (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+          (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s))))))))
+          (shareCapOf (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+            (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+              (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s)))))))) flagYes)
+      h
+      (fe (fun (b : Flag) => Path Flag
+          (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s)))))))
+            (shareCapOf (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+              (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s))))))) flagYes)
+        h
+        (fe (fun (d : Flag) => Path Flag
+            (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s))))))
+              (shareCapOf (netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s)))))) flagYes)
+          h
+          (shareLawReserveLen fe lt c k (netShareOf s) h)
+          (rolePrivileged k r))
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+
+def shareLawNetConnHookCap : (fe : FlagElim) ->
+    (g : NetConfig) -> (r : Roles) -> (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Nat (shareCapOf (netShareOf (outNetOf (netConnHook g r c k s)))) (shareCapOf (netShareOf s)) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState) =>
+    fe (fun (a : Flag) => Path Nat
+        (shareCapOf (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+          (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s)))))))
+        (shareCapOf (netShareOf s)))
+      refl
+      (fe (fun (b : Flag) => Path Nat
+          (shareCapOf (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s))))))
+          (shareCapOf (netShareOf s)))
+        refl
+        (fe (fun (d : Flag) => Path Nat
+            (shareCapOf (netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s)))))
+            (shareCapOf (netShareOf s)))
+          refl
+          (shareLawReserveCap fe c k (netShareOf s))
+          (rolePrivileged k r))
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+
+def shareLawNetConnHookBy : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (c : Nat) -> (k : PeerId) -> (j : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (netConnHook g r c k s)))))
+      (sharePerPeerOf (netShareOf (outNetOf (netConnHook g r c k s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ps : PeerIdSamePath)
+      (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (j : PeerId) (s : NetState)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes) =>
+    fe (fun (a : Flag) => Path Flag
+        (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+          (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s))))))))
+          (sharePerPeerOf (netShareOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+            (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+              (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s)))))))) flagYes)
+      h
+      (fe (fun (b : Flag) => Path Flag
+          (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+            (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s)))))))
+            (sharePerPeerOf (netShareOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+              (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s))))))) flagYes)
+        h
+        (fe (fun (d : Flag) => Path Flag
+            (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+              (netShareStep (shareReserve c k (netShareOf s)) s))))))
+              (sharePerPeerOf (netShareOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+                (netShareStep (shareReserve c k (netShareOf s)) s)))))) flagYes)
+          h
+          (shareLawReserveBy fe lt ps c k j (netShareOf s) h)
+          (rolePrivileged k r))
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+
+def shareLawInitLen : (lz : NatLeZero) -> (b : BanState) -> (cap : Nat) -> (pp : Nat) ->
+    (pl : ReservedPool) -> (oc : Occupancy) -> (d : Discovery) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (netOf b (publicShareOf cap pp heldNil) pl oc d))))
+      (shareCapOf (netShareOf (netOf b (publicShareOf cap pp heldNil) pl oc d)))) flagYes :=
+  fun (lz : NatLeZero) (b : BanState) (cap : Nat) (pp : Nat) (pl : ReservedPool) (oc : Occupancy) (d : Discovery) =>
+    lz cap
+
+def shareLawInitAtLen : (lz : NatLeZero) -> (b : BanState) -> (p : Params) -> (total : Nat) -> (ceiling : Nat) ->
+    (pl : ReservedPool) -> (oc : Occupancy) -> (d : Discovery) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (netOf b (publicShareAt p total ceiling) pl oc d))))
+      (shareCapOf (netShareOf (netOf b (publicShareAt p total ceiling) pl oc d)))) flagYes :=
+  fun (lz : NatLeZero) (b : BanState) (p : Params) (total : Nat) (ceiling : Nat)
+      (pl : ReservedPool) (oc : Occupancy) (d : Discovery) =>
+    lz (natSub total (privilegedReserve p total))
+
+def shareLawInitBy : (lz : NatLeZero) -> (j : PeerId) -> (b : BanState) -> (cap : Nat) -> (pp : Nat) ->
+    (pl : ReservedPool) -> (oc : Occupancy) -> (d : Discovery) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (netOf b (publicShareOf cap pp heldNil) pl oc d))))
+      (sharePerPeerOf (netShareOf (netOf b (publicShareOf cap pp heldNil) pl oc d)))) flagYes :=
+  fun (lz : NatLeZero) (j : PeerId) (b : BanState) (cap : Nat) (pp : Nat)
+      (pl : ReservedPool) (oc : Occupancy) (d : Discovery) =>
+    lz pp
+
+def discoveryLawInitCap : (lz : NatLeZero) -> (g : NetConfig) -> (b : BanState) -> (sh : PublicShare) ->
+    (pl : ReservedPool) -> (oc : Occupancy) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (netOf b sh pl oc dsNil)))
+      (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (lz : NatLeZero) (g : NetConfig) (b : BanState) (sh : PublicShare) (pl : ReservedPool) (oc : Occupancy) =>
+    lz (maxDiscoveryPeers (cfgLimitsOf g))
+
+def disconnectedLawNetClosed : (fe : FlagElim) -> (sw : NatSubSwapLe) -> (pk : PruneKeptPicked) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (flagIf (natLe (apDisconnectedOf (bsPeersOf (netBanOf (outNetOf (netStep g r tick (inClosed k) s)))))
+      (maxDisconnectedOf (cfgLimitsOf g))) flagYes
+      (guardInstantNone disconnectedInstant r
+        (apTableOf (bsPeersOf (netBanOf (outNetOf (netStep g r tick (inClosed k) s))))))) flagYes :=
+  fun (fe : FlagElim) (sw : NatSubSwapLe) (pk : PruneKeptPicked)
+      (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (s : NetState) =>
+    (fun (bs : BanState) =>
+      (fun (o : StepOut) =>
+        trans Flag
+          (flagIf (natLe (apDisconnectedOf (bsPeersOf (banOnlyApply (tempBanCapOf (cfgLimitsOf g)) tick k
+              (stepOutOf (pruneBanned (cfgLimitsOf g) r (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))) (stepActionOf o)) bs)))
+            (maxDisconnectedOf (cfgLimitsOf g))) flagYes
+            (guardInstantNone disconnectedInstant r
+              (apTableOf (bsPeersOf (banOnlyApply (tempBanCapOf (cfgLimitsOf g)) tick k
+                (stepOutOf (pruneBanned (cfgLimitsOf g) r (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))) (stepActionOf o)) bs)))))
+          (flagIf (natLe (apDisconnectedOf (pruneBanned (cfgLimitsOf g) r (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))))
+            (maxDisconnectedOf (cfgLimitsOf g))) flagYes
+            (guardInstantNone disconnectedInstant r
+              (apTableOf (pruneBanned (cfgLimitsOf g) r (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))))))
+          flagYes
+          (cong (fun (a : AllPeers) =>
+              flagIf (natLe (apDisconnectedOf a) (maxDisconnectedOf (cfgLimitsOf g))) flagYes
+                (guardInstantNone disconnectedInstant r (apTableOf a)))
+            (guardFrameBanOnlyPeers (tempBanCapOf (cfgLimitsOf g)) tick k
+              (stepOutOf (pruneBanned (cfgLimitsOf g) r (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))) (stepActionOf o)) bs))
+          (fe (fun (c : Flag) =>
+              Path Flag (flagIf c flagYes (guardInstantNone disconnectedInstant r
+                (apTableOf (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))))) flagYes ->
+              Path Flag (flagIf c flagYes (guardInstantNone disconnectedInstant r
+                (pruneKept bannedInstant r (bannedExcess (cfgLimitsOf g) (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o)))
+                  (apTableOf (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o)))))) flagYes)
+            (fun (hd : Path Flag flagYes flagYes) => refl)
+            (fun (hd : Path Flag (guardInstantNone disconnectedInstant r
+                (apTableOf (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o)))) flagYes) =>
+              guardFramePruneInstantNone fe bannedInstant r
+                (bannedExcess (cfgLimitsOf g) (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o)))
+                (apTableOf (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))) hd)
+            (natLe (apDisconnectedOf (pruneDisconnected (cfgLimitsOf g) r (stepPeersOf o))) (maxDisconnectedOf (cfgLimitsOf g)))
+            (disconnectedLawPrune fe sw pk (cfgLimitsOf g) r (stepPeersOf o))))
+        (toDisconnectedKey (cfgScoreOf g) tick k (bsPeersOf bs)))
+      (closedEvent k (netBanOf s))
+
+-- (ii) Per-input concrete netStep laws for the share and discovery fields
+-- (Q-S11-10 (b)).
+
+-- Transport helpers for PublicShare and Discovery invariants along field paths.
+def shareLenFromPath : (sh1 : PublicShare) -> (sh2 : PublicShare) -> Path PublicShare sh1 sh2 ->
+    Path Flag (natLe (heldLen (shareHeldOf sh2)) (shareCapOf sh2)) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf sh1)) (shareCapOf sh1)) flagYes :=
+  fun (sh1 : PublicShare) (sh2 : PublicShare) (eq : Path PublicShare sh1 sh2)
+      (h : Path Flag (natLe (heldLen (shareHeldOf sh2)) (shareCapOf sh2)) flagYes) =>
+    trans Flag (natLe (heldLen (shareHeldOf sh1)) (shareCapOf sh1))
+      (natLe (heldLen (shareHeldOf sh2)) (shareCapOf sh2)) flagYes
+      (cong (fun (sh : PublicShare) => natLe (heldLen (shareHeldOf sh)) (shareCapOf sh)) eq) h
+
+def shareByFromPath : (j : PeerId) -> (sh1 : PublicShare) -> (sh2 : PublicShare) -> Path PublicShare sh1 sh2 ->
+    Path Flag (natLe (heldBy j (shareHeldOf sh2)) (sharePerPeerOf sh2)) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf sh1)) (sharePerPeerOf sh1)) flagYes :=
+  fun (j : PeerId) (sh1 : PublicShare) (sh2 : PublicShare) (eq : Path PublicShare sh1 sh2)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf sh2)) (sharePerPeerOf sh2)) flagYes) =>
+    trans Flag (natLe (heldBy j (shareHeldOf sh1)) (sharePerPeerOf sh1))
+      (natLe (heldBy j (shareHeldOf sh2)) (sharePerPeerOf sh2)) flagYes
+      (cong (fun (sh : PublicShare) => natLe (heldBy j (shareHeldOf sh)) (sharePerPeerOf sh)) eq) h
+
+def discoveryCapFromPath : (g : NetConfig) -> (d1 : Discovery) -> (d2 : Discovery) -> Path Discovery d1 d2 ->
+    Path Flag (natLe (discoveryLen d2) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes ->
+    Path Flag (natLe (discoveryLen d1) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (g : NetConfig) (d1 : Discovery) (d2 : Discovery) (eq : Path Discovery d1 d2)
+      (h : Path Flag (natLe (discoveryLen d2) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes) =>
+    trans Flag (natLe (discoveryLen d1) (maxDiscoveryPeers (cfgLimitsOf g)))
+      (natLe (discoveryLen d2) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes
+      (cong (fun (dc : Discovery) => natLe (discoveryLen dc) (maxDiscoveryPeers (cfgLimitsOf g))) eq) h
+
+-- Share per-input concrete netStep laws (all 13 NetInput constructors).
+-- The 10 inputs that do not touch netShareOf keep it definitionally (refl),
+-- covering len, cap and per-peer preservation together.
+def shareLawStepPenalty : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (x : Penalty) ->
+    (s : NetState) -> Path PublicShare (netShareOf (outNetOf (netStep g r tick (inPenalty k x) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (x : Penalty) (s : NetState) => refl
+
+def shareLawStepPermitAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (tr : PeerTier) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inPermitAcquire k tr) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (tr : PeerTier) (s : NetState) => refl
+
+def shareLawStepPermitRelease : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (src : PermitSource) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inPermitRelease k src) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (src : PermitSource) (s : NetState) => refl
+
+def shareLawStepBudgetAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (a : Nat) -> (px : Nat) ->
+    (k : Nat) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inBudgetAcquire a px k) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (a : Nat) (px : Nat) (k : Nat) (s : NetState) => refl
+
+def shareLawStepHeartbeat : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick inHeartbeat s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (s : NetState) => refl
+
+def shareLawStepPrune : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inPrune ks) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def shareLawStepForgive : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inForgive ks) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def shareLawStepExchange : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (xs : Exchange) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inExchange xs) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (xs : Exchange) (s : NetState) => refl
+
+def shareLawStepCommittee : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inCommittee ks) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def shareLawStepClosed : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inClosed k) s))) (netShareOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (s : NetState) => refl
+
+-- Share laws for inConnHook, inConnFree and inConnected over netStep.
+def shareLawStepConnHookCap : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Nat (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnHook c k) s)))) (shareCapOf (netShareOf s)) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (s : NetState) =>
+    shareLawNetConnHookCap fe g r c k s
+
+def shareLawStepConnHookLen : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (g : NetConfig) -> (r : Roles) ->
+    (tick : Nat) -> (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnHook c k) s)))))
+      (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnHook c k) s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId)
+      (s : NetState) (h : Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes) =>
+    shareLawNetConnHookLen fe lt g r c k s h
+
+def shareLawStepConnHookBy : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (k : PeerId) -> (j : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnHook c k) s)))))
+      (sharePerPeerOf (netShareOf (outNetOf (netStep g r tick (inConnHook c k) s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat)
+      (c : Nat) (k : PeerId) (j : PeerId) (s : NetState)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes) =>
+    shareLawNetConnHookBy fe lt ps g r c k j s h
+
+def shareLawStepConnFreeCap : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (s : NetState) ->
+    Path Nat (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnFree c) s)))) (shareCapOf (netShareOf s)) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (s : NetState) =>
+    shareLawReleaseCap c (netShareOf s)
+
+def shareLawStepConnFreeLen : (fe : FlagElim) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) -> (tr : NatLeTrans) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (s : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnFree c) s)))))
+      (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnFree c) s))))) flagYes :=
+  fun (fe : FlagElim) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans)
+      (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (s : NetState)
+      (h : Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes) =>
+    shareLawReleaseLen fe ao am tr c (netShareOf s) h
+
+def shareLawStepConnFreeBy : (fe : FlagElim) -> (ls : NatLeSelf) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) ->
+    (tr : NatLeTrans) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (j : PeerId) ->
+    (s : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnFree c) s)))))
+      (sharePerPeerOf (netShareOf (outNetOf (netStep g r tick (inConnFree c) s))))) flagYes :=
+  fun (fe : FlagElim) (ls : NatLeSelf) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans)
+      (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (j : PeerId) (s : NetState)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes) =>
+    shareLawReleaseBy fe ls ao am tr c j (netShareOf s) h
+
+def shareLawStepConnected : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path PublicShare (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s))) (netShareOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) =>
+    guardFrameConnectedShare fe g r tick k d x s
+
+def shareLawStepConnectedCap : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path Nat (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s)))) (shareCapOf (netShareOf s)) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) =>
+    cong (fun (sh : PublicShare) => shareCapOf sh) (guardFrameConnectedShare fe g r tick k d x s)
+
+def shareLawStepConnectedLen : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s)))))
+      (shareCapOf (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s))))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState)
+      (h : Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes) =>
+    shareLenFromPath (netShareOf (outNetOf (netConnected g r tick k d x s))) (netShareOf s)
+      (guardFrameConnectedShare fe g r tick k d x s) h
+
+def shareLawStepConnectedBy : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (j : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s)))))
+      (sharePerPeerOf (netShareOf (outNetOf (netStep g r tick (inConnected k d x) s))))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (j : PeerId)
+      (s : NetState) (h : Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes) =>
+    shareByFromPath j (netShareOf (outNetOf (netConnected g r tick k d x s))) (netShareOf s)
+      (guardFrameConnectedShare fe g r tick k d x s) h
+
+-- Discovery per-input concrete netStep laws (all 13 NetInput constructors).
+-- The 10 inputs that do not touch netDiscoveryOf keep it definitionally (refl).
+def discoveryLawStepPenalty : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (x : Penalty) ->
+    (s : NetState) -> Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inPenalty k x) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (x : Penalty) (s : NetState) => refl
+
+def discoveryLawStepPermitAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (tr : PeerTier) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inPermitAcquire k tr) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (tr : PeerTier) (s : NetState) => refl
+
+def discoveryLawStepPermitRelease : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (src : PermitSource) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inPermitRelease k src) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (src : PermitSource) (s : NetState) => refl
+
+def discoveryLawStepBudgetAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (a : Nat) -> (px : Nat) ->
+    (k : Nat) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inBudgetAcquire a px k) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (a : Nat) (px : Nat) (k : Nat) (s : NetState) => refl
+
+def discoveryLawStepHeartbeat : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick inHeartbeat s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (s : NetState) => refl
+
+def discoveryLawStepPrune : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inPrune ks) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def discoveryLawStepForgive : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inForgive ks) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def discoveryLawStepConnFree : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inConnFree c) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (s : NetState) => refl
+
+def discoveryLawStepCommittee : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inCommittee ks) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) => refl
+
+def discoveryLawStepClosed : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inClosed k) s))) (netDiscoveryOf s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (s : NetState) => refl
+
+-- Discovery laws for inExchange, inConnHook and inConnected over netStep.
+def discoveryLawStepExchangeCap : (fe : FlagElim) -> (ma : NatAddSatMono) -> (lo : NatLeAddOne) -> (ff : FoldFillLe) ->
+    (su : NatAddSubLe) -> (tr : NatLeTrans) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (xs : Exchange) ->
+    (s : NetState) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (outNetOf (netStep g r tick (inExchange xs) s))))
+      (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (fe : FlagElim) (ma : NatAddSatMono) (lo : NatLeAddOne) (ff : FoldFillLe) (su : NatAddSubLe) (tr : NatLeTrans)
+      (g : NetConfig) (r : Roles) (tick : Nat) (xs : Exchange) (s : NetState)
+      (h : Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes) =>
+    discoveryLawExchangeCap fe ma lo ff su tr (cfgLimitsOf g) (cfgLocalOf g)
+      (apBannedOf (bsPeersOf (netBanOf s)))
+      (exchangeWithDial (apTableOf (bsPeersOf (netBanOf s))) xs)
+      (netDiscoveryOf s) h
+
+def discoveryLawStepConnHook : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inConnHook c k) s))) (netDiscoveryOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (s : NetState) =>
+    guardFrameConnHookDiscovery fe g r c k s
+
+def discoveryLawStepConnHookCap : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (outNetOf (netStep g r tick (inConnHook c k) s))))
+      (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (s : NetState)
+      (h : Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes) =>
+    discoveryCapFromPath g (netDiscoveryOf (outNetOf (netConnHook g r c k s))) (netDiscoveryOf s)
+      (guardFrameConnHookDiscovery fe g r c k s) h
+
+def discoveryLawStepConnected : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path Discovery (netDiscoveryOf (outNetOf (netStep g r tick (inConnected k d x) s))) (netDiscoveryOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) =>
+    guardFrameConnectedDiscovery fe g r tick k d x s
+
+def discoveryLawStepConnectedCap : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (outNetOf (netStep g r tick (inConnected k d x) s))))
+      (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState)
+      (h : Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes) =>
+    discoveryCapFromPath g (netDiscoveryOf (outNetOf (netConnected g r tick k d x s))) (netDiscoveryOf s)
+      (guardFrameConnectedDiscovery fe g r tick k d x s) h
+
+-- (iii) Scoped Mealy adapter for share invariants (Q-S11-10 (b)).
+-- ShareNetInput packs inConnHook (inl), inConnFree (inr inl) and inConnected
+-- (inr inr), mapped into netStep; shareNetMealy runs NetState traces over it.
+-- discoveryLawTraceCap has no adapter and is dropped under Q-S11-10 (b).
+def ShareNetInput : Type 0 :=
+  Sum (Prod Nat PeerId) (Sum Nat (Prod PeerId (Prod Endpoint AddrIp)))
+
+def shareInputElim : (P : ShareNetInput -> Type 0) ->
+    ((a : Prod Nat PeerId) -> P (inl a)) ->
+    ((c : Nat) -> P (inr (inl c))) ->
+    ((d : Prod PeerId (Prod Endpoint AddrIp)) -> P (inr (inr d))) ->
+    (e : ShareNetInput) -> P e :=
+  fun (P : ShareNetInput -> Type 0)
+      (p1 : (a : Prod Nat PeerId) -> P (inl a))
+      (p2 : (c : Nat) -> P (inr (inl c)))
+      (p3 : (d : Prod PeerId (Prod Endpoint AddrIp)) -> P (inr (inr d)))
+      (e : ShareNetInput) =>
+    elim P p1
+      (fun (b : Sum Nat (Prod PeerId (Prod Endpoint AddrIp))) =>
+        elim (fun (v : Sum Nat (Prod PeerId (Prod Endpoint AddrIp))) => P (inr v)) p2 p3 b)
+      e
+
+def shareNetStep : NetConfig -> Roles -> Nat -> ShareNetInput -> NetState -> NetOut :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (e : ShareNetInput) (s : NetState) =>
+    either (fun (a : Prod Nat PeerId) => netStep g r tick (inConnHook (first a) (second a)) s)
+      (fun (b : Sum Nat (Prod PeerId (Prod Endpoint AddrIp))) =>
+        either (fun (c : Nat) => netStep g r tick (inConnFree c) s)
+          (fun (d : Prod PeerId (Prod Endpoint AddrIp)) =>
+            netStep g r tick (inConnected (first d) (first (second d)) (second (second d))) s) b) e
+
+def ShareNetEvent : Type 0 := Prod Roles (Prod Nat ShareNetInput)
+
+def shareNetMealy : NetConfig -> Mealy NetState ShareNetEvent NetReply :=
+  fun (g : NetConfig) (s : NetState) (e : ShareNetEvent) =>
+    netOutPair (shareNetStep g (first e) (first (second e)) (second (second e)) s)
+
+def shareLawScopedStepCap : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (e : ShareNetInput) -> (s : NetState) ->
+    Path Nat (shareCapOf (netShareOf (outNetOf (shareNetStep g r tick e s)))) (shareCapOf (netShareOf s)) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (e : ShareNetInput) (s : NetState) =>
+    shareInputElim
+      (fun (u : ShareNetInput) =>
+        Path Nat (shareCapOf (netShareOf (outNetOf (shareNetStep g r tick u s)))) (shareCapOf (netShareOf s)))
+      (fun (a : Prod Nat PeerId) => shareLawStepConnHookCap fe g r tick (first a) (second a) s)
+      (fun (c : Nat) => shareLawStepConnFreeCap g r tick c s)
+      (fun (d : Prod PeerId (Prod Endpoint AddrIp)) =>
+        shareLawStepConnectedCap fe g r tick (first d) (first (second d)) (second (second d)) s)
+      e
+
+def shareLawScopedStepLen : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ao : NatLeAddOne) ->
+    (am : NatAddSatMono) -> (tr : NatLeTrans) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (e : ShareNetInput) -> (s : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (shareNetStep g r tick e s)))))
+      (shareCapOf (netShareOf (outNetOf (shareNetStep g r tick e s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans)
+      (g : NetConfig) (r : Roles) (tick : Nat) (e : ShareNetInput) (s : NetState)
+      (h : Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes) =>
+    shareInputElim
+      (fun (u : ShareNetInput) =>
+        Path Flag (natLe (heldLen (shareHeldOf (netShareOf (outNetOf (shareNetStep g r tick u s)))))
+          (shareCapOf (netShareOf (outNetOf (shareNetStep g r tick u s))))) flagYes)
+      (fun (a : Prod Nat PeerId) => shareLawStepConnHookLen fe lt g r tick (first a) (second a) s h)
+      (fun (c : Nat) => shareLawStepConnFreeLen fe ao am tr g r tick c s h)
+      (fun (d : Prod PeerId (Prod Endpoint AddrIp)) =>
+        shareLawStepConnectedLen fe g r tick (first d) (first (second d)) (second (second d)) s h)
+      e
+
+def shareLawScopedStepBy : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ps : PeerIdSamePath) -> (ls : NatLeSelf) ->
+    (ao : NatLeAddOne) -> (am : NatAddSatMono) -> (tr : NatLeTrans) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (e : ShareNetInput) -> (j : PeerId) -> (s : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (shareNetStep g r tick e s)))))
+      (sharePerPeerOf (netShareOf (outNetOf (shareNetStep g r tick e s))))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ps : PeerIdSamePath) (ls : NatLeSelf)
+      (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans)
+      (g : NetConfig) (r : Roles) (tick : Nat) (e : ShareNetInput) (j : PeerId) (s : NetState)
+      (h : Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes) =>
+    shareInputElim
+      (fun (u : ShareNetInput) =>
+        Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (outNetOf (shareNetStep g r tick u s)))))
+          (sharePerPeerOf (netShareOf (outNetOf (shareNetStep g r tick u s))))) flagYes)
+      (fun (a : Prod Nat PeerId) => shareLawStepConnHookBy fe lt ps g r tick (first a) (second a) j s h)
+      (fun (c : Nat) => shareLawStepConnFreeBy fe ls ao am tr g r tick c j s h)
+      (fun (d : Prod PeerId (Prod Endpoint AddrIp)) =>
+        shareLawStepConnectedBy fe g r tick (first d) (first (second d)) (second (second d)) j s h)
+      e
+
+def shareLawScopedTraceCap : (fe : FlagElim) -> (g : NetConfig) -> (s0 : NetState) ->
+    (n : Size) -> (es : Stream ShareNetEvent) ->
+    Path Nat (shareCapOf (netShareOf (mealyAfter NetState ShareNetEvent NetReply (shareNetMealy g) s0 n es)))
+      (shareCapOf (netShareOf s0)) :=
+  fun (fe : FlagElim) (g : NetConfig) (s0 : NetState) =>
+    mealyInv NetState ShareNetEvent NetReply (shareNetMealy g)
+      (fun (s : NetState) => Path Nat (shareCapOf (netShareOf s)) (shareCapOf (netShareOf s0)))
+      (fun (s : NetState) (ev : ShareNetEvent) (h : Path Nat (shareCapOf (netShareOf s)) (shareCapOf (netShareOf s0))) =>
+        trans Nat
+          (shareCapOf (netShareOf (outNetOf (shareNetStep g (first ev) (first (second ev)) (second (second ev)) s))))
+          (shareCapOf (netShareOf s))
+          (shareCapOf (netShareOf s0))
+          (shareLawScopedStepCap fe g (first ev) (first (second ev)) (second (second ev)) s) h)
+      s0 refl
+
+def shareLawScopedTraceLen : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ao : NatLeAddOne) -> (am : NatAddSatMono) ->
+    (tr : NatLeTrans) -> (g : NetConfig) -> (s0 : NetState) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf s0))) (shareCapOf (netShareOf s0))) flagYes ->
+    (n : Size) -> (es : Stream ShareNetEvent) ->
+    Path Flag (natLe (heldLen (shareHeldOf (netShareOf (mealyAfter NetState ShareNetEvent NetReply (shareNetMealy g) s0 n es))))
+      (shareCapOf (netShareOf (mealyAfter NetState ShareNetEvent NetReply (shareNetMealy g) s0 n es)))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans) (g : NetConfig) =>
+    mealyInv NetState ShareNetEvent NetReply (shareNetMealy g)
+      (fun (s : NetState) => Path Flag (natLe (heldLen (shareHeldOf (netShareOf s))) (shareCapOf (netShareOf s))) flagYes)
+      (fun (s : NetState) (ev : ShareNetEvent) =>
+        shareLawScopedStepLen fe lt ao am tr g (first ev) (first (second ev)) (second (second ev)) s)
+
+def shareLawScopedTraceBy : (fe : FlagElim) -> (lt : NatLtSuccLe) -> (ps : PeerIdSamePath) -> (ls : NatLeSelf) ->
+    (ao : NatLeAddOne) -> (am : NatAddSatMono) -> (tr : NatLeTrans) -> (g : NetConfig) -> (j : PeerId) ->
+    (s0 : NetState) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s0))) (sharePerPeerOf (netShareOf s0))) flagYes ->
+    (n : Size) -> (es : Stream ShareNetEvent) ->
+    Path Flag (natLe (heldBy j (shareHeldOf (netShareOf (mealyAfter NetState ShareNetEvent NetReply (shareNetMealy g) s0 n es))))
+      (sharePerPeerOf (netShareOf (mealyAfter NetState ShareNetEvent NetReply (shareNetMealy g) s0 n es)))) flagYes :=
+  fun (fe : FlagElim) (lt : NatLtSuccLe) (ps : PeerIdSamePath) (ls : NatLeSelf)
+      (ao : NatLeAddOne) (am : NatAddSatMono) (tr : NatLeTrans) (g : NetConfig) (j : PeerId) =>
+    mealyInv NetState ShareNetEvent NetReply (shareNetMealy g)
+      (fun (s : NetState) => Path Flag (natLe (heldBy j (shareHeldOf (netShareOf s))) (sharePerPeerOf (netShareOf s))) flagYes)
+      (fun (s : NetState) (ev : ShareNetEvent) =>
+        shareLawScopedStepBy fe lt ps ls ao am tr g (first ev) (first (second ev)) (second (second ev)) j s)
+
+-- A1 laws (S11a U6b, UN-3 (a), Q-S11-10 (b)): the score floor and the
+-- per-input score laws. Each law is per NetInput constructor on a concrete
+-- netStep. This file has no 13-way netStep law and no netMealy law. Under
+-- Q-S11-10 (b), scoreLawNetStepFloor becomes the per-input floorLawStep laws
+-- and scoreLawTraceFloor is dropped.
+-- PARAM premises (UN-3 (a)). ScoreMinLeMax: min <= max. ScoreMinLeDefault:
+-- min <= default.
+def ScoreMinLeMax : (c : ScoreParams) -> Type 0 :=
+  fun (c : ScoreParams) => Path Flag (sgnLe (minScoreOf c) (maxScoreOf c)) flagYes
+def ScoreMinLeDefault : (c : ScoreParams) -> Type 0 :=
+  fun (c : ScoreParams) => Path Flag (sgnLe (minScoreOf c) (defaultScoreOf c)) flagYes
+-- guardAbsurdNoYes: flagNo = flagYes gives each type (a copy of
+-- netAbsurdNoYes; law files do not import each other).
+def guardAbsurdNoYes : (T : Type 0) -> Path Flag flagNo flagYes -> T :=
+  fun (T : Type 0) (p : Path Flag flagNo flagYes) =>
+    subst Flag (fun (u : Flag) => flagIf u T Unit) flagNo flagYes p unit
+-- tableFloorFlag: each record of the table has min <= its telcoin score.
+-- netFloorFlag: tableFloorFlag of the peer table of a NetState.
+def tableFloorFlag : ScoreParams -> PeerTable -> Flag :=
+  fun (c : ScoreParams) (xs : PeerTable) => elim (fun (t : PeerTable) => Flag) flagYes
+    (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Flag) =>
+      flagIf (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) ih flagNo) xs
+def netFloorFlag : ScoreParams -> NetState -> Flag :=
+  fun (c : ScoreParams) (s : NetState) => tableFloorFlag c (apTableOf (bsPeersOf (netBanOf s)))
+-- netPeerOf and netScoreOf: the record and the score of a peer id in a
+-- NetState.
+def netPeerOf : PeerId -> NetState -> Option Peer :=
+  fun (j : PeerId) (s : NetState) => tableGet j (apTableOf (bsPeersOf (netBanOf s)))
+def netScoreOf : PeerId -> NetState -> Option Score :=
+  fun (j : PeerId) (s : NetState) => map (fun (v : Peer) => peerScoreOf v) (netPeerOf j s)
+-- sgnClampGeLo: lo <= hi gives lo <= clamp lo hi v.
+def sgnClampGeLo : (fe : FlagElim) -> (to : SgnLeTotal) -> (lo : Signed) -> (hi : Signed) -> (v : Signed) ->
+    Path Flag (sgnLe lo hi) flagYes -> Path Flag (sgnLe lo (sgnClamp lo hi v)) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (lo : Signed) (hi : Signed) (v : Signed) (lh : Path Flag (sgnLe lo hi) flagYes) =>
+    fe (fun (q : Flag) => Path Flag (sgnLe lo v) q ->
+        Path Flag (sgnLe lo (flagIf q (flagIf (sgnLe v hi) v hi) lo)) flagYes)
+      (fun (e1 : Path Flag (sgnLe lo v) flagYes) =>
+        fe (fun (d : Flag) => Path Flag (sgnLe lo (flagIf d v hi)) flagYes) e1 lh (sgnLe v hi))
+      (fun (e1 : Path Flag (sgnLe lo v) flagNo) => sgnLeSelf fe to lo)
+      (sgnLe lo v) refl
+-- scoreLawPenaltyFloor: a penalty keeps min <= the telcoin score (each
+-- severity clamps at min, and a fatal penalty sets min). Needs ScoreMinLeMax.
+def scoreLawPenaltyFloor : (fe : FlagElim) -> (to : SgnLeTotal) -> (p : Params) -> (c : ScoreParams) ->
+    (x : Penalty) -> (s : Score) -> ScoreMinLeMax c ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (scoreApplyPenalty p c x s))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (p : Params) (c : ScoreParams) (x : Penalty) (s : Score)
+      (mm : ScoreMinLeMax c) =>
+    elim (fun (t : Severity) => Path Flag (sgnLe (minScoreOf c) (elim (fun (w : Severity) => Signed)
+        (scoreAdd c (telcoinScoreOf s) 1) (scoreAdd c (telcoinScoreOf s) 5) (scoreAdd c (telcoinScoreOf s) 10)
+        (minScoreOf c) t)) flagYes)
+      (sgnClampGeLo fe to (minScoreOf c) (maxScoreOf c) (sgnSub (telcoinScoreOf s) (natMulSat 1 (scoreScaleOf c))) mm)
+      (sgnClampGeLo fe to (minScoreOf c) (maxScoreOf c) (sgnSub (telcoinScoreOf s) (natMulSat 5 (scoreScaleOf c))) mm)
+      (sgnClampGeLo fe to (minScoreOf c) (maxScoreOf c) (sgnSub (telcoinScoreOf s) (natMulSat 10 (scoreScaleOf c))) mm)
+      (sgnLeSelf fe to (minScoreOf c))
+      (penaltySeverity x)
+-- tableLawFloorGet: a record of a floor table has min <= its telcoin score.
+def tableLawFloorGet : (fe : FlagElim) -> (c : ScoreParams) -> (k : PeerId) -> (v : Peer) -> (t : PeerTable) ->
+    Path Flag (tableFloorFlag c t) flagYes -> Path (Option Peer) (tableGet k t) (some v) ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (k : PeerId) (v : Peer) (t : PeerTable) =>
+    elim (fun (u : PeerTable) => Path Flag (tableFloorFlag c u) flagYes -> Path (Option Peer) (tableGet k u) (some v) ->
+        Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+      (fun (hf : Path Flag flagYes flagYes) (hg : Path (Option Peer) none (some v)) =>
+        guardAbsurdNoYes (Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+          (cong (fun (o : Option Peer) => option flagNo (fun (z : Peer) => flagYes) o) hg))
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (tableFloorFlag c rest) flagYes -> Path (Option Peer) (tableGet k rest) (some v) ->
+            Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+          (hf : Path Flag (tableFloorFlag c (ptCons h w rest)) flagYes)
+          (hg : Path (Option Peer) (tableGet k (ptCons h w rest)) (some v)) =>
+        fe (fun (q : Flag) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) q ->
+            Path Flag (flagIf q (tableFloorFlag c rest) flagNo) flagYes ->
+            Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes)
+              (hr : Path Flag (tableFloorFlag c rest) flagYes) =>
+            fe (fun (d : Flag) => Path (Option Peer) (flagIf d (some w) (tableGet k rest)) (some v) ->
+                Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes)
+              (fun (e2 : Path (Option Peer) (some w) (some v)) =>
+                subst Peer (fun (z : Peer) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf z))) flagYes) w v
+                  (cong (fun (o : Option Peer) => option w (fun (z : Peer) => z) o) e2) e1)
+              (fun (e2 : Path (Option Peer) (tableGet k rest) (some v)) => ih hr e2)
+              (peerIdSame k h) hg)
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagNo)
+              (hr : Path Flag flagNo flagYes) =>
+            guardAbsurdNoYes (Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) hr)
+          (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) refl hf)
+      t
+-- tableLawFloorPut: a put of a floor record keeps a floor table.
+def tableLawFloorPut : (fe : FlagElim) -> (c : ScoreParams) -> (k : PeerId) -> (v : Peer) -> (t : PeerTable) ->
+    Path Flag (tableFloorFlag c t) flagYes -> Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Flag (tableFloorFlag c (tablePut k v t)) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (k : PeerId) (v : Peer) (t : PeerTable)
+      (ht : Path Flag (tableFloorFlag c t) flagYes)
+      (hv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+    elim (fun (u : PeerTable) => Path Flag (tableFloorFlag c u) flagYes ->
+        Path Flag (tableFloorFlag c (tablePut k v u)) flagYes)
+      (fun (hf : Path Flag flagYes flagYes) => cong (fun (q : Flag) => flagIf q flagYes flagNo) hv)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (tableFloorFlag c rest) flagYes -> Path Flag (tableFloorFlag c (tablePut k v rest)) flagYes)
+          (hf : Path Flag (tableFloorFlag c (ptCons h w rest)) flagYes) =>
+        fe (fun (q : Flag) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) q ->
+            Path Flag (flagIf q (tableFloorFlag c rest) flagNo) flagYes ->
+            Path Flag (tableFloorFlag c (tablePut k v (ptCons h w rest))) flagYes)
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes)
+              (hr : Path Flag (tableFloorFlag c rest) flagYes) =>
+            fe (fun (d : Flag) => Path Flag (tableFloorFlag c (flagIf d (ptCons h v rest)
+                (ptCons h w (tablePut k v rest)))) flagYes)
+              (trans Flag (tableFloorFlag c (ptCons h v rest)) (tableFloorFlag c rest) flagYes
+                (cong (fun (q : Flag) => flagIf q (tableFloorFlag c rest) flagNo) hv) hr)
+              (trans Flag (tableFloorFlag c (ptCons h w (tablePut k v rest))) (tableFloorFlag c (tablePut k v rest)) flagYes
+                (cong (fun (q : Flag) => flagIf q (tableFloorFlag c (tablePut k v rest)) flagNo) e1) (ih hr))
+              (peerIdSame k h))
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagNo)
+              (hr : Path Flag flagNo flagYes) =>
+            guardAbsurdNoYes (Path Flag (tableFloorFlag c (tablePut k v (ptCons h w rest))) flagYes) hr)
+          (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) refl hf)
+      t ht
+-- scoreLawInitFloor: the empty table is a floor table. No premise.
+def scoreLawInitFloor : (g : NetConfig) -> (bp : BannedPeers) -> (dc : Nat) -> (tb : TempBans) -> (eq : EventQueue) ->
+    (sh : PublicShare) -> (pl : ReservedPool) -> (oc : Occupancy) -> (d : Discovery) ->
+    Path Flag (tableFloorFlag (cfgScoreOf g) (apTableOf (bsPeersOf (netBanOf
+      (netOf (banStateOf (allPeersOf ptNil bp dc) tb eq) sh pl oc d))))) flagYes :=
+  fun (g : NetConfig) (bp : BannedPeers) (dc : Nat) (tb : TempBans) (eq : EventQueue) (sh : PublicShare)
+      (pl : ReservedPool) (oc : Occupancy) (d : Discovery) => refl
+-- Floor laws of the 7 inputs that do not change the peer table: the step
+-- keeps netFloorFlag (the identity on the premise).
+def floorLawStepPermitAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (tr : PeerTier) -> (s : NetState) -> Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inPermitAcquire k tr) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (tr : PeerTier) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepPermitRelease : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (src : PermitSource) -> (s : NetState) -> Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inPermitRelease k src) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (src : PermitSource) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepBudgetAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (a : Nat) -> (px : Nat) ->
+    (k : Nat) -> (s : NetState) -> Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inBudgetAcquire a px k) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (a : Nat) (px : Nat) (k : Nat) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepHeartbeat : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (s : NetState) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick inHeartbeat s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepForgive : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inForgive ks) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepExchange : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (xs : Exchange) -> (s : NetState) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inExchange xs) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (xs : Exchange) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+def floorLawStepConnFree : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (s : NetState) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inConnFree c) s))) flagYes :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) => h
+-- A1 score laws of the same 7 inputs: the score of each peer id does not
+-- change.
+def a1LawPermitAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) -> (tr : PeerTier) ->
+    (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inPermitAcquire k tr) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (tr : PeerTier) (s : NetState) (j : PeerId) => refl
+def a1LawPermitRelease : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : BlsPublicKey) ->
+    (src : PermitSource) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inPermitRelease k src) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : BlsPublicKey) (src : PermitSource) (s : NetState) (j : PeerId) => refl
+def a1LawBudgetAcquire : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (a : Nat) -> (px : Nat) -> (k : Nat) ->
+    (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inBudgetAcquire a px k) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (a : Nat) (px : Nat) (k : Nat) (s : NetState) (j : PeerId) => refl
+def a1LawHeartbeat : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick inHeartbeat s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (s : NetState) (j : PeerId) => refl
+def a1LawForgive : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inForgive ks) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState) (j : PeerId) => refl
+def a1LawExchange : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (xs : Exchange) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inExchange xs) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (xs : Exchange) (s : NetState) (j : PeerId) => refl
+def a1LawConnFree : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inConnFree c) s))) (netScoreOf j s) :=
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (s : NetState) (j : PeerId) => refl
+
+-- U6b part 2 (S11a A1, UN-3 (a), Q-S11-10 (b), Q-S11-11 (a)): nontrivial floor
+-- and A1 score laws. Under Q-S11-11 (a), inPenalty is factored inside
+-- guard.lang into AllPeers-level processPenalty laws plus abstract-StepOut
+-- reportApply/local-id lifts (reportPenalty alone exceeds the 3 GiB arena
+-- limit in guard.lang); the 5 other nontrivial arms (inPrune, inConnHook,
+-- inConnected, inCommittee, inClosed) are concrete netStep laws.
+
+-- (i) Shared table, peer, frame and reportApply helpers.
+def guardTablePutOther : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (j : PeerId) -> (k : PeerId) ->
+    (v : Peer) -> (t : PeerTable) -> Path Flag (peerIdSame j k) flagNo ->
+    Path (Option Peer) (tableGet j (tablePut k v t)) (tableGet j t) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (j : PeerId) (k : PeerId) (v : Peer) (t : PeerTable)
+      (jk : Path Flag (peerIdSame j k) flagNo) =>
+    elim (fun (u : PeerTable) => Path (Option Peer) (tableGet j (tablePut k v u)) (tableGet j u))
+      (cong (fun (c : Flag) => flagIf c (some v) none) jk)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path (Option Peer) (tableGet j (tablePut k v rest)) (tableGet j rest)) =>
+        fe (fun (c : Flag) => Path Flag (peerIdSame k h) c ->
+            Path (Option Peer)
+              (tableGet j (flagIf c (ptCons h v rest) (ptCons h w (tablePut k v rest))))
+              (flagIf (peerIdSame j h) (some w) (tableGet j rest)))
+          (fun (e : Path Flag (peerIdSame k h) flagYes) =>
+            (fun (jh : Path Flag (peerIdSame j h) flagNo) =>
+              trans (Option Peer)
+                (flagIf (peerIdSame j h) (some v) (tableGet j rest))
+                (tableGet j rest)
+                (flagIf (peerIdSame j h) (some w) (tableGet j rest))
+                (cong (fun (b : Flag) => flagIf b (some v) (tableGet j rest)) jh)
+                (sym (cong (fun (b : Flag) => flagIf b (some w) (tableGet j rest)) jh)))
+              (trans Flag (peerIdSame j h) (peerIdSame j k) flagNo
+                (cong (fun (z : PeerId) => peerIdSame j z) (sym (ps k h e))) jk))
+          (fun (e : Path Flag (peerIdSame k h) flagNo) =>
+            cong (fun (o : Option Peer) => flagIf (peerIdSame j h) (some w) o) ih)
+          (peerIdSame k h) refl)
+      t
+
+def guardTablePeerOrScore : (fe : FlagElim) -> (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) ->
+    (sc : Score) -> (t : PeerTable) ->
+    Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet k t)) (some sc) ->
+    Path Score (peerScoreOf (tablePeerOr c tick k t)) sc :=
+  fun (fe : FlagElim) (c : ScoreParams) (tick : Nat) (k : PeerId) (sc : Score) (t : PeerTable) =>
+    elim (fun (u : PeerTable) =>
+        Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet k u)) (some sc) ->
+        Path Score (peerScoreOf (tablePeerOr c tick k u)) sc)
+      (fun (h : Path (Option Score) none (some sc)) =>
+        guardAbsurdNoYes (Path Score (scoreNew c tick) sc)
+          (cong (fun (o : Option Score) => option flagNo (fun (z : Score) => flagYes) o) h))
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet k rest)) (some sc) ->
+            Path Score (peerScoreOf (tablePeerOr c tick k rest)) sc)
+          (hg : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet k (ptCons h w rest))) (some sc)) =>
+        fe (fun (d : Flag) =>
+            Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (flagIf d (some w) (tableGet k rest))) (some sc) ->
+            Path Score (peerScoreOf (option (peerUnidentified c tick) (fun (v : Peer) => v)
+              (flagIf d (some w) (tableGet k rest)))) sc)
+          (fun (e : Path (Option Score) (some (peerScoreOf w)) (some sc)) =>
+            cong (fun (o : Option Score) => option sc (fun (z : Score) => z) o) e)
+          (fun (e : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet k rest)) (some sc)) => ih e)
+          (peerIdSame k h) hg)
+      t
+
+def guardScorePutPeerOr : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (c : ScoreParams) -> (tick : Nat) -> (j : PeerId) -> (k : PeerId) -> (w : Peer) ->
+    (sc : Score) -> (t : PeerTable) ->
+    Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j t)) (some sc) ->
+    Path Score (peerScoreOf w) (peerScoreOf (tablePeerOr c tick k t)) ->
+    Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k w t))) (some sc) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (c : ScoreParams) (tick : Nat)
+      (j : PeerId) (k : PeerId) (w : Peer) (sc : Score) (t : PeerTable)
+      (hs : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j t)) (some sc))
+      (hw : Path Score (peerScoreOf w) (peerScoreOf (tablePeerOr c tick k t))) =>
+    fe (fun (d : Flag) => Path Flag (peerIdSame j k) d ->
+        Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k w t))) (some sc))
+      (fun (e : Path Flag (peerIdSame j k) flagYes) =>
+        (fun (jk : Path PeerId j k) =>
+          trans (Option Score)
+            (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k w t)))
+            (some (peerScoreOf w))
+            (some sc)
+            (cong (fun (o : Option Peer) => map (fun (v : Peer) => peerScoreOf v) o)
+              (trans (Option Peer) (tableGet j (tablePut k w t)) (tableGet k (tablePut k w t)) (some w)
+                (cong (fun (z : PeerId) => tableGet z (tablePut k w t)) jk)
+                (tableLawPutGet fe nq k w t)))
+            (cong (fun (z : Score) => some z)
+              (trans Score (peerScoreOf w) (peerScoreOf (tablePeerOr c tick k t)) sc hw
+                (guardTablePeerOrScore fe c tick k sc t
+                  (subst PeerId (fun (z : PeerId) =>
+                      Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet z t)) (some sc))
+                    j k jk hs)))))
+          (ps j k e))
+      (fun (e : Path Flag (peerIdSame j k) flagNo) =>
+        trans (Option Score)
+          (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k w t)))
+          (map (fun (v : Peer) => peerScoreOf v) (tableGet j t))
+          (some sc)
+          (cong (fun (o : Option Peer) => map (fun (v : Peer) => peerScoreOf v) o)
+            (guardTablePutOther fe ps j k w t e))
+          hs)
+      (peerIdSame j k) refl
+
+def guardScoreObserveIp : (fe : FlagElim) -> (x : AddrIp) -> (v : Peer) ->
+    Path Score (peerScoreOf (peerObserveIp x v)) (peerScoreOf v) :=
+  fun (fe : FlagElim) (x : AddrIp) (v : Peer) =>
+    elim (fun (u : AddrIp) => Path Score (peerScoreOf (peerObserveIp u v)) (peerScoreOf v))
+      refl
+      (fun (a : IpAddr) =>
+        fe (fun (c : Flag) =>
+            Path Score (peerScoreOf (flagIf c v
+              (flagIf (ipMember a (peerIpsOf v)) v
+                (peerOf (peerScoreOf v) (peerHistoryOf v) (peerStatusOf v) (ipCons a (peerIpsOf v)) (peerRoutableOf v)))))
+              (peerScoreOf v))
+          refl
+          (fe (fun (d : Flag) =>
+              Path Score (peerScoreOf (flagIf d v
+                (peerOf (peerScoreOf v) (peerHistoryOf v) (peerStatusOf v) (ipCons a (peerIpsOf v)) (peerRoutableOf v))))
+                (peerScoreOf v))
+            refl refl (ipMember a (peerIpsOf v)))
+          (natLe maxObservedIpsPerPeer (ipLen (peerIpsOf v))))
+      x
+
+def guardFrameClosedEventPeers : (fe : FlagElim) -> (k : PeerId) -> (b : BanState) ->
+    Path AllPeers (bsPeersOf (closedEvent k b)) (bsPeersOf b) :=
+  fun (fe : FlagElim) (k : PeerId) (b : BanState) =>
+    fe (fun (c : Flag) => Path AllPeers (bsPeersOf (flagIf c (bsPush (evPeerDisconnected k) b) b)) (bsPeersOf b))
+      refl refl (peerConnectedOrDisconnecting k (bsPeersOf b))
+
+def guardFrameConnHookBan : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path BanState (netBanOf (outNetOf (netConnHook g r c k s))) (netBanOf s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (c : Nat) (k : PeerId) (s : NetState) =>
+    fe (fun (a : Flag) => Path BanState (netBanOf (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
+        (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))))) (netBanOf s))
+      refl
+      (fe (fun (b : Flag) => Path BanState (netBanOf (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
+          (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s))))) (netBanOf s))
+        refl
+        (fe (fun (d : Flag) => Path BanState (netBanOf (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
+            (netShareStep (shareReserve c k (netShareOf s)) s)))) (netBanOf s))
+          refl refl
+          (rolePrivileged k r))
+        (isBanned (cfgScoreOf g) k (netBanOf s)))
+      (peerIdSame k (cfgLocalOf g))
+
+def guardFrameKeptAt : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (f : ConnStatus -> Option Nat) ->
+    (r : Roles) -> (x : Nat) -> (ys : PeerTable) -> (j : PeerId) ->
+    Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes -> (t : PeerTable) ->
+    Path (Option Peer)
+      (tableGet j (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+        (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+          flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t))
+      (tableGet j t) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat)
+      (ys : PeerTable) (j : PeerId) (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes)
+      (t : PeerTable) =>
+    elim (fun (t0 : PeerTable) => Path (Option Peer)
+        (tableGet j (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+          (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+            flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t0))
+        (tableGet j t0))
+      refl
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) =>
+        (fun (rsub : PeerTable)
+            (ih : Path (Option Peer) (tableGet j rsub) (tableGet j rest)) =>
+          fe (fun (c : Flag) => Path Flag (pruneGoes f r x ys h w rest) c ->
+              Path (Option Peer) (tableGet j (flagIf c rsub (ptCons h w rsub)))
+                (flagIf (peerIdSame j h) (some w) (tableGet j rest)))
+            (fun (g : Path Flag (pruneGoes f r x ys h w rest) flagYes) =>
+              fe (fun (d : Flag) => Path Flag (peerIdSame j h) d ->
+                  Path (Option Peer) (tableGet j rsub) (flagIf d (some w) (tableGet j rest)))
+                (fun (u : Path Flag (peerIdSame j h) flagYes) =>
+                  guardAbsurdNoYes (Path (Option Peer) (tableGet j rsub) (some w))
+                    (trans Flag flagNo (pruneGoes f r x ys h w rest) flagYes
+                      (sym (cong (fun (b : Flag) => option flagNo
+                          (fun (i : Nat) => natLess (natAddSat (pruneOlder f r i ys) (pruneSame f r i rest)) x)
+                          (flagIf b instantNone (f (peerStatusOf w))))
+                        (subst PeerId (fun (z : PeerId) => Path Flag (retentionProtectedOf (rolePolicy z r)) flagYes)
+                          j h (ps j h u) hp)))
+                      g))
+                (fun (u : Path Flag (peerIdSame j h) flagNo) => ih)
+                (peerIdSame j h) refl)
+            (fun (g : Path Flag (pruneGoes f r x ys h w rest) flagNo) =>
+              cong (fun (o : Option Peer) => flagIf (peerIdSame j h) (some w) o) ih)
+            (pruneGoes f r x ys h w rest) refl)
+          (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+            (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+              flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest))
+      t
+
+def guardFrameKept : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (f : ConnStatus -> Option Nat) ->
+    (r : Roles) -> (x : Nat) -> (xs : PeerTable) -> (j : PeerId) ->
+    Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes ->
+    Path (Option Peer) (tableGet j (pruneKept f r x xs)) (tableGet j xs) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat)
+      (xs : PeerTable) (j : PeerId) (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
+    guardFrameKeptAt fe ps f r x xs j hp xs
+
+-- guardReportAtLift: abstract-StepOut lift across the local-id check and
+-- reportApply (Q-S11-11 (a)). reportPenalty is this form instantiated at
+-- o = processPenalty .. (bsPeersOf b).
+def guardReportApplyLift : (P : AllPeers -> Type 0) -> (cap : Nat) -> (tick : Nat) -> (k : PeerId) ->
+    (o : StepOut) -> (b : BanState) -> P (stepPeersOf o) -> P (bsPeersOf (reportApply cap tick k o b)) :=
+  fun (P : AllPeers -> Type 0) (cap : Nat) (tick : Nat) (k : PeerId) (o : StepOut) (b : BanState)
+      (ho : P (stepPeersOf o)) =>
+    subst AllPeers P (stepPeersOf o) (bsPeersOf (reportApply cap tick k o b))
+      (sym (guardFrameApplyPeers cap tick k (stepActionOf o)
+        (banStateOf (stepPeersOf o) (bsTempOf b) (bsEventsOf b))))
+      ho
+
+def guardReportAtLift : (fe : FlagElim) -> (P : AllPeers -> Type 0) -> (cap : Nat) -> (tick : Nat) ->
+    (lid : PeerId) -> (k : PeerId) -> (o : StepOut) -> (b : BanState) ->
+    P (bsPeersOf b) -> P (stepPeersOf o) ->
+    P (bsPeersOf (flagIf (peerIdSame lid k) b (reportApply cap tick k o b))) :=
+  fun (fe : FlagElim) (P : AllPeers -> Type 0) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId)
+      (o : StepOut) (b : BanState) (hb : P (bsPeersOf b)) (ho : P (stepPeersOf o)) =>
+    fe (fun (f : Flag) => P (bsPeersOf (flagIf f b (reportApply cap tick k o b))))
+      hb (guardReportApplyLift P cap tick k o b ho) (peerIdSame lid k)
+
+def guardToBannedLift : (P : PeerTable -> Type 0) -> (tick : Nat) -> (k : PeerId) -> (v : Peer) ->
+    (a : AllPeers) -> P (apTableOf a) ->
+    ((st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) ->
+    P (apTableOf (stepPeersOf (toBannedStep tick k v a))) :=
+  fun (P : PeerTable -> Type 0) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) (ha : P (apTableOf a))
+      (hput : (st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) =>
+    elim (fun (t : ConnStatus) => P (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
+        (stepBanNew v (apBanAdd tick k v a))
+        (stepDisconnecting flagYes k v actDisconnect a)
+        (stepDisconnecting flagYes k v actDisconnect a)
+        (fun (b : Flag) => stepDisconnecting flagYes k v actNone a)
+        (fun (since : Nat) => stepBanNew v (apBanAdd tick k v (apDisconnectedDown a)))
+        (fun (since : Nat) => stepBanNew v a) t))))
+      (hput (connBanned tick))
+      (hput (connDisconnecting flagYes))
+      (hput (connDisconnecting flagYes))
+      (fun (b : Flag) => hput (connDisconnecting flagYes))
+      (fun (since : Nat) => hput (connBanned tick))
+      (fun (since : Nat) => ha)
+      (peerStatusOf v)
+
+def guardToDisconnectingLift : (P : PeerTable -> Type 0) -> (banned : Flag) -> (k : PeerId) -> (v : Peer) ->
+    (a : AllPeers) -> P (tablePut k (peerWithStatus (connDisconnecting banned) v) (apTableOf a)) ->
+    P (apTableOf (stepPeersOf (toDisconnectingAt banned k v a))) :=
+  fun (P : PeerTable -> Type 0) (banned : Flag) (k : PeerId) (v : Peer) (a : AllPeers)
+      (hput : P (tablePut k (peerWithStatus (connDisconnecting banned) v) (apTableOf a))) =>
+    elim (fun (t : ConnStatus) => P (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
+        (stepDisconnecting banned k v actNone a)
+        (stepDisconnecting banned k v (flagIf banned actDisconnect actDisconnectPx) a)
+        (stepDisconnecting banned k v (flagIf banned actDisconnect actDisconnectPx) a)
+        (fun (b : Flag) => stepDisconnecting banned k v actNone a)
+        (fun (since : Nat) => stepDisconnecting banned k v actNone (apDisconnectedDown a))
+        (fun (since : Nat) => stepDisconnecting banned k v actNone a) t))))
+      hput hput hput (fun (b : Flag) => hput) (fun (since : Nat) => hput) (fun (since : Nat) => hput)
+      (peerStatusOf v)
+
+def guardToDisconnectedLift : (fe : FlagElim) -> (P : PeerTable -> Type 0) -> (tick : Nat) -> (k : PeerId) ->
+    (v : Peer) -> (a : AllPeers) -> P (apTableOf a) ->
+    ((st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) ->
+    P (apTableOf (stepPeersOf (toDisconnectedAt tick k v a))) :=
+  fun (fe : FlagElim) (P : PeerTable -> Type 0) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers)
+      (ha : P (apTableOf a))
+      (hput : (st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) =>
+    elim (fun (t : ConnStatus) => P (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
+        (stepDisconnected tick k v a)
+        (stepDisconnected tick k v a)
+        (stepDisconnected tick k v a)
+        (fun (b : Flag) => flagIf b
+          (stepOutOf (apBanAdd tick k v a) (actBan (ipsNewToBan (peerIpsOf v) (apBannedOf a))))
+          (stepDisconnected tick k v a))
+        (fun (since : Nat) => stepOutOf a actNone)
+        (fun (since : Nat) => stepOutOf a actNone) t))))
+      (hput (connDisconnected tick))
+      (hput (connDisconnected tick))
+      (hput (connDisconnected tick))
+      (fun (b : Flag) =>
+        fe (fun (q : Flag) => P (apTableOf (stepPeersOf (flagIf q
+            (stepOutOf (apBanAdd tick k v a) (actBan (ipsNewToBan (peerIpsOf v) (apBannedOf a))))
+            (stepDisconnected tick k v a)))))
+          (hput (connBanned tick))
+          (hput (connDisconnected tick))
+          b)
+      (fun (since : Nat) => ha)
+      (fun (since : Nat) => ha)
+      (peerStatusOf v)
+
+def guardToConnectedLift : (P : PeerTable -> Type 0) -> (x : AddrIp) -> (k : PeerId) -> (v : Peer) ->
+    (a : AllPeers) -> P (tablePut k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a)) ->
+    P (apTableOf (toConnectedAt x k v a)) :=
+  fun (P : PeerTable -> Type 0) (x : AddrIp) (k : PeerId) (v : Peer) (a : AllPeers)
+      (hput : P (tablePut k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a))) =>
+    elim (fun (t : ConnStatus) => P (apTableOf (apSetStatus k (peerObserveIp x v) connConnected
+        (elim (fun (u : ConnStatus) => AllPeers) a a a
+          (fun (b : Flag) => a) (fun (since : Nat) => apDisconnectedDown a)
+          (fun (since : Nat) => allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+          t))))
+      hput hput hput (fun (b : Flag) => hput) (fun (since : Nat) => hput) (fun (since : Nat) => hput)
+      (peerStatusOf v)
+
+def guardToUnbannedLift : (P : PeerTable -> Type 0) -> (k : PeerId) -> (v : Peer) -> (a : AllPeers) ->
+    P (apTableOf a) -> ((st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) ->
+    P (apTableOf (stepPeersOf (toUnbannedAt k v a))) :=
+  fun (P : PeerTable -> Type 0) (k : PeerId) (v : Peer) (a : AllPeers) (ha : P (apTableOf a))
+      (hput : (st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) =>
+    elim (fun (t : ConnStatus) => P (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
+        (stepOutOf a actNone) (stepOutOf a actNone) (stepOutOf a actNone)
+        (fun (b : Flag) => stepDisconnecting flagNo k v actNone a)
+        (fun (since : Nat) => stepOutOf a actNone)
+        (fun (since : Nat) => stepOutOf (apDisconnectedUp (apSetStatus k v (connDisconnected since)
+          (allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))))
+          (actUnban (peerIpsOf v))) t))))
+      ha ha ha
+      (fun (b : Flag) => hput (connDisconnecting flagNo))
+      (fun (since : Nat) => ha)
+      (fun (since : Nat) => hput (connDisconnected since))
+      (peerStatusOf v)
+
+def guardMemberPrimeLift : (fe : FlagElim) -> (P : PeerTable -> Type 0) -> (c : ScoreParams) -> (tick : Nat) ->
+    (k : PeerId) -> (a : AllPeers) -> P (apTableOf a) ->
+    ((w : Peer) -> P (tablePut k (peerPrimed c tick w) (apTableOf a))) ->
+    P (apTableOf (memberPrime c tick k a)) :=
+  fun (fe : FlagElim) (P : PeerTable -> Type 0) (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers)
+      (ha : P (apTableOf a)) (hput : (w : Peer) -> P (tablePut k (peerPrimed c tick w) (apTableOf a))) =>
+    elim (fun (u : PeerTable) => P (apTableOf (option a
+        (fun (v : Peer) => allPeersOf (tablePut k (peerPrimed c tick v) (apTableOf a))
+          (bannedClearIps (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+        (tableGet k u))))
+      ha
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : P (apTableOf (option a
+            (fun (v : Peer) => allPeersOf (tablePut k (peerPrimed c tick v) (apTableOf a))
+              (bannedClearIps (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+            (tableGet k rest)))) =>
+        fe (fun (d : Flag) => P (apTableOf (option a
+            (fun (v : Peer) => allPeersOf (tablePut k (peerPrimed c tick v) (apTableOf a))
+              (bannedClearIps (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
+            (flagIf d (some w) (tableGet k rest)))))
+          (hput w) ih (peerIdSame k h))
+      (apTableOf a)
+
+def guardPenaltyAfterLift : (fe : FlagElim) -> (P : PeerTable -> Type 0) -> (p : Params) -> (c : ScoreParams) ->
+    (tick : Nat) -> (k : PeerId) -> (prior : Reputation) -> (v : Peer) -> (a : AllPeers) ->
+    P (apTableOf a) ->
+    ((st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a))) ->
+    P (tablePut k (peerEnsureBanned p c v) (apTableOf a)) ->
+    ((st : ConnStatus) -> P (tablePut k (peerWithStatus st (peerEnsureBanned p c v))
+      (tablePut k (peerEnsureBanned p c v) (apTableOf a)))) ->
+    P (apTableOf (stepPeersOf (penaltyAfter p c tick k prior v a))) :=
+  fun (fe : FlagElim) (P : PeerTable -> Type 0) (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId)
+      (prior : Reputation) (v : Peer) (a : AllPeers) (ha : P (apTableOf a))
+      (hv : (st : ConnStatus) -> P (tablePut k (peerWithStatus st v) (apTableOf a)))
+      (hb : P (tablePut k (peerEnsureBanned p c v) (apTableOf a)))
+      (hb2 : (st : ConnStatus) -> P (tablePut k (peerWithStatus st (peerEnsureBanned p c v))
+        (tablePut k (peerEnsureBanned p c v) (apTableOf a)))) =>
+    fe (fun (q : Flag) => P (apTableOf (stepPeersOf (flagIf q (stepOutOf a actNone) (penaltyRoute p c tick k v a)))))
+      ha
+      (elim (fun (r0 : Reputation) => P (apTableOf (stepPeersOf (elim (fun (u : Reputation) => StepOut)
+          (stepOutOf a actNone)
+          (flagIf (connIsConnectedOrDialing (peerStatusOf v)) (toDisconnectingAt flagYes k v a) (toDisconnectedAt tick k v a))
+          (toBannedAt p c tick k v a) r0))))
+        ha
+        (fe (fun (d : Flag) => P (apTableOf (stepPeersOf (flagIf d
+            (toDisconnectingAt flagYes k v a) (toDisconnectedAt tick k v a)))))
+          (guardToDisconnectingLift P flagYes k v a (hv (connDisconnecting flagYes)))
+          (guardToDisconnectedLift fe P tick k v a ha hv)
+          (connIsConnectedOrDialing (peerStatusOf v)))
+        (guardToBannedLift P tick k (peerEnsureBanned p c v) (apPutPeer k (peerEnsureBanned p c v) a) hb hb2)
+        (peerReputation c v))
+      (reputationEq prior (peerReputation c v))
+
+def guardOptionStepLift : (fe : FlagElim) -> (P : PeerTable -> Type 0) -> (a : AllPeers) -> (k : PeerId) ->
+    (F : Peer -> StepOut) -> P (apTableOf a) -> ((w : Peer) -> P (apTableOf (stepPeersOf (F w)))) ->
+    (t : PeerTable) -> P (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k t)))) :=
+  fun (fe : FlagElim) (P : PeerTable -> Type 0) (a : AllPeers) (k : PeerId) (F : Peer -> StepOut)
+      (ha : P (apTableOf a)) (hf : (w : Peer) -> P (apTableOf (stepPeersOf (F w)))) (t : PeerTable) =>
+    elim (fun (u : PeerTable) => P (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k u)))))
+      ha
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : P (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k rest))))) =>
+        fe (fun (d : Flag) => P (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (flagIf d (some w) (tableGet k rest))))))
+          (hf w) ih (peerIdSame k h))
+      t
+
+-- Abstract PeerIds walk eliminators (keep step opaque inside elim motives).
+def guardPeerIdsWalkInv : (P : BanState -> Type 0) -> (step : PeerId -> BanState -> BanState) ->
+    (b0 : BanState) -> P b0 -> ((h : PeerId) -> (b : BanState) -> P b -> P (step h b)) -> (ks : PeerIds) ->
+    P (elim (fun (t : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) ks) :=
+  fun (P : BanState -> Type 0) (step : PeerId -> BanState -> BanState) (b0 : BanState) (hb0 : P b0)
+      (hstep : (h : PeerId) -> (b : BanState) -> P b -> P (step h b)) (ks : PeerIds) =>
+    elim (fun (t : PeerIds) =>
+        P (elim (fun (u : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) t))
+      hb0
+      (fun (h : PeerId) (rest : PeerIds)
+          (ih : P (elim (fun (u : PeerIds) => BanState) b0 (fun (h1 : PeerId) (r1 : PeerIds) (b1 : BanState) => step h1 b1) rest)) =>
+        hstep h (elim (fun (u : PeerIds) => BanState) b0 (fun (h1 : PeerId) (r1 : PeerIds) (b1 : BanState) => step h1 b1) rest) ih)
+      ks
+
+def guardPeerIdsWalkOther : (fe : FlagElim) -> (P : BanState -> Type 0) -> (step : PeerId -> BanState -> BanState) ->
+    (b0 : BanState) -> (j : PeerId) -> P b0 ->
+    ((h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagNo -> P b -> P (step h b)) ->
+    (ks : PeerIds) -> Path Flag (peerIdMember j ks) flagNo ->
+    P (elim (fun (t : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) ks) :=
+  fun (fe : FlagElim) (P : BanState -> Type 0) (step : PeerId -> BanState -> BanState) (b0 : BanState) (j : PeerId)
+      (hb0 : P b0)
+      (hstep : (h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagNo -> P b -> P (step h b))
+      (ks : PeerIds) =>
+    elim (fun (t : PeerIds) => Path Flag (peerIdMember j t) flagNo ->
+        P (elim (fun (u : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) t))
+      (fun (hm : Path Flag flagNo flagNo) => hb0)
+      (fun (h : PeerId) (rest : PeerIds) =>
+        (fun (ihb : BanState) (ih : Path Flag (peerIdMember j rest) flagNo -> P ihb)
+            (hm : Path Flag (peerIdMember j (pidCons h rest)) flagNo) =>
+          fe (fun (d : Flag) => Path Flag (peerIdSame j h) d ->
+              Path Flag (flagIf d flagYes (peerIdMember j rest)) flagNo -> P (step h ihb))
+            (fun (e : Path Flag (peerIdSame j h) flagYes) (hf : Path Flag flagYes flagNo) =>
+              guardAbsurdNoYes (P (step h ihb)) (sym hf))
+            (fun (e : Path Flag (peerIdSame j h) flagNo) (hr : Path Flag (peerIdMember j rest) flagNo) =>
+              hstep h ihb e (ih hr))
+            (peerIdSame j h) refl hm)
+          (elim (fun (u : PeerIds) => BanState) b0 (fun (h1 : PeerId) (r1 : PeerIds) (b1 : BanState) => step h1 b1) rest))
+      ks
+
+def guardPeerIdsWalkMember : (fe : FlagElim) -> (I : BanState -> Type 0) -> (Q : BanState -> Type 0) ->
+    (step : PeerId -> BanState -> BanState) -> (b0 : BanState) -> (j : PeerId) -> I b0 ->
+    ((h : PeerId) -> (b : BanState) -> I b -> I (step h b)) ->
+    ((h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagYes -> I b -> Q (step h b)) ->
+    ((h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagNo -> Q b -> Q (step h b)) ->
+    (ks : PeerIds) -> Path Flag (peerIdMember j ks) flagYes ->
+    Q (elim (fun (t : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) ks) :=
+  fun (fe : FlagElim) (I : BanState -> Type 0) (Q : BanState -> Type 0) (step : PeerId -> BanState -> BanState)
+      (b0 : BanState) (j : PeerId) (hi0 : I b0)
+      (hinv : (h : PeerId) -> (b : BanState) -> I b -> I (step h b))
+      (hself : (h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagYes -> I b -> Q (step h b))
+      (hother : (h : PeerId) -> (b : BanState) -> Path Flag (peerIdSame j h) flagNo -> Q b -> Q (step h b))
+      (ks : PeerIds) =>
+    elim (fun (t : PeerIds) => Path Flag (peerIdMember j t) flagYes ->
+        Q (elim (fun (u : PeerIds) => BanState) b0 (fun (h : PeerId) (rest : PeerIds) (ih : BanState) => step h ih) t))
+      (fun (hm : Path Flag flagNo flagYes) => guardAbsurdNoYes (Q b0) hm)
+      (fun (h : PeerId) (rest : PeerIds) =>
+        (fun (ihb : BanState) (hhi : I ihb) (ih : Path Flag (peerIdMember j rest) flagYes -> Q ihb)
+            (hm : Path Flag (peerIdMember j (pidCons h rest)) flagYes) =>
+          fe (fun (d : Flag) => Path Flag (peerIdSame j h) d ->
+              Path Flag (flagIf d flagYes (peerIdMember j rest)) flagYes -> Q (step h ihb))
+            (fun (e : Path Flag (peerIdSame j h) flagYes) (hy : Path Flag flagYes flagYes) => hself h ihb e hhi)
+            (fun (e : Path Flag (peerIdSame j h) flagNo) (hr : Path Flag (peerIdMember j rest) flagYes) =>
+              hother h ihb e (ih hr))
+            (peerIdSame j h) refl hm)
+          (elim (fun (u : PeerIds) => BanState) b0 (fun (h1 : PeerId) (r1 : PeerIds) (b1 : BanState) => step h1 b1) rest)
+          (guardPeerIdsWalkInv I step b0 hi0 hinv rest))
+      ks
+
+def guardPruneWalkInv : (fe : FlagElim) -> (P : BanState -> Type 0) -> (step : PeerId -> BanState -> BanState) ->
+    ((h : PeerId) -> (b : BanState) -> P b -> P (step h b)) ->
+    (xs : PeerTable) -> (n : Nat) -> (b : BanState) -> P b ->
+    P (elim (fun (t : PeerTable) => Nat -> BanState -> BanState) (fun (m : Nat) (s : BanState) => s)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat -> BanState -> BanState) =>
+        fun (m : Nat) (s : BanState) => ih (natSub m 1) (flagIf (natLe m 0) s (step h s))) xs n b) :=
+  fun (fe : FlagElim) (P : BanState -> Type 0) (step : PeerId -> BanState -> BanState)
+      (hstep : (h : PeerId) -> (b : BanState) -> P b -> P (step h b)) (xs : PeerTable) =>
+    elim (fun (t : PeerTable) => (n : Nat) -> (b : BanState) -> P b ->
+        P (elim (fun (u : PeerTable) => Nat -> BanState -> BanState) (fun (m : Nat) (s : BanState) => s)
+          (fun (h : PeerId) (w : Peer) (rest : PeerTable) (ih : Nat -> BanState -> BanState) =>
+            fun (m : Nat) (s : BanState) => ih (natSub m 1) (flagIf (natLe m 0) s (step h s))) t n b))
+      (fun (n : Nat) (b : BanState) (hb : P b) => hb)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : (n : Nat) -> (b : BanState) -> P b ->
+            P (elim (fun (u : PeerTable) => Nat -> BanState -> BanState) (fun (m : Nat) (s : BanState) => s)
+              (fun (h1 : PeerId) (w1 : Peer) (r1 : PeerTable) (ih1 : Nat -> BanState -> BanState) =>
+                fun (m : Nat) (s : BanState) => ih1 (natSub m 1) (flagIf (natLe m 0) s (step h1 s))) rest n b))
+          (n : Nat) (b : BanState) (hb : P b) =>
+        ih (natSub n 1) (flagIf (natLe n 0) b (step h b))
+          (fe (fun (q : Flag) => P (flagIf q b (step h b))) hb (hstep h b hb) (natLe n 0)))
+      xs
+
+-- (ii) tableLawFloorKept, floor helpers, factored inPenalty floor pair
+-- (Q-S11-11 (a)), and the 5 nontrivial concrete netStep floor laws.
+def tableLawFloorKeptAt : (fe : FlagElim) -> (c : ScoreParams) -> (f : ConnStatus -> Option Nat) ->
+    (r : Roles) -> (x : Nat) -> (ys : PeerTable) -> (t : PeerTable) ->
+    Path Flag (tableFloorFlag c t) flagYes ->
+    Path Flag (tableFloorFlag c (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+      (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+        flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t)) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat)
+      (ys : PeerTable) (t : PeerTable) =>
+    elim (fun (t0 : PeerTable) => Path Flag (tableFloorFlag c t0) flagYes ->
+        Path Flag (tableFloorFlag c (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+          (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+            flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t0)) flagYes)
+      (fun (ht : Path Flag flagYes flagYes) => refl)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable) =>
+        (fun (rsub : PeerTable)
+            (ih : Path Flag (tableFloorFlag c rest) flagYes -> Path Flag (tableFloorFlag c rsub) flagYes)
+            (ht : Path Flag (tableFloorFlag c (ptCons h w rest)) flagYes) =>
+          fe (fun (q : Flag) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) q ->
+              Path Flag (flagIf q (tableFloorFlag c rest) flagNo) flagYes ->
+              Path Flag (tableFloorFlag c (flagIf (pruneGoes f r x ys h w rest) rsub (ptCons h w rsub))) flagYes)
+            (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes)
+                (hr : Path Flag (tableFloorFlag c rest) flagYes) =>
+              fe (fun (b : Flag) => Path Flag (tableFloorFlag c (flagIf b rsub (ptCons h w rsub))) flagYes)
+                (ih hr)
+                (trans Flag (tableFloorFlag c (ptCons h w rsub)) (tableFloorFlag c rsub) flagYes
+                  (cong (fun (q : Flag) => flagIf q (tableFloorFlag c rsub) flagNo) e1) (ih hr))
+                (pruneGoes f r x ys h w rest))
+            (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagNo)
+                (hr : Path Flag flagNo flagYes) =>
+              guardAbsurdNoYes
+                (Path Flag (tableFloorFlag c (flagIf (pruneGoes f r x ys h w rest) rsub (ptCons h w rsub))) flagYes) hr)
+            (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) refl ht)
+          (elim (fun (t2 : PeerTable) => PeerTable) ptNil
+            (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
+              flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest))
+      t
+
+def tableLawFloorKept : (fe : FlagElim) -> (c : ScoreParams) -> (f : ConnStatus -> Option Nat) ->
+    (r : Roles) -> (x : Nat) -> (xs : PeerTable) ->
+    Path Flag (tableFloorFlag c xs) flagYes ->
+    Path Flag (tableFloorFlag c (pruneKept f r x xs)) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat)
+      (xs : PeerTable) (ht : Path Flag (tableFloorFlag c xs) flagYes) =>
+    tableLawFloorKeptAt fe c f r x xs xs ht
+
+def guardFloorTablePeerOr : (fe : FlagElim) -> (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) ->
+    (t : PeerTable) -> ScoreMinLeDefault c ->
+    Path Flag (tableFloorFlag c t) flagYes ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (tablePeerOr c tick k t)))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (tick : Nat) (k : PeerId) (t : PeerTable) (md : ScoreMinLeDefault c) =>
+    elim (fun (u : PeerTable) => Path Flag (tableFloorFlag c u) flagYes ->
+        Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (tablePeerOr c tick k u)))) flagYes)
+      (fun (ht : Path Flag flagYes flagYes) => md)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (tableFloorFlag c rest) flagYes ->
+            Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (tablePeerOr c tick k rest)))) flagYes)
+          (ht : Path Flag (tableFloorFlag c (ptCons h w rest)) flagYes) =>
+        fe (fun (q : Flag) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) q ->
+            Path Flag (flagIf q (tableFloorFlag c rest) flagNo) flagYes ->
+            Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (tablePeerOr c tick k (ptCons h w rest))))) flagYes)
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes)
+              (hr : Path Flag (tableFloorFlag c rest) flagYes) =>
+            fe (fun (d : Flag) =>
+                Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf
+                  (option (peerUnidentified c tick) (fun (v : Peer) => v) (flagIf d (some w) (tableGet k rest)))))) flagYes)
+              e1
+              (ih hr)
+              (peerIdSame k h))
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagNo)
+              (hr : Path Flag flagNo flagYes) =>
+            guardAbsurdNoYes
+              (Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (tablePeerOr c tick k (ptCons h w rest))))) flagYes) hr)
+          (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) refl ht)
+      t
+
+def guardFloorPeerEnsureBanned : (fe : FlagElim) -> (to : SgnLeTotal) -> (p : Params) -> (c : ScoreParams) ->
+    (v : Peer) -> ScoreMinLeMax c ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (peerEnsureBanned p c v)))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (p : Params) (c : ScoreParams) (v : Peer)
+      (mm : ScoreMinLeMax c)
+      (hv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+    fe (fun (q : Flag) =>
+        Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (flagIf q v
+          (peerOf (scoreApplyPenalty p c penFatal (peerScoreOf v)) (peerHistoryOf v)
+            (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)))))) flagYes)
+      hv
+      (scoreLawPenaltyFloor fe to p c penFatal (peerScoreOf v) mm)
+      (reputationEq (peerReputation c v) repBanned)
+
+def guardFloorPeerApplyPenalty : (fe : FlagElim) -> (to : SgnLeTotal) -> (p : Params) -> (c : ScoreParams) ->
+    (pol : PeerPolicy) -> (x : Penalty) -> (v : Peer) -> ScoreMinLeMax c ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes ->
+    Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (peerApplyPenalty p c pol x v)))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty)
+      (v : Peer) (mm : ScoreMinLeMax c)
+      (hv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+    fe (fun (q : Flag) =>
+        Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (flagIf q
+          (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x)
+            (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v)))) flagYes)
+      (scoreLawPenaltyFloor fe to p c x (peerScoreOf v) mm)
+      hv
+      (policyAppliesFlag pol x)
+
+def guardFloorOptionStep : (fe : FlagElim) -> (c : ScoreParams) -> (a : AllPeers) -> (k : PeerId) ->
+    (F : Peer -> StepOut) ->
+    Path Flag (tableFloorFlag c (apTableOf a)) flagYes ->
+    ((w : Peer) -> Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes ->
+      Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (F w)))) flagYes) ->
+    (t : PeerTable) -> Path Flag (tableFloorFlag c t) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k t))))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (a : AllPeers) (k : PeerId) (F : Peer -> StepOut)
+      (ha : Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+      (hf : (w : Peer) -> Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes ->
+        Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (F w)))) flagYes)
+      (t : PeerTable) =>
+    elim (fun (u : PeerTable) => Path Flag (tableFloorFlag c u) flagYes ->
+        Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k u))))) flagYes)
+      (fun (ht : Path Flag flagYes flagYes) => ha)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (tableFloorFlag c rest) flagYes ->
+            Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k rest))))) flagYes)
+          (ht : Path Flag (tableFloorFlag c (ptCons h w rest)) flagYes) =>
+        fe (fun (q : Flag) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) q ->
+            Path Flag (flagIf q (tableFloorFlag c rest) flagNo) flagYes ->
+            Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k (ptCons h w rest)))))) flagYes)
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes)
+              (hr : Path Flag (tableFloorFlag c rest) flagYes) =>
+            fe (fun (d : Flag) =>
+                Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F
+                  (flagIf d (some w) (tableGet k rest)))))) flagYes)
+              (hf w e1)
+              (ih hr)
+              (peerIdSame k h))
+          (fun (e1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagNo)
+              (hr : Path Flag flagNo flagYes) =>
+            guardAbsurdNoYes
+              (Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k (ptCons h w rest)))))) flagYes)
+              hr)
+          (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) refl ht)
+      t
+
+-- Factored inPenalty floor pair (Q-S11-11 (a)): processPenalty on AllPeers
+-- plus abstract-StepOut reportApply/local-id floor lift.
+def guardFloorProcessPenalty : (fe : FlagElim) -> (to : SgnLeTotal) -> (p : Params) -> (c : ScoreParams) ->
+    (pol : PeerPolicy) -> (x : Penalty) -> (tick : Nat) -> (k : PeerId) -> (a : AllPeers) ->
+    ScoreMinLeMax c ->
+    Path Flag (tableFloorFlag c (apTableOf a)) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (stepPeersOf (processPenalty p c pol x tick k a)))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty)
+      (tick : Nat) (k : PeerId) (a : AllPeers) (mm : ScoreMinLeMax c)
+      (ha : Path Flag (tableFloorFlag c (apTableOf a)) flagYes) =>
+    guardFloorOptionStep fe c a k (penaltyOnPeer p c pol x tick k a) ha
+      (fun (w : Peer) (hw : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes) =>
+        (fun (v1 : Peer) (hv1 : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v1))) flagYes) =>
+          (fun (ht1 : Path Flag (tableFloorFlag c (tablePut k v1 (apTableOf a))) flagYes)
+              (hbv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf (peerEnsureBanned p c v1)))) flagYes) =>
+            guardPenaltyAfterLift fe (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes)
+              p c tick k (peerReputation c w) v1 (apPutPeer k v1 a)
+              ht1
+              (fun (st : ConnStatus) => tableLawFloorPut fe c k (peerWithStatus st v1) (tablePut k v1 (apTableOf a)) ht1 hv1)
+              (tableLawFloorPut fe c k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)) ht1 hbv)
+              (fun (st : ConnStatus) =>
+                tableLawFloorPut fe c k (peerWithStatus st (peerEnsureBanned p c v1))
+                  (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)))
+                  (tableLawFloorPut fe c k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)) ht1 hbv) hbv))
+            (tableLawFloorPut fe c k v1 (apTableOf a) ha hv1)
+            (guardFloorPeerEnsureBanned fe to p c v1 mm hv1))
+          (peerApplyPenalty p c pol x w)
+          (guardFloorPeerApplyPenalty fe to p c pol x w mm hw))
+      (apTableOf a) ha
+
+def guardFloorReportAt : (fe : FlagElim) -> (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
+    (lid : PeerId) -> (k : PeerId) -> (o : StepOut) -> (b : BanState) ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (stepPeersOf o))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf (flagIf (peerIdSame lid k) b (reportApply cap tick k o b))))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId)
+      (o : StepOut) (b : BanState)
+      (hb : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes)
+      (ho : Path Flag (tableFloorFlag c (apTableOf (stepPeersOf o))) flagYes) =>
+    guardReportAtLift fe (fun (a : AllPeers) => Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+      cap tick lid k o b hb ho
+
+def guardFloorDisconnectPeer : (fe : FlagElim) -> (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
+    (px : Flag) -> (k : PeerId) -> (b : BanState) -> ScoreMinLeDefault c ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf (disconnectPeer c cap tick px k b)))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (cap : Nat) (tick : Nat) (px : Flag) (k : PeerId) (b : BanState)
+      (md : ScoreMinLeDefault c) (hb : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes) =>
+    guardReportApplyLift (fun (a : AllPeers) => Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+      cap tick k (toDisconnectingKey c tick flagNo k (bsPeersOf b))
+      (bsPush (flagIf px (evDisconnectPx k) (evDisconnect k)) b)
+      (guardToDisconnectingLift (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes)
+        flagNo k (tablePeerOr c tick k (apTableOf (bsPeersOf b))) (bsPeersOf b)
+        (tableLawFloorPut fe c k (peerWithStatus (connDisconnecting flagNo) (tablePeerOr c tick k (apTableOf (bsPeersOf b))))
+          (apTableOf (bsPeersOf b)) hb (guardFloorTablePeerOr fe c tick k (apTableOf (bsPeersOf b)) md hb)))
+
+def guardLawFloorPruneWalk : (fe : FlagElim) -> (c : ScoreParams) -> (l : SlotLimits) -> (tick : Nat) ->
+    ScoreMinLeDefault c -> (xs : PeerTable) -> (n : Nat) -> (b : BanState) ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf (pruneWalk c l tick xs n b)))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (l : SlotLimits) (tick : Nat) (md : ScoreMinLeDefault c)
+      (xs : PeerTable) (n : Nat) (b : BanState)
+      (hb : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes) =>
+    guardPruneWalkInv fe
+      (fun (s : BanState) => Path Flag (tableFloorFlag c (apTableOf (bsPeersOf s))) flagYes)
+      (fun (h : PeerId) (s : BanState) => disconnectPeer c (tempBanCapOf l) tick flagYes h s)
+      (fun (h : PeerId) (s : BanState) (hs : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf s))) flagYes) =>
+        guardFloorDisconnectPeer fe c (tempBanCapOf l) tick flagYes h s md hs)
+      xs n b hb
+
+def guardFloorRegisterConn : (fe : FlagElim) -> (c : ScoreParams) -> (tick : Nat) -> (x : AddrIp) ->
+    (k : PeerId) -> (a : AllPeers) -> ScoreMinLeDefault c ->
+    Path Flag (tableFloorFlag c (apTableOf a)) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (registerConnection c tick x k a))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (tick : Nat) (x : AddrIp) (k : PeerId) (a : AllPeers)
+      (md : ScoreMinLeDefault c) (ha : Path Flag (tableFloorFlag c (apTableOf a)) flagYes) =>
+    fe (fun (q : Flag) =>
+        Path Flag (tableFloorFlag c (apTableOf (flagIf q a (toConnectedAt x k (tablePeerOr c tick k (apTableOf a)) a)))) flagYes)
+      ha
+      ((fun (v : Peer) (hv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+          guardToConnectedLift (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes) x k v a
+            (tableLawFloorPut fe c k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) ha
+              (subst Score (fun (z : Score) => Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf z)) flagYes)
+                (peerScoreOf v) (peerScoreOf (peerObserveIp x v)) (sym (guardScoreObserveIp fe x v)) hv)))
+        (tablePeerOr c tick k (apTableOf a))
+        (guardFloorTablePeerOr fe c tick k (apTableOf a) md ha))
+      (peerBanned c k a)
+
+def guardLawFloorConnected : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    ScoreMinLeDefault (cfgScoreOf g) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netConnected g r tick k d x s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp)
+      (s : NetState) (md : ScoreMinLeDefault (cfgScoreOf g))
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    (fun (b : BanState) (hb : Path Flag (tableFloorFlag (cfgScoreOf g) (apTableOf (bsPeersOf b))) flagYes) =>
+      fe (fun (q : Flag) =>
+          Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (flagIf q
+            (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s)
+              (replyConnect connectDropped))
+            (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk))))) flagYes)
+        (guardFloorDisconnectPeer fe (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b md hb)
+        hb
+        (limitDrop (cfgLimitsOf g) d (rolePrivileged k r) (apTableOf (bsPeersOf b))))
+      (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))
+        (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s)))
+      (guardFloorRegisterConn fe (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)) md h)
+
+def guardLawFloorCommittee : (fe : FlagElim) -> (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
+    (ks : PeerIds) -> (b : BanState) -> ScoreMinLeMax c ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf (committeeUpdate c cap tick ks b)))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (cap : Nat) (tick : Nat) (ks : PeerIds) (b : BanState)
+      (mm : ScoreMinLeMax c) (hb : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes) =>
+    guardPeerIdsWalkInv
+      (fun (s : BanState) => Path Flag (tableFloorFlag c (apTableOf (bsPeersOf s))) flagYes)
+      (fun (h : PeerId) (s : BanState) => reportApply cap tick h (committeeMember c tick h (bsPeersOf s)) s)
+      (forgiveTemp ks b) hb
+      (fun (h : PeerId) (s : BanState) (hs : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf s))) flagYes) =>
+        guardReportApplyLift (fun (a : AllPeers) => Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+          cap tick h (committeeMember c tick h (bsPeersOf s)) s
+          (guardFloorOptionStep fe c (bsPeersOf s) h
+            (fun (v : Peer) => stepOutOf (memberPrime c tick h (stepPeersOf (toUnbannedAt h v (bsPeersOf s))))
+              (stepActionOf (toUnbannedAt h v (bsPeersOf s))))
+            hs
+            (fun (w : Peer) (hw : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf w))) flagYes) =>
+              (fun (a1 : AllPeers) (ha1 : Path Flag (tableFloorFlag c (apTableOf a1)) flagYes) =>
+                guardMemberPrimeLift fe (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes) c tick h a1 ha1
+                  (fun (u : Peer) => tableLawFloorPut fe c h (peerPrimed c tick u) (apTableOf a1) ha1 mm))
+                (stepPeersOf (toUnbannedAt h w (bsPeersOf s)))
+                (guardToUnbannedLift (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes) h w (bsPeersOf s) hs
+                  (fun (st : ConnStatus) => tableLawFloorPut fe c h (peerWithStatus st w) (apTableOf (bsPeersOf s)) hs hw)))
+            (apTableOf (bsPeersOf s)) hs))
+      ks
+
+def guardLawFloorRegisterDisc : (fe : FlagElim) -> (c : ScoreParams) -> (l : SlotLimits) -> (r : Roles) ->
+    (tick : Nat) -> (k : PeerId) -> (b : BanState) -> ScoreMinLeDefault c ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes ->
+    Path Flag (tableFloorFlag c (apTableOf (bsPeersOf (registerDisconnected c l r tick k b)))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (l : SlotLimits) (r : Roles) (tick : Nat) (k : PeerId) (b : BanState)
+      (md : ScoreMinLeDefault c) (hb : Path Flag (tableFloorFlag c (apTableOf (bsPeersOf b))) flagYes) =>
+    (fun (o : StepOut) (ho : Path Flag (tableFloorFlag c (apTableOf (stepPeersOf o))) flagYes) =>
+      trans Flag
+        (tableFloorFlag c (apTableOf (bsPeersOf (banOnlyApply (tempBanCapOf l) tick k
+          (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) b))))
+        (tableFloorFlag c (apTableOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o)))))
+        flagYes
+        (cong (fun (a : AllPeers) => tableFloorFlag c (apTableOf a))
+          (guardFrameBanOnlyPeers (tempBanCapOf l) tick k
+            (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) b))
+        (tableLawFloorKept fe c bannedInstant r (bannedExcess l (pruneDisconnected l r (stepPeersOf o)))
+          (apTableOf (pruneDisconnected l r (stepPeersOf o)))
+          (tableLawFloorKept fe c disconnectedInstant r (disconnectedExcess l (stepPeersOf o))
+            (apTableOf (stepPeersOf o)) ho)))
+      (toDisconnectedKey c tick k (bsPeersOf b))
+      ((fun (v : Peer) (hv : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+          guardToDisconnectedLift fe (fun (t : PeerTable) => Path Flag (tableFloorFlag c t) flagYes) tick k v (bsPeersOf b) hb
+            (fun (st : ConnStatus) => tableLawFloorPut fe c k (peerWithStatus st v) (apTableOf (bsPeersOf b)) hb hv))
+        (tablePeerOr c tick k (apTableOf (bsPeersOf b)))
+        (guardFloorTablePeerOr fe c tick k (apTableOf (bsPeersOf b)) md hb))
+
+def floorLawStepPrune : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (ks : PeerIds) -> (s : NetState) -> ScoreMinLeDefault (cfgScoreOf g) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inPrune ks) s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState)
+      (md : ScoreMinLeDefault (cfgScoreOf g)) (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    guardLawFloorPruneWalk fe (cfgScoreOf g) (cfgLimitsOf g) tick md
+      (pruneCandidates r (pruneSort (pruneTieOrder ks (apTableOf (bsPeersOf (netBanOf s))))))
+      (pruneExcess (cfgLimitsOf g) (apTableOf (bsPeersOf (netBanOf s))))
+      (netBanOf s) h
+
+def floorLawStepConnHook : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inConnHook c k) s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (s : NetState)
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    trans Flag
+      (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inConnHook c k) s)))
+      (netFloorFlag (cfgScoreOf g) s)
+      flagYes
+      (cong (fun (b : BanState) => tableFloorFlag (cfgScoreOf g) (apTableOf (bsPeersOf b)))
+        (guardFrameConnHookBan fe g r c k s))
+      h
+
+def floorLawStepConnected : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (s : NetState) ->
+    ScoreMinLeDefault (cfgScoreOf g) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inConnected k d x) s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp)
+      (s : NetState) (md : ScoreMinLeDefault (cfgScoreOf g))
+      (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    guardLawFloorConnected fe g r tick k d x s md h
+
+def floorLawStepCommittee : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (ks : PeerIds) -> (s : NetState) -> ScoreMinLeMax (cfgScoreOf g) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inCommittee ks) s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (s : NetState)
+      (mm : ScoreMinLeMax (cfgScoreOf g)) (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    guardLawFloorCommittee fe (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick ks (netBanOf s) mm h
+
+def floorLawStepClosed : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (k : PeerId) -> (s : NetState) -> ScoreMinLeDefault (cfgScoreOf g) ->
+    Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes ->
+    Path Flag (netFloorFlag (cfgScoreOf g) (outNetOf (netStep g r tick (inClosed k) s))) flagYes :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (s : NetState)
+      (md : ScoreMinLeDefault (cfgScoreOf g)) (h : Path Flag (netFloorFlag (cfgScoreOf g) s) flagYes) =>
+    guardLawFloorRegisterDisc fe (cfgScoreOf g) (cfgLimitsOf g) r tick k (closedEvent k (netBanOf s)) md
+      (trans Flag
+        (tableFloorFlag (cfgScoreOf g) (apTableOf (bsPeersOf (closedEvent k (netBanOf s)))))
+        (netFloorFlag (cfgScoreOf g) s)
+        flagYes
+        (cong (fun (a : AllPeers) => tableFloorFlag (cfgScoreOf g) (apTableOf a))
+          (guardFrameClosedEventPeers fe k (netBanOf s)))
+        h)
+
+-- (iii) A1 score laws: factored inPenalty laws (Q-S11-11 (a)) and the 6
+-- concrete netStep A1 laws for inPrune, inConnHook, inConnected, inCommittee
+-- (Other and Member), and inClosed.
+def guardScoreAtPut : (fe : FlagElim) -> (nq : NatEqSelf) -> (Q : Score -> Flag) -> (k : PeerId) ->
+    (w : Peer) -> (t : PeerTable) -> Path Flag (Q (peerScoreOf w)) flagYes ->
+    Path Flag (option flagNo (fun (z : Peer) => Q (peerScoreOf z)) (tableGet k (tablePut k w t))) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (Q : Score -> Flag) (k : PeerId) (w : Peer) (t : PeerTable)
+      (hq : Path Flag (Q (peerScoreOf w)) flagYes) =>
+    trans Flag
+      (option flagNo (fun (z : Peer) => Q (peerScoreOf z)) (tableGet k (tablePut k w t)))
+      (Q (peerScoreOf w))
+      flagYes
+      (cong (fun (o : Option Peer) => option flagNo (fun (z : Peer) => Q (peerScoreOf z)) o)
+        (tableLawPutGet fe nq k w t))
+      hq
+
+def guardOptionStepSome : (Q : Peer -> Flag) -> (a : AllPeers) -> (k : PeerId) -> (F : Peer -> StepOut) ->
+    (v : Peer) -> Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path Flag (option flagNo Q (tableGet k (apTableOf (stepPeersOf (F v))))) flagYes ->
+    Path Flag (option flagNo Q (tableGet k (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k (apTableOf a))))))) flagYes :=
+  fun (Q : Peer -> Flag) (a : AllPeers) (k : PeerId) (F : Peer -> StepOut) (v : Peer)
+      (hv : Path (Option Peer) (tableGet k (apTableOf a)) (some v))
+      (hf : Path Flag (option flagNo Q (tableGet k (apTableOf (stepPeersOf (F v))))) flagYes) =>
+    trans Flag
+      (option flagNo Q (tableGet k (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k (apTableOf a)))))))
+      (option flagNo Q (tableGet k (apTableOf (stepPeersOf (F v)))))
+      flagYes
+      (cong (fun (o : Option Peer) => option flagNo Q (tableGet k (apTableOf (stepPeersOf (option (stepOutOf a actNone) F o))))) hv)
+      hf
+
+def guardPenaltyAfterSelfQ : (fe : FlagElim) -> (nq : NatEqSelf) -> (Q : Score -> Flag) ->
+    (p : Params) -> (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) -> (prior : Reputation) ->
+    (v1 : Peer) -> (a : AllPeers) ->
+    Path Flag (Q (peerScoreOf v1)) flagYes ->
+    Path Flag (Q (scoreApplyPenalty p c penFatal (peerScoreOf v1))) flagYes ->
+    Path Flag (option flagNo (fun (w : Peer) => Q (peerScoreOf w))
+      (tableGet k (apTableOf (stepPeersOf (penaltyAfter p c tick k prior v1 (apPutPeer k v1 a)))))) flagYes :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (Q : Score -> Flag) (p : Params) (c : ScoreParams)
+      (tick : Nat) (k : PeerId) (prior : Reputation) (v1 : Peer) (a : AllPeers)
+      (h1 : Path Flag (Q (peerScoreOf v1)) flagYes)
+      (hfatal : Path Flag (Q (scoreApplyPenalty p c penFatal (peerScoreOf v1))) flagYes) =>
+    (fun (hv2 : Path Flag (Q (peerScoreOf (peerEnsureBanned p c v1))) flagYes) =>
+      guardPenaltyAfterLift fe
+        (fun (t : PeerTable) => Path Flag (option flagNo (fun (w : Peer) => Q (peerScoreOf w)) (tableGet k t)) flagYes)
+        p c tick k prior v1 (apPutPeer k v1 a)
+        (guardScoreAtPut fe nq Q k v1 (apTableOf a) h1)
+        (fun (st : ConnStatus) => guardScoreAtPut fe nq Q k (peerWithStatus st v1) (tablePut k v1 (apTableOf a)) h1)
+        (guardScoreAtPut fe nq Q k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)) hv2)
+        (fun (st : ConnStatus) =>
+          guardScoreAtPut fe nq Q k (peerWithStatus st (peerEnsureBanned p c v1))
+            (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a))) hv2))
+      (fe (fun (bq : Flag) =>
+          Path Flag (Q (peerScoreOf (flagIf bq v1
+            (peerOf (scoreApplyPenalty p c penFatal (peerScoreOf v1)) (peerHistoryOf v1)
+              (peerStatusOf v1) (peerIpsOf v1) (peerRoutableOf v1))))) flagYes)
+        h1 hfatal (reputationEq (peerReputation c v1) repBanned))
+
+def a1LawProcessPenaltySelf : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (nq : NatEqSelf) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) ->
+    (tick : Nat) -> (k : PeerId) -> (a : AllPeers) -> (v : Peer) ->
+    Path Flag (tableFloorFlag c (apTableOf a)) flagYes ->
+    Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (stepPeersOf (processPenalty p c pol x tick k a))))) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (nq : NatEqSelf)
+      (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat) (k : PeerId)
+      (a : AllPeers) (v : Peer)
+      (hf : Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+      (es : Path Signed (aggregateScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)))
+      (hv : Path (Option Peer) (tableGet k (apTableOf a)) (some v)) =>
+    (fun (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+      guardOptionStepSome
+        (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+        a k (penaltyOnPeer p c pol x tick k a) v hv
+        (guardPenaltyAfterSelfQ fe nq
+          (fun (sc : Score) => sgnLe (aggregateScoreOf sc) (aggregateScoreOf (peerScoreOf v)))
+          p c tick k (peerReputation c v) (peerApplyPenalty p c pol x v) a
+          (peerLawPenaltyAggLe fe tr to sl p c pol x v ls es)
+          (trans Flag (sgnLe (minScoreOf c) (aggregateScoreOf (peerScoreOf v)))
+            (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes
+            (cong (fun (z : Signed) => sgnLe (minScoreOf c) z) es) ls)))
+      (tableLawFloorGet fe c k v (apTableOf a) hf hv)
+
+def a1LawProcessPenaltyTelcoin : (fe : FlagElim) -> (tr : SgnLeTrans) -> (to : SgnLeTotal) -> (sl : SgnLeSub) ->
+    (nq : NatEqSelf) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) -> (x : Penalty) ->
+    (tick : Nat) -> (k : PeerId) -> (a : AllPeers) -> (v : Peer) ->
+    Path Flag (tableFloorFlag c (apTableOf a)) flagYes ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (stepPeersOf (processPenalty p c pol x tick k a))))) flagYes :=
+  fun (fe : FlagElim) (tr : SgnLeTrans) (to : SgnLeTotal) (sl : SgnLeSub) (nq : NatEqSelf)
+      (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat) (k : PeerId)
+      (a : AllPeers) (v : Peer)
+      (hf : Path Flag (tableFloorFlag c (apTableOf a)) flagYes)
+      (hv : Path (Option Peer) (tableGet k (apTableOf a)) (some v)) =>
+    (fun (ls : Path Flag (sgnLe (minScoreOf c) (telcoinScoreOf (peerScoreOf v))) flagYes) =>
+      guardOptionStepSome
+        (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+        a k (penaltyOnPeer p c pol x tick k a) v hv
+        (guardPenaltyAfterSelfQ fe nq
+          (fun (sc : Score) => sgnLe (telcoinScoreOf sc) (telcoinScoreOf (peerScoreOf v)))
+          p c tick k (peerReputation c v) (peerApplyPenalty p c pol x v) a
+          (fe (fun (q : Flag) =>
+              Path Flag (sgnLe (telcoinScoreOf (peerScoreOf (flagIf q
+                (peerOf (scoreApplyPenalty p c x (peerScoreOf v)) (historyRecord (peerHistoryOf v) x)
+                  (peerStatusOf v) (peerIpsOf v) (peerRoutableOf v)) v)))
+                (telcoinScoreOf (peerScoreOf v))) flagYes)
+            (scoreLawPenaltyLe fe tr to sl p c x (peerScoreOf v) ls)
+            (sgnLeSelf fe to (telcoinScoreOf (peerScoreOf v)))
+            (policyAppliesFlag pol x))
+          ls))
+      (tableLawFloorGet fe c k v (apTableOf a) hf hv)
+
+def a1ReportAtSelf : (fe : FlagElim) -> (to : SgnLeTotal) -> (cap : Nat) -> (tick : Nat) ->
+    (lid : PeerId) -> (k : PeerId) -> (o : StepOut) -> (b : BanState) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k (apTableOf (bsPeersOf b))) (some v) ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (stepPeersOf o)))) flagYes ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (bsPeersOf (flagIf (peerIdSame lid k) b (reportApply cap tick k o b)))))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId)
+      (o : StepOut) (b : BanState) (v : Peer)
+      (hv : Path (Option Peer) (tableGet k (apTableOf (bsPeersOf b))) (some v))
+      (ho : Path Flag (option flagNo (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+        (tableGet k (apTableOf (stepPeersOf o)))) flagYes) =>
+    guardReportAtLift fe
+      (fun (a : AllPeers) => Path Flag (option flagNo
+        (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+        (tableGet k (apTableOf a))) flagYes)
+      cap tick lid k o b
+      (trans Flag
+        (option flagNo (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v)))
+          (tableGet k (apTableOf (bsPeersOf b))))
+        (sgnLe (aggregateScoreOf (peerScoreOf v)) (aggregateScoreOf (peerScoreOf v)))
+        flagYes
+        (cong (fun (op : Option Peer) => option flagNo
+            (fun (w : Peer) => sgnLe (aggregateScoreOf (peerScoreOf w)) (aggregateScoreOf (peerScoreOf v))) op) hv)
+        (sgnLeSelf fe to (aggregateScoreOf (peerScoreOf v))))
+      ho
+
+def a1ReportAtTelcoin : (fe : FlagElim) -> (to : SgnLeTotal) -> (cap : Nat) -> (tick : Nat) ->
+    (lid : PeerId) -> (k : PeerId) -> (o : StepOut) -> (b : BanState) -> (v : Peer) ->
+    Path (Option Peer) (tableGet k (apTableOf (bsPeersOf b))) (some v) ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (stepPeersOf o)))) flagYes ->
+    Path Flag (option flagNo (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+      (tableGet k (apTableOf (bsPeersOf (flagIf (peerIdSame lid k) b (reportApply cap tick k o b)))))) flagYes :=
+  fun (fe : FlagElim) (to : SgnLeTotal) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId)
+      (o : StepOut) (b : BanState) (v : Peer)
+      (hv : Path (Option Peer) (tableGet k (apTableOf (bsPeersOf b))) (some v))
+      (ho : Path Flag (option flagNo (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+        (tableGet k (apTableOf (stepPeersOf o)))) flagYes) =>
+    guardReportAtLift fe
+      (fun (a : AllPeers) => Path Flag (option flagNo
+        (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+        (tableGet k (apTableOf a))) flagYes)
+      cap tick lid k o b
+      (trans Flag
+        (option flagNo (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v)))
+          (tableGet k (apTableOf (bsPeersOf b))))
+        (sgnLe (telcoinScoreOf (peerScoreOf v)) (telcoinScoreOf (peerScoreOf v)))
+        flagYes
+        (cong (fun (op : Option Peer) => option flagNo
+            (fun (w : Peer) => sgnLe (telcoinScoreOf (peerScoreOf w)) (telcoinScoreOf (peerScoreOf v))) op) hv)
+        (sgnLeSelf fe to (telcoinScoreOf (peerScoreOf v))))
+      ho
+
+def guardScorePutOther : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (j : PeerId) -> (k : PeerId) ->
+    (v : Peer) -> (t : PeerTable) -> Path Flag (peerIdSame j k) flagNo ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (tablePut k v t)))
+      (map (fun (u : Peer) => peerScoreOf u) (tableGet j t)) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (j : PeerId) (k : PeerId) (v : Peer) (t : PeerTable)
+      (jk : Path Flag (peerIdSame j k) flagNo) =>
+    cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) o)
+      (guardTablePutOther fe ps j k v t jk)
+
+def a1LawProcessPenaltyOther : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (p : Params) -> (c : ScoreParams) ->
+    (pol : PeerPolicy) -> (x : Penalty) -> (tick : Nat) -> (k : PeerId) -> (a : AllPeers) -> (j : PeerId) ->
+    Path Flag (peerIdSame j k) flagNo ->
+    Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (stepPeersOf (processPenalty p c pol x tick k a)))))
+      (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a))) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty)
+      (tick : Nat) (k : PeerId) (a : AllPeers) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
+    guardOptionStepLift fe
+      (fun (t : PeerTable) => Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j t))
+        (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a))))
+      a k (penaltyOnPeer p c pol x tick k a) refl
+      (fun (w : Peer) =>
+        (fun (v1 : Peer) =>
+          (fun (ht1 : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k v1 (apTableOf a))))
+                (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))) =>
+            (fun (ht2 : Path (Option Score)
+                  (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)))))
+                  (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))) =>
+              guardPenaltyAfterLift fe
+                (fun (t : PeerTable) => Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j t))
+                  (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a))))
+                p c tick k (peerReputation c w) v1 (apPutPeer k v1 a)
+                ht1
+                (fun (st : ConnStatus) =>
+                  trans (Option Score)
+                    (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k (peerWithStatus st v1) (tablePut k v1 (apTableOf a)))))
+                    (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k v1 (apTableOf a))))
+                    (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))
+                    (guardScorePutOther fe ps j k (peerWithStatus st v1) (tablePut k v1 (apTableOf a)) jk) ht1)
+                ht2
+                (fun (st : ConnStatus) =>
+                  trans (Option Score)
+                    (map (fun (v : Peer) => peerScoreOf v)
+                      (tableGet j (tablePut k (peerWithStatus st (peerEnsureBanned p c v1))
+                        (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a))))))
+                    (map (fun (v : Peer) => peerScoreOf v)
+                      (tableGet j (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)))))
+                    (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))
+                    (guardScorePutOther fe ps j k (peerWithStatus st (peerEnsureBanned p c v1))
+                      (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a))) jk) ht2))
+              (trans (Option Score)
+                (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)))))
+                (map (fun (v : Peer) => peerScoreOf v) (tableGet j (tablePut k v1 (apTableOf a))))
+                (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))
+                (guardScorePutOther fe ps j k (peerEnsureBanned p c v1) (tablePut k v1 (apTableOf a)) jk) ht1))
+            (guardScorePutOther fe ps j k v1 (apTableOf a) jk))
+          (peerApplyPenalty p c pol x w))
+      (apTableOf a)
+
+def a1ReportAtOther : (fe : FlagElim) -> (cap : Nat) -> (tick : Nat) -> (lid : PeerId) -> (k : PeerId) ->
+    (o : StepOut) -> (b : BanState) -> (j : PeerId) ->
+    Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (stepPeersOf o))))
+      (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b)))) ->
+    Path (Option Score)
+      (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf (flagIf (peerIdSame lid k) b (reportApply cap tick k o b))))))
+      (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b)))) :=
+  fun (fe : FlagElim) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId) (o : StepOut) (b : BanState) (j : PeerId)
+      (ho : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (stepPeersOf o))))
+        (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b))))) =>
+    guardReportAtLift fe
+      (fun (a : AllPeers) => Path (Option Score)
+        (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))
+        (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b)))))
+      cap tick lid k o b refl ho
+
+-- Concrete netStep A1 laws for inPrune, inConnHook, inConnected, inCommittee
+-- (Other and Member), and inClosed.
+def guardScoreDisconnectPeer : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) -> (px : Flag) -> (k : PeerId) ->
+    (b : BanState) -> (j : PeerId) -> (sc : Score) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf (disconnectPeer c cap tick px k b)))))
+      (some sc) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (c : ScoreParams) (cap : Nat) (tick : Nat)
+      (px : Flag) (k : PeerId) (b : BanState) (j : PeerId) (sc : Score)
+      (hs : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc)) =>
+    guardReportApplyLift
+      (fun (a : AllPeers) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a))) (some sc))
+      cap tick k (toDisconnectingKey c tick flagNo k (bsPeersOf b))
+      (bsPush (flagIf px (evDisconnectPx k) (evDisconnect k)) b)
+      (guardToDisconnectingLift
+        (fun (t : PeerTable) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j t)) (some sc))
+        flagNo k (tablePeerOr c tick k (apTableOf (bsPeersOf b))) (bsPeersOf b)
+        (guardScorePutPeerOr fe nq ps c tick j k
+          (peerWithStatus (connDisconnecting flagNo) (tablePeerOr c tick k (apTableOf (bsPeersOf b))))
+          sc (apTableOf (bsPeersOf b)) hs refl))
+
+def guardScorePruneWalk : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (c : ScoreParams) -> (l : SlotLimits) -> (tick : Nat) -> (j : PeerId) -> (sc : Score) ->
+    (xs : PeerTable) -> (n : Nat) -> (b : BanState) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf (pruneWalk c l tick xs n b)))))
+      (some sc) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (c : ScoreParams) (l : SlotLimits)
+      (tick : Nat) (j : PeerId) (sc : Score) (xs : PeerTable) (n : Nat) (b : BanState)
+      (hs : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc)) =>
+    guardPruneWalkInv fe
+      (fun (s : BanState) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf s)))) (some sc))
+      (fun (h : PeerId) (s : BanState) => disconnectPeer c (tempBanCapOf l) tick flagYes h s)
+      (fun (h : PeerId) (s : BanState)
+          (h1 : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf s)))) (some sc)) =>
+        guardScoreDisconnectPeer fe nq ps c (tempBanCapOf l) tick flagYes h s j sc h1)
+      xs n b hs
+
+def a1LawPrune : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    (j : PeerId) -> (v : Peer) -> Path (Option Peer) (netPeerOf j s) (some v) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inPrune ks) s))) (netScoreOf j s) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat)
+      (ks : PeerIds) (s : NetState) (j : PeerId) (v : Peer)
+      (hv : Path (Option Peer) (netPeerOf j s) (some v)) =>
+    (fun (hs : Path (Option Score) (netScoreOf j s) (some (peerScoreOf v))) =>
+      trans (Option Score)
+        (netScoreOf j (outNetOf (netStep g r tick (inPrune ks) s)))
+        (some (peerScoreOf v))
+        (netScoreOf j s)
+        (guardScorePruneWalk fe nq ps (cfgScoreOf g) (cfgLimitsOf g) tick j (peerScoreOf v)
+          (pruneCandidates r (pruneSort (pruneTieOrder ks (apTableOf (bsPeersOf (netBanOf s))))))
+          (pruneExcess (cfgLimitsOf g) (apTableOf (bsPeersOf (netBanOf s))))
+          (netBanOf s) hs)
+        (sym hs))
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) o) hv)
+
+def a1LawConnHook : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+    (c : Nat) -> (k : PeerId) -> (s : NetState) -> (j : PeerId) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inConnHook c k) s))) (netScoreOf j s) :=
+  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (s : NetState) (j : PeerId) =>
+    cong (fun (b : BanState) => map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b))))
+      (guardFrameConnHookBan fe g r c k s)
+
+def guardScoreRegisterConn : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (c : ScoreParams) -> (tick : Nat) -> (x : AddrIp) -> (k : PeerId) -> (a : AllPeers) ->
+    (j : PeerId) -> (sc : Score) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a))) (some sc) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (registerConnection c tick x k a))))
+      (some sc) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (c : ScoreParams) (tick : Nat) (x : AddrIp)
+      (k : PeerId) (a : AllPeers) (j : PeerId) (sc : Score)
+      (hs : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a))) (some sc)) =>
+    fe (fun (q : Flag) =>
+        Path (Option Score) (map (fun (u : Peer) => peerScoreOf u)
+          (tableGet j (apTableOf (flagIf q a (toConnectedAt x k (tablePeerOr c tick k (apTableOf a)) a))))) (some sc))
+      hs
+      (guardToConnectedLift
+        (fun (t : PeerTable) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j t)) (some sc))
+        x k (tablePeerOr c tick k (apTableOf a)) a
+        (guardScorePutPeerOr fe nq ps c tick j k
+          (peerWithStatus connConnected (peerObserveIp x (tablePeerOr c tick k (apTableOf a))))
+          sc (apTableOf a) hs (guardScoreObserveIp fe x (tablePeerOr c tick k (apTableOf a)))))
+      (peerBanned c k a)
+
+def a1LawConnected : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) ->
+    (s : NetState) -> (j : PeerId) -> (v : Peer) -> Path (Option Peer) (netPeerOf j s) (some v) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inConnected k d x) s))) (netScoreOf j s) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat)
+      (k : PeerId) (d : Endpoint) (x : AddrIp) (s : NetState) (j : PeerId) (v : Peer)
+      (hv : Path (Option Peer) (netPeerOf j s) (some v)) =>
+    (fun (hs : Path (Option Score) (netScoreOf j s) (some (peerScoreOf v))) =>
+      trans (Option Score)
+        (netScoreOf j (outNetOf (netStep g r tick (inConnected k d x) s)))
+        (some (peerScoreOf v))
+        (netScoreOf j s)
+        ((fun (b : BanState)
+              (hb : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b))))
+                (some (peerScoreOf v))) =>
+            fe (fun (q : Flag) =>
+                Path (Option Score) (netScoreOf j (outNetOf (flagIf q
+                  (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s)
+                    (replyConnect connectDropped))
+                  (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk)))))
+                  (some (peerScoreOf v)))
+              (guardScoreDisconnectPeer fe nq ps (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b j (peerScoreOf v) hb)
+              hb
+              (limitDrop (cfgLimitsOf g) d (rolePrivileged k r) (apTableOf (bsPeersOf b))))
+          (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))
+            (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s)))
+          (guardScoreRegisterConn fe nq ps (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)) j (peerScoreOf v) hs))
+        (sym hs))
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) o) hv)
+
+def guardFrameCommitteeMemberOther : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (c : ScoreParams) -> (tick : Nat) ->
+    (k : PeerId) -> (a : AllPeers) -> (j : PeerId) -> Path Flag (peerIdSame j k) flagNo ->
+    Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (committeeMember c tick k a)))) (tableGet j (apTableOf a)) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers)
+      (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
+    guardOptionStepLift fe (fun (t : PeerTable) => Path (Option Peer) (tableGet j t) (tableGet j (apTableOf a)))
+      a k
+      (fun (v : Peer) => stepOutOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k v a))) (stepActionOf (toUnbannedAt k v a)))
+      refl
+      (fun (w : Peer) =>
+        (fun (a1 : AllPeers) (ha1 : Path (Option Peer) (tableGet j (apTableOf a1)) (tableGet j (apTableOf a))) =>
+          guardMemberPrimeLift fe (fun (t : PeerTable) => Path (Option Peer) (tableGet j t) (tableGet j (apTableOf a)))
+            c tick k a1 ha1
+            (fun (u : Peer) =>
+              trans (Option Peer) (tableGet j (tablePut k (peerPrimed c tick u) (apTableOf a1)))
+                (tableGet j (apTableOf a1)) (tableGet j (apTableOf a))
+                (guardTablePutOther fe ps j k (peerPrimed c tick u) (apTableOf a1) jk) ha1))
+          (stepPeersOf (toUnbannedAt k w a))
+          (guardToUnbannedLift (fun (t : PeerTable) => Path (Option Peer) (tableGet j t) (tableGet j (apTableOf a)))
+            k w a refl (fun (st : ConnStatus) => guardTablePutOther fe ps j k (peerWithStatus st w) (apTableOf a) jk)))
+      (apTableOf a)
+
+def a1LawCommitteeOther : (fe : FlagElim) -> (ps : PeerIdSamePath) -> (g : NetConfig) -> (r : Roles) ->
+    (tick : Nat) -> (ks : PeerIds) -> (s : NetState) -> (j : PeerId) ->
+    Path Flag (peerIdMember j ks) flagNo ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inCommittee ks) s))) (netScoreOf j s) :=
+  fun (fe : FlagElim) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds)
+      (s : NetState) (j : PeerId) (hm : Path Flag (peerIdMember j ks) flagNo) =>
+    guardPeerIdsWalkOther fe
+      (fun (b : BanState) => Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b))))
+        (netScoreOf j s))
+      (fun (h : PeerId) (b : BanState) =>
+        reportApply (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b)
+      (forgiveTemp ks (netBanOf s)) j refl
+      (fun (h : PeerId) (b : BanState) (jh : Path Flag (peerIdSame j h) flagNo)
+          (hb : Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b))))
+            (netScoreOf j s)) =>
+        guardReportApplyLift
+          (fun (a : AllPeers) => Path (Option Score) (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf a)))
+            (netScoreOf j s))
+          (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b
+          (trans (Option Score)
+            (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (stepPeersOf (committeeMember (cfgScoreOf g) tick h (bsPeersOf b))))))
+            (map (fun (v : Peer) => peerScoreOf v) (tableGet j (apTableOf (bsPeersOf b))))
+            (netScoreOf j s)
+            (cong (fun (o : Option Peer) => map (fun (v : Peer) => peerScoreOf v) o)
+              (guardFrameCommitteeMemberOther fe ps (cfgScoreOf g) tick h (bsPeersOf b) j jh))
+            hb))
+      ks hm
+
+def guardTablePutHas : (fe : FlagElim) -> (k : PeerId) -> (v : Peer) -> (j : PeerId) -> (t : PeerTable) ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j t)) flagYes ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (tablePut k v t))) flagYes :=
+  fun (fe : FlagElim) (k : PeerId) (v : Peer) (j : PeerId) (t : PeerTable) =>
+    elim (fun (u : PeerTable) =>
+        Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j u)) flagYes ->
+        Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (tablePut k v u))) flagYes)
+      (fun (ht : Path Flag flagNo flagYes) =>
+        guardAbsurdNoYes (Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (ptCons k v ptNil))) flagYes) ht)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j rest)) flagYes ->
+            Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (tablePut k v rest))) flagYes)
+          (ht : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (ptCons h w rest))) flagYes) =>
+        fe (fun (d : Flag) =>
+            Path Flag (option flagNo (fun (z : Peer) => flagYes)
+              (tableGet j (flagIf d (ptCons h v rest) (ptCons h w (tablePut k v rest))))) flagYes)
+          (fe (fun (q : Flag) =>
+              Path Flag (option flagNo (fun (z : Peer) => flagYes) (flagIf q (some w) (tableGet j rest))) flagYes ->
+              Path Flag (option flagNo (fun (z : Peer) => flagYes) (flagIf q (some v) (tableGet j rest))) flagYes)
+            (fun (e : Path Flag flagYes flagYes) => refl)
+            (fun (e : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j rest)) flagYes) => e)
+            (peerIdSame j h) ht)
+          (fe (fun (q : Flag) =>
+              Path Flag (option flagNo (fun (z : Peer) => flagYes) (flagIf q (some w) (tableGet j rest))) flagYes ->
+              Path Flag (option flagNo (fun (z : Peer) => flagYes) (flagIf q (some w) (tableGet j (tablePut k v rest)))) flagYes)
+            (fun (e : Path Flag flagYes flagYes) => refl)
+            (fun (e : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j rest)) flagYes) => ih e)
+            (peerIdSame j h) ht)
+          (peerIdSame k h))
+      t
+
+def guardCommitteeMemberHas : (fe : FlagElim) -> (c : ScoreParams) -> (tick : Nat) -> (k : PeerId) ->
+    (a : AllPeers) -> (j : PeerId) ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf a))) flagYes ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf (stepPeersOf (committeeMember c tick k a))))) flagYes :=
+  fun (fe : FlagElim) (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) (j : PeerId)
+      (hj : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf a))) flagYes) =>
+    guardOptionStepLift fe
+      (fun (t : PeerTable) => Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j t)) flagYes)
+      a k
+      (fun (v : Peer) => stepOutOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k v a))) (stepActionOf (toUnbannedAt k v a)))
+      hj
+      (fun (w : Peer) =>
+        (fun (a1 : AllPeers)
+            (ha1 : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf a1))) flagYes) =>
+          guardMemberPrimeLift fe
+            (fun (t : PeerTable) => Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j t)) flagYes)
+            c tick k a1 ha1
+            (fun (u : Peer) => guardTablePutHas fe k (peerPrimed c tick u) j (apTableOf a1) ha1))
+          (stepPeersOf (toUnbannedAt k w a))
+          (guardToUnbannedLift
+            (fun (t : PeerTable) => Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j t)) flagYes)
+            k w a hj (fun (st : ConnStatus) => guardTablePutHas fe k (peerWithStatus st w) j (apTableOf a) hj)))
+      (apTableOf a)
+
+def guardScoreMemberPrimeSome : (fe : FlagElim) -> (nq : NatEqSelf) -> (c : ScoreParams) -> (tick : Nat) ->
+    (k : PeerId) -> (v : Peer) -> (a : AllPeers) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (memberPrime c tick k a))))
+      (some (scoreResetToMax c tick)) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers)
+      (hv : Path (Option Peer) (tableGet k (apTableOf a)) (some v)) =>
+    trans (Option Score)
+      (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (option a
+        (fun (w : Peer) => allPeersOf (tablePut k (peerPrimed c tick w) (apTableOf a))
+          (bannedClearIps (peerIpsOf w) (apBannedOf a)) (apDisconnectedOf a))
+        (tableGet k (apTableOf a))))))
+      (map (fun (u : Peer) => peerScoreOf u) (tableGet k (tablePut k (peerPrimed c tick v) (apTableOf a))))
+      (some (scoreResetToMax c tick))
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (option a
+          (fun (w : Peer) => allPeersOf (tablePut k (peerPrimed c tick w) (apTableOf a))
+            (bannedClearIps (peerIpsOf w) (apBannedOf a)) (apDisconnectedOf a)) o)))) hv)
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) o)
+        (tableLawPutGet fe nq k (peerPrimed c tick v) (apTableOf a)))
+
+def guardScoreCommitteeMemberSome : (fe : FlagElim) -> (nq : NatEqSelf) -> (c : ScoreParams) -> (tick : Nat) ->
+    (k : PeerId) -> (v : Peer) -> (a : AllPeers) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (some v) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (stepPeersOf (committeeMember c tick k a)))))
+      (some (scoreResetToMax c tick)) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers)
+      (hv : Path (Option Peer) (tableGet k (apTableOf a)) (some v)) =>
+    trans (Option Score)
+      (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (stepPeersOf (option (stepOutOf a actNone)
+        (fun (w : Peer) => stepOutOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k w a))) (stepActionOf (toUnbannedAt k w a)))
+        (tableGet k (apTableOf a)))))))
+      (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k v a))))))
+      (some (scoreResetToMax c tick))
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (stepPeersOf
+          (option (stepOutOf a actNone)
+            (fun (w : Peer) => stepOutOf (memberPrime c tick k (stepPeersOf (toUnbannedAt k w a))) (stepActionOf (toUnbannedAt k w a)))
+            o))))) hv)
+      (elim (fun (st : ConnStatus) =>
+          Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (memberPrime c tick k
+            (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
+              (stepOutOf a actNone) (stepOutOf a actNone) (stepOutOf a actNone)
+              (fun (b : Flag) => stepDisconnecting flagNo k v actNone a)
+              (fun (since : Nat) => stepOutOf a actNone)
+              (fun (since : Nat) => stepOutOf (apDisconnectedUp (apSetStatus k v (connDisconnected since)
+                (allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))))
+                (actUnban (peerIpsOf v))) st)))))) (some (scoreResetToMax c tick)))
+        (guardScoreMemberPrimeSome fe nq c tick k v a hv)
+        (guardScoreMemberPrimeSome fe nq c tick k v a hv)
+        (guardScoreMemberPrimeSome fe nq c tick k v a hv)
+        (fun (b : Flag) =>
+          guardScoreMemberPrimeSome fe nq c tick k (peerWithStatus (connDisconnecting flagNo) v)
+            (apSetStatus k v (connDisconnecting flagNo) a)
+            (tableLawPutGet fe nq k (peerWithStatus (connDisconnecting flagNo) v) (apTableOf a)))
+        (fun (since : Nat) => guardScoreMemberPrimeSome fe nq c tick k v a hv)
+        (fun (since : Nat) =>
+          guardScoreMemberPrimeSome fe nq c tick k (peerWithStatus (connDisconnected since) v)
+            (apDisconnectedUp (apSetStatus k v (connDisconnected since)
+              (allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))))
+            (tableLawPutGet fe nq k (peerWithStatus (connDisconnected since) v) (apTableOf a)))
+        (peerStatusOf v))
+
+def guardTableHasExtract : (fe : FlagElim) -> (R : Type 0) -> (k : PeerId) -> (t0 : PeerTable) ->
+    ((w : Peer) -> Path (Option Peer) (tableGet k t0) (some w) -> R) ->
+    (t : PeerTable) -> Path (Option Peer) (tableGet k t0) (tableGet k t) ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k t)) flagYes -> R :=
+  fun (fe : FlagElim) (R : Type 0) (k : PeerId) (t0 : PeerTable)
+      (hw : (w : Peer) -> Path (Option Peer) (tableGet k t0) (some w) -> R) (t : PeerTable) =>
+    elim (fun (u : PeerTable) =>
+        Path (Option Peer) (tableGet k t0) (tableGet k u) ->
+        Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k u)) flagYes -> R)
+      (fun (heq : Path (Option Peer) (tableGet k t0) none) (ht : Path Flag flagNo flagYes) =>
+        guardAbsurdNoYes R ht)
+      (fun (h : PeerId) (w : Peer) (rest : PeerTable)
+          (ih : Path (Option Peer) (tableGet k t0) (tableGet k rest) ->
+            Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k rest)) flagYes -> R)
+          (heq : Path (Option Peer) (tableGet k t0) (tableGet k (ptCons h w rest)))
+          (ht : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k (ptCons h w rest))) flagYes) =>
+        fe (fun (d : Flag) =>
+            Path (Option Peer) (tableGet k t0) (flagIf d (some w) (tableGet k rest)) ->
+            Path Flag (option flagNo (fun (z : Peer) => flagYes) (flagIf d (some w) (tableGet k rest))) flagYes -> R)
+          (fun (eqw : Path (Option Peer) (tableGet k t0) (some w)) (hy : Path Flag flagYes flagYes) => hw w eqw)
+          (fun (eqr : Path (Option Peer) (tableGet k t0) (tableGet k rest))
+              (hr : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k rest)) flagYes) => ih eqr hr)
+          (peerIdSame k h) heq ht)
+      t
+
+def guardScoreCommitteeMemberHasAt : (fe : FlagElim) -> (nq : NatEqSelf) -> (c : ScoreParams) -> (tick : Nat) ->
+    (k : PeerId) -> (a : AllPeers) -> (t : PeerTable) ->
+    Path (Option Peer) (tableGet k (apTableOf a)) (tableGet k t) ->
+    Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k t)) flagYes ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (stepPeersOf (committeeMember c tick k a)))))
+      (some (scoreResetToMax c tick)) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (c : ScoreParams) (tick : Nat) (k : PeerId) (a : AllPeers) (t : PeerTable)
+      (heq : Path (Option Peer) (tableGet k (apTableOf a)) (tableGet k t))
+      (ht : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet k t)) flagYes) =>
+    guardTableHasExtract fe
+      (Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet k (apTableOf (stepPeersOf (committeeMember c tick k a)))))
+        (some (scoreResetToMax c tick)))
+      k (apTableOf a)
+      (fun (w : Peer) (eqw : Path (Option Peer) (tableGet k (apTableOf a)) (some w)) =>
+        guardScoreCommitteeMemberSome fe nq c tick k w a eqw)
+      t heq ht
+
+def a1LawCommitteeMember : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (s : NetState) ->
+    (j : PeerId) -> (v : Peer) ->
+    Path Flag (peerIdMember j ks) flagYes ->
+    Path (Option Peer) (netPeerOf j s) (some v) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inCommittee ks) s)))
+      (some (scoreResetToMax (cfgScoreOf g) tick)) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat)
+      (ks : PeerIds) (s : NetState) (j : PeerId) (v : Peer)
+      (hm : Path Flag (peerIdMember j ks) flagYes)
+      (hv : Path (Option Peer) (netPeerOf j s) (some v)) =>
+    guardPeerIdsWalkMember fe
+      (fun (b : BanState) => Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf (bsPeersOf b)))) flagYes)
+      (fun (b : BanState) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b))))
+        (some (scoreResetToMax (cfgScoreOf g) tick)))
+      (fun (h : PeerId) (b : BanState) =>
+        reportApply (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b)
+      (forgiveTemp ks (netBanOf s)) j
+      (cong (fun (o : Option Peer) => option flagNo (fun (z : Peer) => flagYes) o) hv)
+      (fun (h : PeerId) (b : BanState)
+          (hhi : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf (bsPeersOf b)))) flagYes) =>
+        guardReportApplyLift
+          (fun (a : AllPeers) => Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf a))) flagYes)
+          (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b
+          (guardCommitteeMemberHas fe (cfgScoreOf g) tick h (bsPeersOf b) j hhi))
+      (fun (h : PeerId) (b : BanState) (jh : Path Flag (peerIdSame j h) flagYes)
+          (hhi : Path Flag (option flagNo (fun (z : Peer) => flagYes) (tableGet j (apTableOf (bsPeersOf b)))) flagYes) =>
+        guardReportApplyLift
+          (fun (a : AllPeers) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a)))
+            (some (scoreResetToMax (cfgScoreOf g) tick)))
+          (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b
+          ((fun (eqjh : Path PeerId j h) =>
+              subst PeerId
+                (fun (z : PeerId) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u)
+                  (tableGet z (apTableOf (stepPeersOf (committeeMember (cfgScoreOf g) tick h (bsPeersOf b))))))
+                  (some (scoreResetToMax (cfgScoreOf g) tick)))
+                h j (sym eqjh)
+                (guardScoreCommitteeMemberHasAt fe nq (cfgScoreOf g) tick h (bsPeersOf b) (apTableOf (bsPeersOf b)) refl
+                  (subst PeerId
+                    (fun (z : PeerId) => Path Flag (option flagNo (fun (p0 : Peer) => flagYes)
+                      (tableGet z (apTableOf (bsPeersOf b)))) flagYes)
+                    j h eqjh hhi)))
+            (ps j h jh)))
+      (fun (h : PeerId) (b : BanState) (jh : Path Flag (peerIdSame j h) flagNo)
+          (hb : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b))))
+            (some (scoreResetToMax (cfgScoreOf g) tick))) =>
+        guardReportApplyLift
+          (fun (a : AllPeers) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a)))
+            (some (scoreResetToMax (cfgScoreOf g) tick)))
+          (tempBanCapOf (cfgLimitsOf g)) tick h (committeeMember (cfgScoreOf g) tick h (bsPeersOf b)) b
+          (trans (Option Score)
+            (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (stepPeersOf (committeeMember (cfgScoreOf g) tick h (bsPeersOf b))))))
+            (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b))))
+            (some (scoreResetToMax (cfgScoreOf g) tick))
+            (cong (fun (op : Option Peer) => map (fun (u : Peer) => peerScoreOf u) op)
+              (guardFrameCommitteeMemberOther fe ps (cfgScoreOf g) tick h (bsPeersOf b) j jh))
+            hb))
+      ks hm
+
+def guardScoreRegisterDisc : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (c : ScoreParams) -> (l : SlotLimits) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) ->
+    (b : BanState) -> (j : PeerId) -> (sc : Score) ->
+    Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc) ->
+    Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf (registerDisconnected c l r tick k b)))))
+      (some sc) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (c : ScoreParams) (l : SlotLimits) (r : Roles)
+      (tick : Nat) (k : PeerId) (b : BanState) (j : PeerId) (sc : Score)
+      (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes)
+      (hs : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf b)))) (some sc)) =>
+    (fun (o : StepOut)
+        (ho : Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (stepPeersOf o)))) (some sc)) =>
+      trans (Option Score)
+        (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf (banOnlyApply (tempBanCapOf l) tick k
+          (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) b)))))
+        (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))))))
+        (some sc)
+        (cong (fun (a : AllPeers) => map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a)))
+          (guardFrameBanOnlyPeers (tempBanCapOf l) tick k
+            (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) b))
+        (trans (Option Score)
+          (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))))))
+          (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (pruneDisconnected l r (stepPeersOf o)))))
+          (some sc)
+          (cong (fun (op : Option Peer) => map (fun (u : Peer) => peerScoreOf u) op)
+            (guardFrameKept fe ps bannedInstant r (bannedExcess l (pruneDisconnected l r (stepPeersOf o)))
+              (apTableOf (pruneDisconnected l r (stepPeersOf o))) j hp))
+          (trans (Option Score)
+            (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (pruneDisconnected l r (stepPeersOf o)))))
+            (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (stepPeersOf o))))
+            (some sc)
+            (cong (fun (op : Option Peer) => map (fun (u : Peer) => peerScoreOf u) op)
+              (guardFrameKept fe ps disconnectedInstant r (disconnectedExcess l (stepPeersOf o))
+                (apTableOf (stepPeersOf o)) j hp))
+            ho)))
+      (toDisconnectedKey c tick k (bsPeersOf b))
+      (guardToDisconnectedLift fe
+        (fun (t : PeerTable) => Path (Option Score) (map (fun (u : Peer) => peerScoreOf u) (tableGet j t)) (some sc))
+        tick k (tablePeerOr c tick k (apTableOf (bsPeersOf b))) (bsPeersOf b) hs
+        (fun (st : ConnStatus) =>
+          guardScorePutPeerOr fe nq ps c tick j k
+            (peerWithStatus st (tablePeerOr c tick k (apTableOf (bsPeersOf b))))
+            sc (apTableOf (bsPeersOf b)) hs refl))
+
+def a1LawClosed : (fe : FlagElim) -> (nq : NatEqSelf) -> (ps : PeerIdSamePath) ->
+    (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (s : NetState) ->
+    (j : PeerId) -> (v : Peer) ->
+    Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes ->
+    Path (Option Peer) (netPeerOf j s) (some v) ->
+    Path (Option Score) (netScoreOf j (outNetOf (netStep g r tick (inClosed k) s))) (netScoreOf j s) :=
+  fun (fe : FlagElim) (nq : NatEqSelf) (ps : PeerIdSamePath) (g : NetConfig) (r : Roles) (tick : Nat)
+      (k : PeerId) (s : NetState) (j : PeerId) (v : Peer)
+      (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes)
+      (hv : Path (Option Peer) (netPeerOf j s) (some v)) =>
+    (fun (hs : Path (Option Score) (netScoreOf j s) (some (peerScoreOf v))) =>
+      trans (Option Score)
+        (netScoreOf j (outNetOf (netStep g r tick (inClosed k) s)))
+        (some (peerScoreOf v))
+        (netScoreOf j s)
+        (guardScoreRegisterDisc fe nq ps (cfgScoreOf g) (cfgLimitsOf g) r tick k (closedEvent k (netBanOf s))
+          j (peerScoreOf v) hp
+          (trans (Option Score)
+            (map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf (bsPeersOf (closedEvent k (netBanOf s))))))
+            (netScoreOf j s)
+            (some (peerScoreOf v))
+            (cong (fun (a : AllPeers) => map (fun (u : Peer) => peerScoreOf u) (tableGet j (apTableOf a)))
+              (guardFrameClosedEventPeers fe k (netBanOf s)))
+            hs))
+        (sym hs))
+      (cong (fun (o : Option Peer) => map (fun (u : Peer) => peerScoreOf u) o) hv)

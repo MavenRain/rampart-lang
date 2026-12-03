@@ -648,3 +648,42 @@ def boundSeesResponse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAd
 def boundSeesCommitteeGrant : (fe : FlagElim) -> (ks : BlsKeys) ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 4) tierCommittee (poolPublicRun ks (syncServePool boundParams))))) flagYes :=
   fun (fe : FlagElim) (ks : BlsKeys) => boundLawCommitteeGrant fe boundParams (blsKeyOf 4) ks refl refl
+
+-- S11a (U5, Q-S11-1 (a) to Q-S11-4 (a), UN-1 (a), UN-5 (a)): the initial
+-- and trace laws of D1 (ampMealy) and the trace form of D3 (traceGaps).
+-- The premises stay arguments (def-level premise form, Q-S10-6 (a)).
+-- Zero-shift: lines 1..650 do not change.
+
+-- Law D1 at the start: the empty ledger has the D1 flag for each b.
+def ampLawInitFlag : (zl : NatZeroLe) -> (b : Nat) -> Path Flag (ampFlag b ampLedgerNone) flagYes :=
+  fun (zl : NatZeroLe) (b : Nat) => zl (ampBound b 0)
+-- Law D1 on a trace: the D1 flag stays after the first n events of an
+-- ampMealy trace when each of these events has the step premise.
+def ampLawTraceFlag : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
+    (bs : AmpBoundStep) -> (b : Nat) -> (l0 : AmpLedger) -> Path Flag (ampFlag b l0) flagYes -> (n : Size) ->
+    (es : Stream AmpEvent) ->
+    StreamAll AmpEvent (fun (e : AmpEvent) => Path Flag (ampStepFlag (first e) (second e)) flagYes) n es ->
+    Path Flag (ampFlag b (mealyAfter AmpLedger AmpEvent Unit ampMealy l0 n es)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bs : AmpBoundStep)
+      (b : Nat) =>
+    mealyInvAll AmpLedger AmpEvent Unit ampMealy
+      (fun (l : AmpLedger) => Path Flag (ampFlag b l) flagYes)
+      (fun (e : AmpEvent) => Path Flag (ampStepFlag (first e) (second e)) flagYes)
+      (fun (l : AmpLedger) (e : AmpEvent) (hs : Path Flag (ampStepFlag (first e) (second e)) flagYes)
+          (hi : Path Flag (ampFlag b l) flagYes) =>
+        ampLawStep tr am ar sp bs b l (first e) (second e) hi hs)
+-- Law D3 on a trace (Deviation D3: no StreamAll): the first n gaps of a
+-- trace, with at most syncPathSteps p steps, end within
+-- syncResponseBound p events. CommitteeBound p is carried only and does
+-- not enter the proof body (UN-5 (a)).
+def boundLawTraceResponse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
+    (zl : NatZeroLe) -> (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) -> (p : Params) -> (key : BlsPublicKey) ->
+    CommitteeBound p -> StepWindowPositive p -> Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo ->
+    (g : Nat -> Nat) -> GapsWithin (stepWindowOf p) g -> (n : Size) -> (es : Stream Nat) ->
+    Path Flag (natLe (gapCount (traceGaps n es)) (syncPathSteps p)) flagYes ->
+    Path Flag (natLe (gapSum g (traceGaps n es)) (syncResponseBound p)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (zl : NatZeroLe) (ms : NatMulSatStep)
+      (mr : NatMulSatMonoRight) (p : Params) (key : BlsPublicKey) (cb : CommitteeBound p) (sw : StepWindowPositive p)
+      (e : Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo) (g : Nat -> Nat)
+      (hg : GapsWithin (stepWindowOf p) g) (n : Size) (es : Stream Nat) =>
+    boundLawResponse tr am ar zl ms mr p key sw e g hg (traceGaps n es)

@@ -1105,3 +1105,227 @@ def recordSeesExchangeDiscoveryUse : (fe : FlagElim) -> (am : NatAddSatMono) -> 
     Path Flag (natLe (discoveryLen (processPeerExchange recordCaseSlotLimits (peerIdOf 9) (bannedPeersOf 0 icNil) recordCaseEx dsNil)) (maxDiscoveryPeers recordCaseSlotLimits)) flagYes :=
   fun (fe : FlagElim) (am : NatAddSatMono) (ao : RecNatLeAddOne) (ff : RecFoldFillLe) (su : RecNatAddSubLe) (tr : NatLeTrans) =>
     exchangeLawDiscoveryCap fe am ao ff su tr recordCaseSlotLimits (peerIdOf 9) (bannedPeersOf 0 icNil) recordCaseEx dsNil refl
+
+-- Part 6 (S11a U3, Q-S11-1 (a) to Q-S11-4 (a), UN-1 (a), UN-2 (a), UN-6 (a)):
+-- initial and trace laws for the kad record store (O1 and E3), the record
+-- exchange (O1), the temp-ban cache (O1), and peer exchange discovery (O1).
+-- Zero-shift: lines 1..1107 do not change.
+
+-- Event predicates for KadStore traces (kadMealy).
+-- KadEventNotOwn: each event in a kadMealy trace targets a key other than own.
+def KadEventNotOwn : (own : RecordKey) -> (e : KadEvent) -> Type 0 :=
+  fun (own : RecordKey) (e : KadEvent) =>
+    elim (fun (x : KadEvent) => Type 0)
+      (fun (a : Prod KadRecord RecordStamp) => RecordNotOwn own (first a))
+      (fun (b : Prod Nat (Prod RecordStamp KadRecord)) => RecordNotOwn own (second (second b))) e
+-- KadNotSuperseding: each event either targets another key or is a remote
+-- accept for k whose value differs from e and whose stamp does not supersede e.
+def KadNotSuperseding : (p : Params) -> (k : RecordKey) -> (e : KadEntry) -> (ev : KadEvent) -> Type 0 :=
+  fun (p : Params) (k : RecordKey) (e : KadEntry) (ev : KadEvent) =>
+    elim (fun (x : KadEvent) => Type 0)
+      (fun (a : Prod KadRecord RecordStamp) => Path Flag (recordKeySame k (krKeyOf (first a))) flagNo)
+      (fun (b : Prod Nat (Prod RecordStamp KadRecord)) =>
+        Sum (Path Flag (recordKeySame k (krKeyOf (second (second b)))) flagNo)
+          (Prod (Path RecordKey (krKeyOf (second (second b))) k)
+            (Prod (Path Flag (natEq (krValueOf (keRecordOf e)) (krValueOf (second (second b)))) flagNo)
+              (Path Flag (stampSupersedes p (recordObserved p (first b)) (first (second b)) (keStampOf e)) flagNo)))) ev
+
+-- Frame laws for law E3: writing another key leaves kadGet k unchanged.
+def kadLawReplaceOther : (fe : FlagElim) -> (nc : NatEqChain) -> (k : RecordKey) -> (e : KadEntry) -> (xs : KadStore) ->
+    Path Flag (recordKeySame k (kadEntryKey e)) flagNo ->
+    Path (Option KadEntry) (kadGet k (kadReplace e xs)) (kadGet k xs) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (k : RecordKey) (e : KadEntry) (xs : KadStore)
+      (hne : Path Flag (recordKeySame k (kadEntryKey e)) flagNo) =>
+    elim (fun (u : KadStore) => Path (Option KadEntry) (kadGet k (kadReplace e u)) (kadGet k u))
+      refl
+      (fun (h : KadEntry) (rest : KadStore)
+          (ih : Path (Option KadEntry) (kadGet k (kadReplace e rest)) (kadGet k rest)) =>
+        fe (fun (c : Flag) => Path Flag (recordKeySame (kadEntryKey e) (kadEntryKey h)) c ->
+              Path (Option KadEntry)
+                (kadGet k (flagIf c (ksCons e (kadReplace e rest)) (ksCons h (kadReplace e rest))))
+                (kadGet k (ksCons h rest)))
+          (fun (eq1 : Path Flag (recordKeySame (kadEntryKey e) (kadEntryKey h)) flagYes) =>
+            fe (fun (d : Flag) => Path Flag (recordKeySame k (kadEntryKey h)) d ->
+                  Path (Option KadEntry)
+                    (flagIf (recordKeySame k (kadEntryKey e)) (some e) (kadGet k (kadReplace e rest)))
+                    (flagIf d (some h) (kadGet k rest)))
+              (fun (eq2 : Path Flag (recordKeySame k (kadEntryKey h)) flagYes) =>
+                recordAbsurdNoYes
+                  (Path (Option KadEntry)
+                    (flagIf (recordKeySame k (kadEntryKey e)) (some e) (kadGet k (kadReplace e rest))) (some h))
+                  (trans Flag flagNo (recordKeySame k (kadEntryKey e)) flagYes (sym hne)
+                    (nc (recordKeyNat k) (recordKeyNat (kadEntryKey e)) (recordKeyNat (kadEntryKey h)) eq2 eq1)))
+              (fun (eq2 : Path Flag (recordKeySame k (kadEntryKey h)) flagNo) =>
+                trans (Option KadEntry)
+                  (flagIf (recordKeySame k (kadEntryKey e)) (some e) (kadGet k (kadReplace e rest)))
+                  (kadGet k (kadReplace e rest)) (kadGet k rest)
+                  (cong (fun (b : Flag) => flagIf b (some e) (kadGet k (kadReplace e rest))) hne) ih)
+              (recordKeySame k (kadEntryKey h)) refl)
+          (fun (eq1 : Path Flag (recordKeySame (kadEntryKey e) (kadEntryKey h)) flagNo) =>
+            cong (fun (o : Option KadEntry) => flagIf (recordKeySame k (kadEntryKey h)) (some h) o) ih)
+          (recordKeySame (kadEntryKey e) (kadEntryKey h)) refl) xs
+def kadLawPushOther : (k : RecordKey) -> (e : KadEntry) -> (xs : KadStore) ->
+    Path Flag (recordKeySame k (kadEntryKey e)) flagNo ->
+    Path (Option KadEntry) (kadGet k (kadPush e xs)) (kadGet k xs) :=
+  fun (k : RecordKey) (e : KadEntry) (xs : KadStore)
+      (hne : Path Flag (recordKeySame k (kadEntryKey e)) flagNo) =>
+    elim (fun (u : KadStore) => Path (Option KadEntry) (kadGet k (kadPush e u)) (kadGet k u))
+      (cong (fun (b : Flag) => flagIf b (some e) (kadGet k ksNil)) hne)
+      (fun (h : KadEntry) (rest : KadStore)
+          (ih : Path (Option KadEntry) (kadGet k (kadPush e rest)) (kadGet k rest)) =>
+        cong (fun (o : Option KadEntry) => flagIf (recordKeySame k (kadEntryKey h)) (some h) o) ih) xs
+def kadLawSetOther : (fe : FlagElim) -> (nc : NatEqChain) -> (k : RecordKey) -> (e : KadEntry) -> (xs : KadStore) ->
+    Path Flag (recordKeySame k (kadEntryKey e)) flagNo ->
+    Path (Option KadEntry) (kadGet k (kadSet e xs)) (kadGet k xs) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (k : RecordKey) (e : KadEntry) (xs : KadStore)
+      (hne : Path Flag (recordKeySame k (kadEntryKey e)) flagNo) =>
+    fe (fun (b : Flag) => Path (Option KadEntry) (kadGet k (flagIf b (kadReplace e xs) (kadPush e xs))) (kadGet k xs))
+      (kadLawReplaceOther fe nc k e xs hne)
+      (kadLawPushOther k e xs hne)
+      (kadHas (kadEntryKey e) xs)
+def kadLawPutOther : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (k : RecordKey) -> (r : KadRecord) -> (st : RecordStamp) ->
+    (xs : KadStore) -> Path Flag (recordKeySame k (krKeyOf r)) flagNo ->
+    Path (Option KadEntry) (kadGet k (kpStoreOf (kadPut p l ret own r st xs))) (kadGet k xs) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey)
+      (k : RecordKey) (r : KadRecord) (st : RecordStamp) (xs : KadStore)
+      (hne : Path Flag (recordKeySame k (krKeyOf r)) flagNo) =>
+    fe (fun (a : Flag) => Path (Option KadEntry) (kadGet k (kpStoreOf (flagIf a
+          (flagIf (natLe (rlValueBytesOf l) (krBytesOf r)) (kadPutOf xs kadValueTooLarge)
+            (flagIf (kadFullFlag (kadPutCap p ret) own r xs) (kadPutOf xs kadMaxRecords)
+              (kadPutOf (kadSet (kadEntryOf r (kadKeepStamp r st xs)) xs) kadStored)))
+          (kadPutOf xs kadMaxRecords)))) (kadGet k xs))
+      (fe (fun (b : Flag) => Path (Option KadEntry) (kadGet k (kpStoreOf (flagIf b (kadPutOf xs kadValueTooLarge)
+            (flagIf (kadFullFlag (kadPutCap p ret) own r xs) (kadPutOf xs kadMaxRecords)
+              (kadPutOf (kadSet (kadEntryOf r (kadKeepStamp r st xs)) xs) kadStored))))) (kadGet k xs))
+        refl
+        (fe (fun (c : Flag) => Path (Option KadEntry) (kadGet k (kpStoreOf (flagIf c (kadPutOf xs kadMaxRecords)
+              (kadPutOf (kadSet (kadEntryOf r (kadKeepStamp r st xs)) xs) kadStored)))) (kadGet k xs))
+          refl
+          (kadLawSetOther fe nc k (kadEntryOf r (kadKeepStamp r st xs)) xs hne)
+          (kadFullFlag (kadPutCap p ret) own r xs))
+        (natLe (rlValueBytesOf l) (krBytesOf r)))
+      refl
+      (kadRetains (krKeyOf r) ret)
+def kadLawAcceptOther : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (k : RecordKey) -> (t : Nat) -> (incoming : RecordStamp) ->
+    (r : KadRecord) -> (xs : KadStore) -> Path Flag (recordKeySame k (krKeyOf r)) flagNo ->
+    Path (Option KadEntry) (kadGet k (kpStoreOf (kadAccept p l ret own t incoming r xs))) (kadGet k xs) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey)
+      (k : RecordKey) (t : Nat) (incoming : RecordStamp) (r : KadRecord) (xs : KadStore)
+      (hne : Path Flag (recordKeySame k (krKeyOf r)) flagNo) =>
+    elim (fun (f : RecordFreshness) => Path (Option KadEntry) (kadGet k (kpStoreOf
+          (elim (fun (x : RecordFreshness) => KadPut)
+            (kadPut p l ret own r incoming xs) (kadPut p l ret own r incoming xs) (kadPutOf xs kadOlder) f))) (kadGet k xs))
+      (kadLawPutOther fe nc p l ret own k r incoming xs hne)
+      (kadLawPutOther fe nc p l ret own k r incoming xs hne)
+      refl
+      (recordFreshness p (recordObserved p t) r incoming xs)
+def recordLawStaleKeep : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (k : RecordKey) -> (e : KadEntry) -> TicksPositive p ->
+    (xs : KadStore) -> (ev : KadEvent) -> KadNotSuperseding p k e ev ->
+    Path (Option KadEntry) (kadGet k xs) (some e) ->
+    Path (Option KadEntry) (kadGet k (first (kadMealy p l ret own xs ev))) (some e) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey)
+      (k : RecordKey) (e : KadEntry) (tp : TicksPositive p) (xs : KadStore) (ev : KadEvent)
+      (q : KadNotSuperseding p k e ev) (hg : Path (Option KadEntry) (kadGet k xs) (some e)) =>
+    elim (fun (x : KadEvent) => KadNotSuperseding p k e x ->
+          Path (Option KadEntry) (kadGet k (first (kadMealy p l ret own xs x))) (some e))
+      (fun (a : Prod KadRecord RecordStamp) (qa : Path Flag (recordKeySame k (krKeyOf (first a))) flagNo) =>
+        trans (Option KadEntry) (kadGet k (kpStoreOf (kadPut p l ret own (first a) (second a) xs))) (kadGet k xs) (some e)
+          (kadLawPutOther fe nc p l ret own k (first a) (second a) xs qa) hg)
+      (fun (b : Prod Nat (Prod RecordStamp KadRecord))
+          (qb : Sum (Path Flag (recordKeySame k (krKeyOf (second (second b)))) flagNo)
+            (Prod (Path RecordKey (krKeyOf (second (second b))) k)
+              (Prod (Path Flag (natEq (krValueOf (keRecordOf e)) (krValueOf (second (second b)))) flagNo)
+                (Path Flag (stampSupersedes p (recordObserved p (first b)) (first (second b)) (keStampOf e)) flagNo)))) =>
+        either
+          (fun (hne : Path Flag (recordKeySame k (krKeyOf (second (second b)))) flagNo) =>
+            trans (Option KadEntry)
+              (kadGet k (kpStoreOf (kadAccept p l ret own (first b) (first (second b)) (second (second b)) xs)))
+              (kadGet k xs) (some e)
+              (kadLawAcceptOther fe nc p l ret own k (first b) (first (second b)) (second (second b)) xs hne) hg)
+          (fun (hst : Prod (Path RecordKey (krKeyOf (second (second b))) k)
+                (Prod (Path Flag (natEq (krValueOf (keRecordOf e)) (krValueOf (second (second b)))) flagNo)
+                  (Path Flag (stampSupersedes p (recordObserved p (first b)) (first (second b)) (keStampOf e)) flagNo))) =>
+            trans (Option KadEntry)
+              (kadGet k (kpStoreOf (kadAccept p l ret own (first b) (first (second b)) (second (second b)) xs)))
+              (kadGet k xs) (some e)
+              (cong (fun (u : KadStore) => kadGet k u)
+                (recordLawAcceptStaleStore p l ret own (first b) (first (second b)) (second (second b)) xs e tp
+                  (trans (Option KadEntry) (kadGet (krKeyOf (second (second b))) xs) (kadGet k xs) (some e)
+                    (cong (fun (u : RecordKey) => kadGet u xs) (first hst)) hg)
+                  (first (second hst)) (second (second hst))))
+              hg)
+          qb)
+      ev q
+
+-- Initial and trace laws for KadStore (O1 cap and E3 stale-record).
+def kadLawInitCap : (zl : DomNatZeroLe) -> (p : Params) -> (ret : RecordRetention) -> KadWithinCap p ret ksNil :=
+  fun (zl : DomNatZeroLe) (p : Params) (ret : RecordRetention) => zl (kadPutCap p ret)
+def kadLawStepCap : (fe : FlagElim) -> (lt : RecNatLtSuccLe) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (xs : KadStore) -> (ev : KadEvent) ->
+    KadEventNotOwn own ev -> KadWithinCap p ret xs ->
+    KadWithinCap p ret (first (kadMealy p l ret own xs ev)) :=
+  fun (fe : FlagElim) (lt : RecNatLtSuccLe) (p : Params) (l : RecordLimits) (ret : RecordRetention)
+      (own : RecordKey) (xs : KadStore) (ev : KadEvent) (hno : KadEventNotOwn own ev) (hc : KadWithinCap p ret xs) =>
+    elim (fun (x : KadEvent) => KadEventNotOwn own x -> KadWithinCap p ret (first (kadMealy p l ret own xs x)))
+      (fun (a : Prod KadRecord RecordStamp) (qa : RecordNotOwn own (first a)) =>
+        kadLawPutCap fe lt p l ret own (first a) (second a) xs qa hc)
+      (fun (b : Prod Nat (Prod RecordStamp KadRecord)) (qb : RecordNotOwn own (second (second b))) =>
+        kadLawAcceptCap fe lt p l ret own (first b) (first (second b)) (second (second b)) xs qb hc)
+      ev hno
+def kadLawTraceCap : (fe : FlagElim) -> (lt : RecNatLtSuccLe) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (s0 : KadStore) -> KadWithinCap p ret s0 ->
+    (n : Size) -> (es : Stream KadEvent) -> StreamAll KadEvent (KadEventNotOwn own) n es ->
+    KadWithinCap p ret (mealyAfter KadStore KadEvent KadVerdict (kadMealy p l ret own) s0 n es) :=
+  fun (fe : FlagElim) (lt : RecNatLtSuccLe) (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey) =>
+    mealyInvAll KadStore KadEvent KadVerdict (kadMealy p l ret own)
+      (fun (s : KadStore) => KadWithinCap p ret s) (KadEventNotOwn own)
+      (fun (s : KadStore) (ev : KadEvent) => kadLawStepCap fe lt p l ret own s ev)
+def recordLawTraceStale : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (l : RecordLimits) ->
+    (ret : RecordRetention) -> (own : RecordKey) -> (k : RecordKey) -> (e : KadEntry) -> TicksPositive p ->
+    (s0 : KadStore) -> Path (Option KadEntry) (kadGet k s0) (some e) -> (n : Size) -> (es : Stream KadEvent) ->
+    StreamAll KadEvent (KadNotSuperseding p k e) n es ->
+    Path (Option KadEntry) (kadGet k (mealyAfter KadStore KadEvent KadVerdict (kadMealy p l ret own) s0 n es)) (some e) :=
+  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey)
+      (k : RecordKey) (e : KadEntry) (tp : TicksPositive p) =>
+    mealyInvAll KadStore KadEvent KadVerdict (kadMealy p l ret own)
+      (fun (s : KadStore) => Path (Option KadEntry) (kadGet k s) (some e)) (KadNotSuperseding p k e)
+      (fun (s : KadStore) (ev : KadEvent) => recordLawStaleKeep fe nc p l ret own k e tp s ev)
+
+-- Initial and trace laws for RecordExchange, TempBans and peer exchange (O1).
+def rxLawInitCap : (zl : DomNatZeroLe) -> (l : RecordLimits) -> PendingWithinCap l (recordExchangeOf pidNil atNil) :=
+  fun (zl : DomNatZeroLe) (l : RecordLimits) => zl (rlPendingOf l)
+def rxLawTraceCap : (fe : FlagElim) -> (lt : RecNatLtSuccLe) -> (l : RecordLimits) -> (x0 : RecordExchange) ->
+    PendingWithinCap l x0 -> (n : Size) -> (es : Stream RxEvent) ->
+    PendingWithinCap l (mealyAfter RecordExchange RxEvent Unit (rxMealy l) x0 n es) :=
+  fun (fe : FlagElim) (lt : RecNatLtSuccLe) (l : RecordLimits) =>
+    mealyInv RecordExchange RxEvent Unit (rxMealy l) (fun (x : RecordExchange) => PendingWithinCap l x)
+      (fun (x : RecordExchange) (e : RxEvent) => rxLawRequestCap fe lt l (first e) (second e) x)
+def tempBanLawInitCap : (zl : DomNatZeroLe) -> (cap : Nat) ->
+    Path Flag (natLe (tempBanLen tbNil) (tempBanCap cap)) flagYes :=
+  fun (zl : DomNatZeroLe) (cap : Nat) => zl (tempBanCap cap)
+def tempBanLawTraceCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : RecNatLeAddOne) ->
+    (cap : Nat) -> (xs0 : TempBans) -> Path Flag (natLe (tempBanLen xs0) (tempBanCap cap)) flagYes ->
+    (n : Size) -> (es : Stream TempBanEvent) ->
+    Path Flag (natLe (tempBanLen (mealyAfter TempBans TempBanEvent Evicted (tempBanMealy cap) xs0 n es)) (tempBanCap cap)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : RecNatLeAddOne) (cap : Nat) =>
+    mealyInv TempBans TempBanEvent Evicted (tempBanMealy cap)
+      (fun (xs : TempBans) => Path Flag (natLe (tempBanLen xs) (tempBanCap cap)) flagYes)
+      (fun (xs : TempBans) (e : TempBanEvent) => tempBanLawInsertCap fe tr am ao cap (first e) (second e) xs)
+def exchangeLawInitDiscoveryCap : (zl : DomNatZeroLe) -> (g : NetConfig) -> (b : BanState) -> (sh : PublicShare) ->
+    (pl : ReservedPool) -> (oc : Occupancy) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (netOf b sh pl oc dsNil))) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (zl : DomNatZeroLe) (g : NetConfig) (b : BanState) (sh : PublicShare) (pl : ReservedPool) (oc : Occupancy) =>
+    zl (maxDiscoveryPeers (cfgLimitsOf g))
+def exchangeLawTraceDiscoveryCap : (fe : FlagElim) -> (am : NatAddSatMono) -> (ao : RecNatLeAddOne) ->
+    (ff : RecFoldFillLe) -> (su : RecNatAddSubLe) -> (tr : NatLeTrans) -> (g : NetConfig) -> (s0 : NetState) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf s0)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes ->
+    (n : Size) -> (es : Stream Exchange) ->
+    Path Flag (natLe (discoveryLen (netDiscoveryOf (mealyAfter NetState Exchange Unit (exchangeMealy g) s0 n es))) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes :=
+  fun (fe : FlagElim) (am : NatAddSatMono) (ao : RecNatLeAddOne) (ff : RecFoldFillLe) (su : RecNatAddSubLe)
+      (tr : NatLeTrans) (g : NetConfig) =>
+    mealyInv NetState Exchange Unit (exchangeMealy g)
+      (fun (s : NetState) => Path Flag (natLe (discoveryLen (netDiscoveryOf s)) (maxDiscoveryPeers (cfgLimitsOf g))) flagYes)
+      (fun (s : NetState) (xs : Exchange) => exchangeLawNetDiscoveryCap fe am ao ff su tr g xs s)

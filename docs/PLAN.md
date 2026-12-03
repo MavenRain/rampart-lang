@@ -33,14 +33,20 @@ gate, the temp-ban cache and the peer exchange; the record
 `RecordLimits`; the new section 13 rows 41 to 43 (the pins have 43
 rows); laws E3 and O1 (records) (section 6, `test/law/record.lang`).
 The S9 gate passes (section 10, S9 gate counts).
-Now: S10 DONE (2026-12-02): the primary and worker network handlers
+S10 DONE (2026-12-02): the primary and worker network handlers
 and codecs for rows 16, 17, 19, 28, 33, 34 and 44 to 54: the command
 channel, the epoch votes cache, the certificate tally, the rejected
 batch cache, the gossip prefetch pool, the decode ledger, the encode
 cap and the gossip verdicts; the record `NetLimits`; the new section
 13 rows 44 to 54 (the pins have 54 rows); laws O1 (queues), D1
 (codecs) and A2 (section 6, `test/law/net.lang`). The S10 gate passes
-(section 10, S10 gate counts). Next: S11 (section 14).
+(section 10, S10 gate counts).
+Now: S11a DONE (2026-12-03): trace laws with no kernel change (229
+defs across `domain/domain.lang` and the four law files
+`test/law/record.lang`, `test/law/net.lang`, `test/law/admit.lang`
+and `test/law/guard.lang`, no `src/` change; section 6, "S11a trace
+laws"). The S11a gate passes (section 10, S11a gate counts). Next:
+S11b (section 14).
 
 ## 1. Rulings and questions
 
@@ -142,6 +148,18 @@ cap and the gossip verdicts; the record `NetLimits`; the new section
 | 2026-12-02 | Q-S10-6 (a): def-level premise form (Q-S7-10, Q-S8-5 (a), Q-S9-5 (a)): each def proves its part of the bound for one step; S10 adds the trace laws of O1 (queues), D1 (codecs) and A2 to the S11 row of section 14. | USER, S10 |
 | 2026-12-02 | Q-S10-7 (a): a new `NetLimits` record, as `RecordLimits` (Q-S9-6 (a)), holding `max_rpc_message_size` (config/src/network.rs:572, default 1 MiB at :691) and the literal 100 of the command channel; no `Params` change and no pin bump. | USER, S10 |
 | 2026-12-02 | Q-S10-8 (a): one slice; S10 owns the open rows 16, 17, 19 and 34, uses the S7 defs with no change and closes OI-30. | USER, S10 |
+| 2026-12-03 | Q-S11-1 (a): two sub-slices, trace laws first. S11a adds the trace laws with no kernel change; the premises stay arguments. S11b adds the kernel base rules and the LIA procedure and replaces the premise arguments with proofs. | USER, S11 |
+| 2026-12-03 | Q-S11-2 (a): a trace law uses the existing `mealyAfter` and `mealyInv` over `Size` and `Stream E` (domain.lang:116-141), with one Mealy adapter for each carrier and no kernel change. | USER, S11 |
+| 2026-12-03 | Q-S11-3 (a): each carrier that is not in `NetState` (KadStore, RecordExchange, TempBans, CmdQueue, EpochVotes, CertTallies, RejectedBatches, PrefetchPool, DecodeLedger, AmpLedger) gets one adapter and one trace law over its own step; `netStep` keeps its five fields. | USER, S11 |
+| 2026-12-03 | Q-S11-4 (a): A1 gets a `netStep` law for each of the 13 inputs (the retain.lang pattern) and a trace invariant `minScoreOf c <= telcoinScoreOf` for each record where the def-level law keeps it; E3 gets a relation law (if no event of the first n events is a superseding put for key k, the record at k does not change); D3 gets `boundLawResponse` over the gap list of the n steps of one sync (a def `traceGaps`), with the premise `CommitteeBound p` (Q-S8-25 (a)); A2 gets the same shape as D3 for `gossipLawPathLead`. | USER, S11 |
+| 2026-12-03 | Q-S11-5 (a): S11b adds a fixed kernel base of at most 10 law-only arithmetic rules (natLe reflexive, 0 is the bottom, natLe transitive and total; natAdd overflow split and monotone; natSub characterization; natDiv by the literal 2; natEq reflection). Each rule is a builtin constant whose type is the rule, with no reduction. The LIA procedure is not trusted: it emits a core term from these rules and the Flag eliminator, and `langc --kit check` checks the term again. A review row checks each rule against eval.c, and closed-instance rows check it at 0, 1, natTop - 1 and natTop. | USER, S11 |
+| 2026-12-03 | Q-S11-6 (a): S11b extends the kernel `elim` to Flag (a dependent eliminator that reduces on flagYes and flagNo) and `FlagElim` becomes a def; natEq reflection is one base rule of Q-S11-5 (a); WideLeEqRight follows from one Wide exactness rule or stays a premise; PeerIdSamePath stays a premise unless PeerId is a Nat newtype (S11b checks this). | USER, S11 |
+| 2026-12-03 | Q-S11-7 (a): the NLA premises (NatMulSatComm, NatMulSatMonoRight, NatMulSatSplit, NatMulSatMerge, NatMulSatStep, WideMulMonoLeft) and the STRUCT premises (FoldNatLe, FoldFillLe, PruneKeptPicked) stay stated premises in S11; section 6 names them as the residue, their closed instances stay, and a new open item records them. The PARAM premises stay premises (Q-S7-10). | USER, S11 |
+| 2026-12-03 | Q-S11-8 (a): the LIA procedure is a C module outside the kernel, `src/lia.c`, with a `langc lia` subcommand (input: a premise def name and its file; output: a core proof term in guest syntax). The proved lemmas go in one appended `-- S11` block at the end of `domain/domain.lang`, and the 17 Rec* and Net* copies in the law files go. A gate row runs `langc lia` again and compares its output with the committed proofs, and `langc --kit check` checks them again. | USER, S11 |
+| 2026-12-03 | Q-S11-9 (a): the S11 close checks the S7 rows of OI-9 and OI-32 and marks each CLOSED with its S7 cite, or states what stays open. | USER, S11 |
+| 2026-12-03 | Q-S11-10 (b): the narrow checker fix of (a) ran with its stop rule and did not get the 22-def U6a check of `test/law/guard.lang` to `ok` at a peak RSS of 4 GiB or less, so (b) is in force and `src/` does not change. No law has one `elim` over the 13 `NetInput` constructors and no law uses `netMealy`; each input gets its own `netStep` law. The E1 trace scope is a share-scoped Mealy adapter `shareNetMealy` over `inConnHook`, `inConnFree` and `inConnected`, with the trace laws `shareLawScopedTraceCap`, `shareLawScopedTraceLen` and `shareLawScopedTraceBy`. `discoveryLawTraceCap` and `scoreLawTraceFloor` are dropped (OI-34). | USER, S11 |
+| 2026-12-03 | Q-S11-11 (a): the 5 law files stay (`test/gate.sh:108` does not change) and `src/` does not change. In `test/law/guard.lang` the `inPenalty` case goes to `AllPeers`-level `processPenalty` laws (`guardFloorProcessPenalty`, `a1LawProcessPenaltySelf`, `a1LawProcessPenaltyTelcoin`, `a1LawProcessPenaltyOther`) and to lifts over an abstract `StepOut` of `reportApply` and the local id (`guardFloorReportAt`, `a1ReportAtSelf`, `a1ReportAtTelcoin`, `a1ReportAtOther`). The 12 other `NetInput` constructors keep concrete `netStep` floor and A1 laws. | USER, S11 |
+| 2026-12-03 | UN-1 to UN-6 (a), the S11a build notes: UN-1 `StreamAll`, `mealyInvAllFrom` and `mealyInvAll` go in the `-- S11a` block of `domain/domain.lang`; UN-2 the domain def is `DomNatZeroLe`, so `test/law/admit.lang` stays append-only, and S11b replaces `DomNatZeroLe`, `NatZeroLe`, `NetNatZeroLe` and `NatLeZero` with one proved lemma; UN-3 two PARAM premises `ScoreMinLeMax` and `ScoreMinLeDefault` in `test/law/guard.lang`; UN-4 `disconnectedLawPrune` lifts to `disconnectedLawNetClosed` over `inClosed`, and `inPenalty` and `inCommittee` are `apDisconnectedUp` paths with no prune; UN-5 `boundLawTraceResponse` carries `CommitteeBound p` and does not read it; UN-6 `tempBanMealy` has one step, `tempBanInsert`. | USER, S11 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -954,6 +972,116 @@ law D2 uses `k`.
   Recommended: (a).
   RULED: (a).
 
+### 1.11 Questions for the USER (S11)
+
+- Q-S11-1 The split and order of S11. (a) Two sub-slices, trace laws
+  first. S11a adds the trace laws with no kernel change; the premises
+  stay arguments. S11b adds the kernel base and the LIA procedure and
+  replaces the premise arguments with proofs. (b) Two sub-slices,
+  kernel and LIA first (the order of the section 14 row). (c) One
+  slice.
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-2 The trace form. (a) The existing `mealyAfter` and `mealyInv`
+  over `Size` and `Stream E` (domain.lang:116-141), with one adapter
+  for each carrier. No kernel change. For an invariant, a stream
+  prefix of length n is the same as a finite list. (b) A dependent
+  List eliminator in the kernel (extend `elim` to List,
+  check.c:952-1001) and a fold of the step over `List E`. (c) A new
+  domain family `Trace E` (a snoc list with a dependent elim) and a
+  fold over it.
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-3 The carriers that are not in `NetState` (KadStore,
+  RecordExchange, TempBans, CmdQueue, EpochVotes, CertTallies,
+  RejectedBatches, PrefetchPool, DecodeLedger, AmpLedger). (a) One
+  adapter and one trace law for each carrier over its own step.
+  `netStep` keeps its five fields. (b) Add the S9 and S10 carriers to
+  `NetState` and lift all laws through `netStep` (a large domain
+  change). (c) Trace laws for `NetState` only; this does not meet
+  Q-S9-5 (a) and Q-S10-6 (a).
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-4 The laws that are not step laws of one predicate (A1, E3,
+  D3, A2). (a) A1: a `netStep` law for each of the 13 inputs (the
+  retain.lang pattern), and a trace invariant `minScoreOf c <=
+  telcoinScoreOf` for each record where the def-level law keeps it.
+  E3: a relation law; if no event of the first n events is a
+  superseding put for key k, the record at k after n events is the
+  record at k before. D3: `boundLawResponse` over the gap list of the
+  n steps of one sync (a def `traceGaps`), with the premise
+  `CommitteeBound p` (Q-S8-25 (a)). A2: the same shape as D3 for
+  `gossipLawPathLead`. (b) Trace invariants only. (c) Rule each law in
+  the S11a U1 design.
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-5 The LIA certificate and the kernel check boundary. (a) A
+  fixed kernel base of at most 10 law-only arithmetic rules: natLe
+  reflexive and 0 is the bottom; natLe transitive and total; natAdd
+  overflow split; natAdd monotone; natSub characterization; natDiv by
+  the literal 2; natEq reflection. Each rule is a builtin constant
+  whose type is the rule, with no reduction. The LIA procedure is not
+  trusted: it emits a core term built from these rules and the Flag
+  eliminator, and `langc --kit check` checks the term again. A review
+  row checks each rule against eval.c, and closed-instance rows check
+  it at 0, 1, natTop - 1 and natTop. (b) No kernel change: the same
+  base is a stated premise bundle `NatBase` in domain.lang. (c) A
+  certificate checker in the kernel (a new Op `liaCheck`, 400 to 800
+  lines of C in the trusted base).
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-6 The FLAG and PATH premises. (a) Extend the kernel `elim` to
+  Flag (a dependent eliminator that reduces on flagYes and flagNo;
+  total); `FlagElim` becomes a def. natEq reflection (`Path Flag
+  (natEq a b) flagYes -> Path Nat a b`) is one base rule of Q-S11-5
+  (a). WideLeEqRight follows from one Wide exactness rule or stays a
+  premise. PeerIdSamePath stays a premise unless PeerId is a Nat
+  newtype (S11b checks this). (b) Both stay premises.
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-7 The residue: NLA and STRUCT. NLA (6): NatMulSatComm,
+  NatMulSatMonoRight, NatMulSatSplit, NatMulSatMerge, NatMulSatStep,
+  WideMulMonoLeft. STRUCT (3): FoldNatLe, FoldFillLe,
+  PruneKeptPicked. (a) They stay stated premises in S11. Section 6
+  names them as the residue, their closed instances stay, and a new
+  open item records them. (b) Add base rules for natMulSat and a
+  law-only dependent Nat eliminator for the folds. (c) Restate the
+  folds over `Size` (a domain change). In each option the PARAM
+  premises (23) stay premises (Q-S7-10).
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-8 The LIA procedure and the place of the proofs. (a) A C
+  module outside the kernel, `src/lia.c`, with a `langc lia`
+  subcommand. Input: a premise def name and its file. Output: a core
+  proof term in guest syntax. The proved lemmas go in one appended
+  `-- S11` block at the end of `domain/domain.lang`; the 17 Rec* and
+  Net* copies in the law files go. A gate row runs `langc lia` again
+  and compares its output with the committed proofs, and `langc --kit
+  check` checks them again. (b) Proofs written by hand, with no
+  procedure (this does not meet Q-S0-8 (a)). (c) A new prelude file
+  `test/law/arith.lang` in front of each law file (a front change).
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-9 OI-9 and OI-32 (S7 items with no CLOSED mark). (a) The S11
+  close checks the S7 rows and marks each CLOSED with its S7 cite, or
+  states what stays open. (b) Leave them.
+  Recommended: (a).
+  RULED: (a).
+- Q-S11-10 The U6a check of `test/law/guard.lang` ran out of memory on
+  a law with one `elim` over the 13 `NetInput` constructors. (a) A
+  narrow checker fix with a stop rule: if a memoized law-only scan alone
+  does not get the 22-def U6a check to `ok` at a peak RSS of 4 GiB or
+  less, stop and use (b). (b) No `src/` edit: one `netStep` law for
+  each input, and a share-scoped Mealy adapter for the E1 trace scope.
+  Recommended: (a).
+  RULED: (a) with its stop rule; the stop rule fired in S11 s8, so (b).
+- Q-S11-11 The `inPenalty` case of the A1 floor and A1 laws on
+  `netStep`. (a) Keep the 5 law files and `src/`; in
+  `test/law/guard.lang`, factor `inPenalty` to `AllPeers`-level
+  `processPenalty` laws and to lifts over an abstract `StepOut`; keep
+  concrete `netStep` laws for the 12 other inputs.
+  RULED: (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1087,9 +1215,9 @@ limits C9 to C12 continue the list:
   takes the table write of the penalty step as a hypothesis.
 
 S7 laws A1 and E1 (Q-S7-17, Q-S7-19, Q-S7-20): the file
-`test/law/guard.lang`, premise form (Q-S7-10), def level. It has 131
-defs: 38 laws, 12 lemmas, 15 premises, 2 premise member defs and 64
-closed instances. Each law is a full proof term.
+`test/law/guard.lang`, premise form (Q-S7-10), def level. It had 131
+defs before S11a: 38 laws, 12 lemmas, 15 premises, 2 premise member defs
+and 64 closed instances. Each law is a full proof term.
 - A1a penalty: `scoreLawPenaltyLe`.
 - A1b decay: `scoreLawDecayPlusLow`, `scoreLawDecayPlusHigh`,
   `scoreLawDecayMinusLow`, `scoreLawDecayMinusHigh`; the named side
@@ -1125,8 +1253,8 @@ closed instances. Each law is a full proof term.
   `PruneKeptPicked`, and the Flag case-split rule `FlagElim`. Member
   defs of the premises: `guardTableHas` (domain.lang has no Flag
   member def for `PeerTable`) and `guardInstantNone`.
-- Closed instances: the `guard*` defs from the `guardHalveUpAt` def to
-  the end of the file.
+- Closed instances: the `guard*` defs from `guardHalveUpAt` through
+  `guardPenaltyBannedUse` (the end of the S7 block).
 
 S11 obligation (Q-S7-20): the netStep lift of the def-level A1 and E1
 laws. Each law becomes a netStep law: the bound before the step gives
@@ -1135,6 +1263,9 @@ the bound after it. The lift needs frame laws for each field:
 `netDiscoveryOf` changes only under `inExchange`. The Disconnected
 counter can change under `inPenalty`, `inConnected`, `inCommittee`
 and `inClosed`; each of these inputs needs its own preservation case.
+S11a did this lift with one `netStep` law for each input and with no
+`elim` over the 13 inputs (rulings Q-S11-10 (b), Q-S11-11 (a)). The
+paragraph "S11a trace laws" at the end of this section names the defs.
 
 S8 U2, the hold budget (row 21, `HoldBudget`; Q-S8-3, Q-S8-4, Q-S8-7,
 Q-S8-9): `test/law/admit.lang`, premise form (Q-S7-10), def level. The
@@ -1392,8 +1523,9 @@ committee key at `syncServePool p`. The proof of part 1 does not
 use these two premises: part 1 follows from the window premise and
 the premise on the path length only. An explicit refusal is
 `syncDenyBusy`, `syncDenyAtCapacity` or a `SyncOutcome` other than
-`syncCompleted`. `CommitteeBound p` is a premise of the trace law,
-which S11 owes (ruling Q-S8-5 (a)). The closed instances
+`syncCompleted`. `CommitteeBound p` is a premise of the S11a trace law
+`boundLawTraceResponse`; the law carries it and does not read it in the
+proof term (rulings Q-S8-5 (a), UN-5 (a)). The closed instances
 (`boundSees*`) use `boundParams`, which is `admitParams` with
 `w` = 2. Law premises: `NatLeTrans`, `NatAddSatMono`,
 `NatAddSatMonoRight`, `NatMulSatMonoRight`, `FlagElim`. File
@@ -1491,7 +1623,7 @@ saturating arithmetic or of a fold with no proof in the kit:
 `RecNatLeSelf`, `RecNatLtSuccLe`, `RecNatLeAddOne`, `RecNatAddSubLe`
 and `RecFoldFillLe`.
 
-The law file `test/law/record.lang` has 136 defs: 5 file premises,
+The law file `test/law/record.lang` had 136 defs before S11a: 5 file premises,
 3 top-level helpers (`recordAbsurdNoYes`, `recordStampNone`,
 `recordStoredStamp`), 18 E3 laws (Part 1), 23 kad store laws
 (Part 2), 7 record exchange laws (Part 3), 15 laws and 1 helper
@@ -1517,9 +1649,10 @@ the own key the bound is the cap plus 1 (`kadLawPutOwnBound`,
 `kadLawAcceptOwnBound`); the closed instance
 `recordSeesKadOwnPastCapAt` reaches it. (4) `Attempts` has no LRU
 eviction in the DOM, so the O1 law of row 40 bounds only the pending
-list (`rxPendingOf`). (5) The trace laws over many steps and the
-proofs of the 5 file premises and of the 4 S7 domain premises are
-owed by S11 (ruling Q-S9-5 (a)).
+list (`rxPendingOf`). (5) S11a Part 6 adds the trace laws over many
+steps (see "S11a trace laws" below). The proofs of the 5 file premises
+and of the 4 S7 domain premises are owed by S11b (rulings Q-S9-5 (a),
+Q-S11-1 (a)).
 
 Law O1 for queues (rows 45 to 51, 53 and 54; rulings Q-S10-1 (a),
 Q-S10-2 (a), Q-S10-7 (a)): bounded state. Each law bounds one queue or
@@ -1643,7 +1776,7 @@ premise form, rulings Q-S7-10 and Q-S8-5 (a)): `NetNatLeSelf`,
 `NetNatMulSatMonoRight`, `NetNatMulSatComm`, `NetNatMulSatSplit`,
 `NetNatMulSatMerge`, `NetNatMulSatStep` and `NetFrameBodyCapMono`.
 
-The law file `test/law/net.lang` has 287 defs: 12 file premises, the
+The law file `test/law/net.lang` had 287 defs before S11a: 12 file premises, the
 predicate `NetGapsWithin`, 10 top-level helpers, 47 O1 laws (Part 1),
 27 D1 laws (Part 2), 33 A2 laws (Part 3), 35 fixtures (`netCase*`)
 and 122 closed instances (`netSees*`, Part 4). It has no copies of
@@ -1653,11 +1786,77 @@ no change (ruling Q-S10-8 (a)). The eval rows are in
 `test/eval/net.lang` (126 defs, 206 rows in `test/eval/expect.txt`).
 
 Limits of O1 for queues, D1 for codecs and A2. (1) Each law holds for
-one step. The trace laws over many steps are owed by S11 (ruling
+one step in Parts 1 to 4. S11a Part 5 adds the trace laws (ruling
 Q-S10-6 (a)). (2) The cap of the command channel is the literal 100 in
 `NetLimits`, with no constant row (ruling Q-S10-7 (a)). (3) A2 does
 not model the gossip heartbeat: the delivery premise `g` takes its
 place (OI-11, OI-28).
+
+S11a trace laws (rulings Q-S11-1 to Q-S11-4 (a), Q-S11-10 (b),
+Q-S11-11 (a), UN-1 to UN-6 (a)). S11a adds 229 defs and no kernel
+change. `src/` does not change and the premises stay arguments (S11b
+discharges them). A trace law uses `mealyInv` or `mealyInvAll` over
+`Size` and `Stream E`. An initial law states the bound for the empty
+carrier.
+- `domain/domain.lang`, block `-- S11a` (33 defs): `DomNatZeroLe`
+  (UN-2 (a)); `StreamAll`, `mealyInvAllFrom` and `mealyInvAll` (UN-1
+  (a)); `traceGaps` (D3); a Mealy adapter (with a new event type where
+  the step takes more than one input) for each of the 10 carriers that
+  are not in `NetState` (Q-S11-3 (a)): `kadMealy`, `rxMealy`,
+  `tempBanMealy`, `cmdMealy`, `epochVotesMealy` (reusing
+  `EpochVoteKey`), `certTallyMealy`, `rejectedMealy`, `prefetchMealy`,
+  `decodeMealy` and `ampMealy`; and two `NetState` adapters,
+  `exchangeMealy` (reusing `Exchange`) and `netMealy` (over `NetEvent`).
+  No law uses `netMealy` (Q-S11-10 (b)). `tempBanMealy` has one step,
+  `tempBanInsert` (UN-6 (a)).
+- O1 for records and E3, `test/law/record.lang` Part 6 (18 defs): the
+  cap laws `kadLawInitCap`, `kadLawStepCap`, `kadLawTraceCap` (premise
+  `KadEventNotOwn`), `rxLawInitCap`, `rxLawTraceCap`,
+  `tempBanLawInitCap`, `tempBanLawTraceCap`,
+  `exchangeLawInitDiscoveryCap` and `exchangeLawTraceDiscoveryCap`. The
+  E3 relation law `recordLawTraceStale`: if no event of the first n
+  events is a superseding put for key k (`KadNotSuperseding`), the
+  record at k does not change. Its step facts are `kadLawReplaceOther`,
+  `kadLawPushOther`, `kadLawSetOther`, `kadLawPutOther`,
+  `kadLawAcceptOther` and `recordLawStaleKeep`.
+- O1 for queues, D1 for codecs and A2, `test/law/net.lang` Part 5 (18
+  defs): the initial laws `cmdLawInitCap`, `evLawInitCap`,
+  `certLawInitCap`, `rejectedLawInitCap` and `prefetchLawInitCap`; the
+  trace cap laws `cmdLawTraceCap` (step law `cmdLawStepCap`),
+  `evLawTraceCap`, `evLawTraceMaxCap`, `certLawTraceCap`,
+  `rejectedLawTraceCap`, `rejectedLawTraceMaxCap`,
+  `prefetchLawTraceCap` and `prefetchLawTraceMaxCap` (step law
+  `prefetchLawStepCap`); the D1 decode ledger laws
+  `decodeLawTraceBound` and `decodeLawTraceBoundRpc`; and the A2 law
+  `gossipLawTracePathLead`, with the shape of `boundLawTraceResponse`
+  for `gossipLawPathLead` (Q-S11-4 (a)).
+- D1 for amplification and D3, `test/law/admit.lang` (3 defs):
+  `ampLawInitFlag`, `ampLawTraceFlag` and `boundLawTraceResponse` over
+  `traceGaps`. `boundLawTraceResponse` carries `CommitteeBound p` as a
+  scope premise and does not read it (UN-5 (a)).
+- E1 and A1 on `netStep`, `test/law/guard.lang` (157 defs: 63 in U6a
+  for E1, 94 in U6b for A1): one `netStep` law for each of the 13
+  inputs and no `elim` over the 13 inputs (Q-S11-10 (b)). E1: the share
+  laws `shareLawStep*` and the discovery laws `discoveryLawStep*`; the
+  initial laws `shareLawInitLen`, `shareLawInitAtLen`, `shareLawInitBy`
+  and `discoveryLawInitCap`; and `disconnectedLawNetClosed` over
+  `inClosed` (UN-4 (a)). `inPenalty` and `inCommittee` can set
+  `apDisconnectedUp` with no prune, so the Disconnected counter has no
+  trace law. The E1 trace scope is the share-scoped adapter
+  `shareNetMealy` over `ShareNetInput` (`inConnHook`, `inConnFree`,
+  `inConnected`), with `shareLawScopedTraceCap`,
+  `shareLawScopedTraceLen` and `shareLawScopedTraceBy`. A1: the floor
+  predicates `tableFloorFlag` and `netFloorFlag`; the floor laws
+  `floorLawStep*` and the A1 laws `a1Law*` for the 12 inputs other than
+  `inPenalty`; for `inPenalty`, the `AllPeers`-level laws
+  `guardFloorProcessPenalty`, `a1LawProcessPenaltySelf`,
+  `a1LawProcessPenaltyTelcoin` and `a1LawProcessPenaltyOther` with the
+  abstract-`StepOut` lifts `guardFloorReportAt`, `a1ReportAtSelf`,
+  `a1ReportAtTelcoin` and `a1ReportAtOther` (Q-S11-11 (a)); and the
+  initial law `scoreLawInitFloor`. The PARAM premises `ScoreMinLeMax`
+  and `ScoreMinLeDefault` are new (UN-3 (a)).
+- Dropped under Q-S11-10 (b): `discoveryLawTraceCap`,
+  `scoreLawTraceFloor` and each trace law over `netMealy` (OI-34).
 
 ## 7. Refusals
 
@@ -1843,6 +2042,16 @@ D1 (codecs) and A2 of section 6. The other counts do not change
 minutes (476 s).
 With `RAMPART_TN` set, the pins row gives `pins: 54 SAME, 0 CHANGED`
 (S9: 43): the new section 13 rows 44 to 54. Both runs exit 0.
+
+S11a gate counts (two serial runs, clean build, `RAMPART_TN` set).
+Check refusals 222, evals 2224, `law files: 5 checked`,
+`spine evals: 10 checked`, 32 pin tests and `pins: 54 SAME, 0 CHANGED`
+(all counts unchanged from S10; no `src/` change and no new eval or
+law file). The four extended law files check `ok` with the S11a defs
+appended (`admit.lang` 136 defs, `record.lang` 154 defs, `net.lang`
+305 defs, `guard.lang` 288 defs; plus 33 defs in `domain/domain.lang`,
+229 defs total). Both runs produce byte-identical logs matching the
+S10 baseline and exit 0.
 
 ## 11. Port sources
 
@@ -2036,7 +2245,8 @@ lines (row 24).
 | S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | DONE |
 | S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | DONE |
 | S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | DONE |
-| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)); the trace laws of E3 and O1 (records) (Q-S9-5 (a)); the trace laws of O1 (queues), D1 (codecs) and A2 (Q-S10-6 (a)) | |
+| S11a | Trace laws with no kernel change (Q-S11-1 (a)): a Mealy adapter for each carrier, `mealyInv` and `mealyInvAll` (Q-S11-2 (a), Q-S11-3 (a), UN-1 (a)); the trace laws of O1 (records) and E3 (Q-S9-5 (a)), of O1 (queues), D1 (codecs) and A2 (Q-S10-6 (a)) and of D1 (amp); the netStep lift of the S7 laws A1 and E1 with one law for each input (Q-S7-20, Q-S11-10 (b), Q-S11-11 (a)) and a share-scoped Mealy adapter for the E1 trace scope; the trace law of D3, which carries the premise `CommitteeBound p` and does not read it (Q-S8-5 (a), Q-S8-25 (a), UN-5 (a)); an initial law for each empty carrier; `discoveryLawTraceCap` and `scoreLawTraceFloor` dropped (OI-34); 229 defs, no `src/` change | DONE |
+| S11b | Premise discharge (Q-S0-8 (a)): a counterexample search over the LIA and NLA premises at edge values; the kernel base rules and the Flag eliminator (Q-S11-5 (a), Q-S11-6 (a)); `src/lia.c` and `langc lia`, with the proofs in an appended `-- S11` block of `domain/domain.lang` (Q-S11-8 (a)); the NLA and STRUCT residue stays premises (Q-S11-7 (a)); the close checks OI-9 and OI-32 (Q-S11-9 (a)) | |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -2231,3 +2441,12 @@ lines (row 24).
   `natDiv tick (ticksPerSecondOf p)`, with the premise
   `TicksPositive p`. `recordLawObservedDiv` and
   `recordLawAcceptStaleDiv` state the link.
+- OI-34 For S11b and later: S11a has no trace law over `netMealy` and
+  no law with one `elim` over the 13 `NetInput` constructors (Q-S11-10
+  (b)), because the checker ran out of memory on that form.
+  `discoveryLawTraceCap` and `scoreLawTraceFloor` are dropped; the E1
+  trace scope is the share-scoped adapter `shareNetMealy`. The
+  Disconnected counter has no trace law, because `inPenalty` and
+  `inCommittee` set `apDisconnectedUp` with no prune (UN-4 (a)).
+  `tempBanMealy` has one step, `tempBanInsert`; `tempBanExpire` and
+  `tempBanForgive` are not in the adapter (UN-6 (a)).
