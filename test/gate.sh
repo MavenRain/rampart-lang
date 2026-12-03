@@ -103,9 +103,9 @@ done <test/eval/expect.txt
 echo "evals: $evals checked"
 
 # test/law: retain.lang holds the P1 laws (S7 u4f), guard.lang the A1 and E1
-# laws (S7 u9b), admit.lang the S8 laws. `langc --kit check` must print ok.
+# laws (S7 u9b), admit.lang the S8 laws, record.lang the S9 laws. `langc --kit check` must print ok.
 laws=0
-for law in retain guard admit; do
+for law in retain guard admit record; do
   status=0
   out=$(build/langc --kit check test/law/$law.lang 2>&1) || status=$?
   if [ "$status:$out" = "0:ok" ]; then

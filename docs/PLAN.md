@@ -23,11 +23,17 @@ kernel part (line 3 of the file gives its extent) and adds the carriers `PeerId`
 `paramsAt` (section 1.6). The 40 spans of section 13 are CONFIRMED.
 S7 DONE (2026-11-29): peers: score, penalty, bans, the peer table; laws
 A1, E1, E2, P1 (section 6).
-Now: S8 DONE (2026-12-01): admission and permits for rows 20 to 26, 29,
+S8 DONE (2026-12-01): admission and permits for rows 20 to 26, 29,
 30 and 35: the hold budget, the frame read, the class permits and the
 sync stream serve; the `Params` fields `n`, `f`, `w`; laws D1, D2, D3
-(section 6, `test/law/admit.lang`). The S8 gate passes (section 10, S8
-gate counts). Next: S9 (section 14).
+(section 6, `test/law/admit.lang`).
+Now: S9 DONE (2026-12-02): records for rows 11, 14, 15 and 36 to 43:
+the kad store, the freshness check, the record exchange, the retention
+gate, the temp-ban cache and the peer exchange; the record
+`RecordLimits`; the new section 13 rows 41 to 43 (the pins have 43
+rows); laws E3 and O1 (records) (section 6, `test/law/record.lang`).
+The S9 gate passes (section 10, S9 gate counts). Next: S10
+(section 14).
 
 ## 1. Rulings and questions
 
@@ -112,6 +118,15 @@ gate counts). Next: S9 (section 14).
 | 2026-12-01 | Q-S8-24 (a): a new section 12 row E10 `bounded-response` for law D3 cites `test/law/admit.lang` and its eval rows (as E5 and E7). There is no `examples/*.lang` file for D3, so only the `evals` and law gate lines can change. | USER, S8 |
 | 2026-12-01 | Q-S8-25 (a): law D3 states `StepWindowPositive p` and the D2 free-reserve premise of the committee key (the honest committee scope). `CommitteeBound p` goes to the S11 trace law. An explicit refusal is `syncDenyBusy`, `syncDenyAtCapacity` or a `SyncOutcome` other than `syncCompleted`. | USER, S8 |
 | 2026-12-01 | Q-S8-26 (a): a new family at the end of `domain/domain.lang`, `GapSteps` (`gapNil`, and `gapCons` with the fields `gapStepOf` and `gapTailOf`), with the defs `gapCount` and `gapSum` (rule R1: only `domain/domain.lang` can declare a family). `g : Nat -> Nat` and the premise "each `g i <= w`" stay as ruled (Q-S8-23 (a)). | USER, S8 |
+| 2026-12-01 | Q-S9-1 (a): S9 owns the O1 rows 11, 14 and 15; the S7 defs (the temp-ban cache and the peer exchange step) are the carriers, and S9 adds an O1 cap law for each def for one step, with no new carrier. | USER, S9 |
+| 2026-12-01 | Q-S9-2 (a): no new section 13 row for "retention"; it is the retention gate that row 36 calls, as Q-S8-2 (a), and S9 asks again before a pin bump if a law needs text that is not in row 36. | USER, S9 |
+| 2026-12-01 | Q-S9-3 (a): the freshness defs use record time in seconds and `futureSkewSecs` stays in seconds; the local clock gives seconds as `natDiv tick (ticksPerSecondOf p)` with the premise `ticksPerSecondOf p > 0`; the E3 law states this link; no `Params` change. | USER, S9 |
+| 2026-12-01 | Q-S9-4 (a): a new law file `test/law/record.lang` with no `step.lang` copies; the gate loop becomes `for law in retain guard admit record`. | USER, S9 |
+| 2026-12-01 | Q-S9-5 (a): laws E3 and O1 (records) use the def-level premise form; E3: a put of a record that does not supersede the stored record is a reject and the store does not change; O1: after one put the store has at most `kadRecordsOf p` records, and after one request the pending map has at most its cap; the trace law is owed by S11. | USER, S9 |
+| 2026-12-01 | Q-S9-6 (a): a new record `RecordLimits` with a field for each cap that has no constant row (value size, pending, request interval), as `SlotLimits`; each law holds for each value; the closed instances use the source defaults with path and line cites; no pin bump. | USER, S9 |
+| 2026-12-01 | Q-S9-7 (a): a new section 13 row for `record_freshness` (consensus.rs:3459-3484), with a pin bump; the E3 step def is the freshness check in front of the put: a record that does not supersede the cached record is a reject, and the store does not change. | USER, S9 |
+| 2026-12-01 | Q-S9-8 (a): new section 13 rows for kad.rs:460-462 and retention.rs:198-208, with a pin bump; the O1 (records) cap is an argument of the put step (the retention cap at the time of the put), not `kadRecordsOf p`; `kadRecordsOf p` stays the cap with no retention; the law has the own key and the replacement as named premises (U4 takes the exact bound form from the quoted source); this changes the O1 (records) cap of Q-S9-5 (a). | USER, S9 |
+| 2026-12-02 | Q-S9-9 (a): E3 states the reject rule for a record with a different value; for an Identical value (the same value) the stored stamp does not change (`kadKeepStamp` keeps it). | USER, S9 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -739,6 +754,111 @@ law D2 uses `k`.
   Recommended: (a).
   RULED: (a).
 
+### 1.9 Questions for the USER (S9)
+
+- Q-S9-1 The owner and form of the O1 rows 11, 14 and 15 (OI-24). (a) S9
+  owns them. The S7 defs are the carriers: the temp-ban cache (row 11,
+  `tempBanInsert`, `tempBanTrim`, `tempBanCap`) and the peer exchange
+  step (rows 14 and 15). S9 adds an O1 cap law for each def for one
+  step: the cache length after an insert is at most `tempBanCap cap`,
+  and the exchange entries are at most the `Params` cap of row 15. No
+  new carrier. (b) S10 owns them, with the O1 queue laws.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-2 The S9 part "retention" (OI-26). (a) No new section 13 row:
+  "retention" is the retention gate that row 36 calls
+  (`KadStore::put_with_timestamp`), as S8 did for "admission"
+  (Q-S8-2 (a)). The U1 survey reads `retention.rs`; if an S9 law needs
+  text that is not in row 36, S9 asks again before a pin bump.
+  (b) Add a row for `retention.rs` now (a pin bump, 41 rows).
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-3 The link between the future skew and a tick count (OI-33).
+  (a) The freshness defs use record time in seconds (`TimestampSec`, as
+  the source), and `futureSkewSecs` stays in seconds. The local clock
+  gives the time in seconds as `natDiv tick (ticksPerSecondOf p)`, with
+  the premise `ticksPerSecondOf p > 0`. The E3 law states this link. No
+  `Params` change. (b) Add a `Params` field for the skew in ticks
+  (`wideMul` in `paramsAt`). Each S6 to S8 eval row and closed instance
+  that builds `Params` changes.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-4 The file of the S9 laws. (a) A new file `test/law/record.lang`,
+  as Q-S8-9 (a): the gate loop becomes
+  `for law in retain guard admit record`, and the file has no
+  `step.lang` copies. (b) Add the S9 laws to `test/law/admit.lang`.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-5 The form of law E3 (stale record) and law O1 (records).
+  (a) The def-level premise form (Q-S7-10, Q-S8-5 (a)). E3: for one
+  put, a record that does not supersede the stored record (the rule of
+  `RecordTimestamp::supersedes`, with the future skew clamp) is a
+  reject, and the stored record does not change. O1 (records): after
+  one put, the store has at most `kadRecordsOf p` records; after one
+  request, the pending map of the record exchange has at most its cap.
+  The trace law is owed by S11, as Q-S8-25 (a). (b) A trace law in S9
+  (induction over a list of steps).
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-6 The caps of rows 36 and 40 that have no constant row: the
+  value size cap of the kad store, and the pending cap and the request
+  interval of the record exchange. (a) A new record `RecordLimits` with
+  a field for each cap, as `SlotLimits` (S7). Each law holds for each
+  value. The closed instances use the source defaults, cited by path
+  and line in a comment, as the config cites of S7. No pin bump.
+  (b) Add a section 13 row for each constant (a pin bump) and a
+  `Params` field for each.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-7 The source text of law E3 (U1 survey, S9 s2). The row 36
+  put (`KadStore::put_with_timestamp`, kad.rs:598-661) does not
+  call `supersedes`. The stale check is `record_freshness`
+  (consensus.rs:3459-3484; the call `incoming.supersedes(cached,
+  observed)` is at :3476), and no section 13 row covers it. By
+  Q-S9-2 (a), S9 asks before a pin bump. (a) A new section 13 row
+  for `record_freshness` (consensus.rs:3459-3484), with a pin
+  bump. The E3 step def is the freshness check in front of the
+  put: a record that does not supersede the cached record is a
+  reject, and the store does not change. (b) No pin bump. E3 is a
+  law of the `supersedes` def (row 38) only: a record that does
+  not supersede gives `flagNo`. The link from the check to the put
+  goes to the S11 trace law. (c) E3 moves to S10 or S11; S9 keeps
+  only the O1 laws.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-8 The cap of law O1 (records) (U1 survey, S9 s2). Row 36
+  does not read `KAD_MAX_STORED_RECORDS` (row 37). The gate is
+  `self.retains(&r.key)` (kad.rs:603, then kad.rs:460-462 and
+  retention.rs:198-202). The cap is `retention.max_records()
+  .saturating_add(self.startup_unretained)` (kad.rs:625-627;
+  `max_records` at retention.rs:206-208 is the sum of the required,
+  tracked and connection counts), or
+  1024 with no retention. A put of the own key and a replacement
+  of a readable row skip the cap. Row 36 covers these checks. The
+  retention helper definitions are outside row 36.
+  (a) New section 13 rows for kad.rs:460-462 and
+  retention.rs:198-208, with a pin bump. The O1 (records) cap is
+  an argument of the put step (the retention cap at the time of
+  the put), not `kadRecordsOf p`; `kadRecordsOf p` stays the cap
+  with no retention. The law has the own key and the replacement
+  as named premises (U4 takes the exact bound form from the quoted
+  source). (b) No pin bump: the cap is an argument of the put
+  step, cited in a comment, and the gate is a premise. (c) Keep
+  `kadRecordsOf p` (1024) as Q-S9-5 (a), and state O1 (records)
+  only for the case with no retention.
+  Recommended: (a).
+  RULED: (a).
+- Q-S9-9 The value test of law E3 (U2 design, S9). `record_freshness`
+  compares the values (consensus.rs:3474) before it calls
+  `supersedes` (:3476). A record with the same value is Identical,
+  and the callers put it, whatever its stamp. So the Q-S9-7 text "a
+  record that does not supersede the cached record is a reject"
+  holds only for a different value. (a) E3 states the reject rule
+  for a different value. For an Identical value, the stored stamp
+  does not change (`kadKeepStamp` keeps it). (b) Keep the Q-S9-7
+  text and add the premise "the value differs".
+  RULED: (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1184,6 +1304,128 @@ which S11 owes (ruling Q-S8-5 (a)). The closed instances
 `NatAddSatMonoRight`, `NatMulSatMonoRight`, `FlagElim`. File
 premises: `NatZeroLe`, `NatMulSatStep`.
 
+Law E3 (rows 38, 39 and 41; rulings Q-S9-3 (a), Q-S9-5 (a),
+Q-S9-7 (a), Q-S9-9 (a)): stale record. A record with a different
+value that does not supersede the stored record of its key is a
+reject, and the store does not change. `KadStore` is the store of
+row 36: a list of `KadEntry` values. An entry has a `KadRecord` (key,
+value, bytes) and a `RecordStamp` (the signed and the effective time,
+in seconds). `stampSupersedes` is the rule of row 38: an equal signed
+time never supersedes. `stampAdmit` clamps the effective time at
+`stampCeiling`, the observed time plus `futureSkewSecsOf p` (row 39,
+300 s). `recordFreshness` is the check of row 41
+(`record_freshness`). It compares the values first
+(`freshIdentical`), then it calls `stampSupersedes` (`freshNewer` or
+`freshOlder`). `kadAccept` is the check in front of the put `kadPut`:
+`freshOlder` gives the verdict `kadOlder` and the same store.
+`recordObserved p t` is the local clock in seconds at tick `t`
+(ruling Q-S9-3 (a)).
+
+Laws of E3 (in `test/law/record.lang`, Part 1, 18 laws):
+- `recordLawObservedDiv`: with a `NonZero` witness `d` of
+  `ticksPerSecondOf p`, `recordObserved p t` is `natDiv t d`.
+- `stampLawAdmitCeiling` (row 39): admission clamps the effective
+  time at `stampCeiling`. `stampLawEqualNo`, `stampLawReplayNo`,
+  `stampLawUnclampedNorm`, `stampLawSelfNotClamped` and
+  `stampLawUnclampedOlderNo` (row 38): an equal or replayed stamp
+  never supersedes, and an older stamp does not supersede an
+  unclamped cached stamp (`rsSignedOf cached <= stampCeiling p obs`).
+- `recordLawFreshOlder` and `recordLawFreshIdentical`: the answers
+  of `recordFreshness`.
+- `recordLawAcceptOlderPut`, `recordLawAcceptStaleVerdict` and
+  `recordLawAcceptStaleStore`: E3 for one put.
+  `recordLawAcceptOlderPut` bridges `freshOlder` to `kadOlder` and
+  an unchanged store; `recordLawAcceptStaleVerdict` and
+  `recordLawAcceptStaleStore` take a stored entry, a different
+  value, a non-superseding stamp and the `TicksPositive p` scope
+  premise, and prove the verdict is `kadOlder` and the store does
+  not change.
+- `recordLawAcceptStaleDiv`: the same law with the clock in the form
+  `natDiv t d` (ruling Q-S9-3 (a)).
+- `kadLawKeepStampIdentical`, `kadLawReplaceGet`,
+  `kadLawSetIdenticalStamp`, `kadLawPutIdenticalStamp` and
+  `recordLawAcceptIdenticalStamp`: an Identical record keeps the
+  stored stamp (ruling Q-S9-9 (a)).
+
+Law O1 for records (rows 11, 14, 15, 36, 37, 40, 42 and 43; rulings
+Q-S9-1 (a), Q-S9-5 (a), Q-S9-6 (a), Q-S9-8 (a)): bounded state.
+These one-step laws bound each table's size and account for the
+own-key exception in the kad store. `RecordLimits` has
+the caps with no constant row: the value size (`rlValueBytesOf`), the
+pending cap (`rlPendingOf`) and the request interval
+(`rlIntervalOf`). Each law holds for each `RecordLimits` value. The
+cap of the kad store is `kadPutCap p ret`: `kadRecordsOf p` (row 37,
+1024) with `retainAll`, and the retention cap with
+`retainOwners keys cap` (kad.rs:625-627; `max_records` at
+retention.rs:206-208). `kadPut` (row 36) has the retention gate
+(`kadRetains`, rows 42 and 43), the value cap and the record cap. The
+own key and a replacement skip the record cap (`kadFullFlag`). The
+bound premises are `KadWithinCap p ret xs` and
+`PendingWithinCap l x`.
+
+Laws of O1 for records (in `test/law/record.lang`):
+- Part 2, the kad store (23 laws). `kadLawPutCap`: with
+  `RecordNotOwn own r` and `KadWithinCap p ret xs`, the store after
+  `kadPut` is at or under `kadPutCap p ret`. `kadLawAcceptCap` gives
+  the same bound after `kadAccept`. `kadLawPutReplaceCap` and
+  `kadLawAcceptReplaceCap`: a replacement keeps the bound for each
+  key. `kadLawPutOwnBound` and `kadLawAcceptOwnBound`: a put of the
+  own key gives at most the cap plus 1. `kadLawCapNoRetention` and
+  `kadLawCapOwners` give the two values of `kadPutCap`.
+- Part 3, the record exchange (row 40; 7 laws). `rxLawRequestCap`:
+  with `PendingWithinCap l x`, the pending list after `rxRequest` is
+  at or under `rlPendingOf l`. A refused request does not change the
+  state (`rxLawRefuseUnchanged`).
+- Part 4, the S7 carriers of rows 11, 14 and 15 (15 laws and 1
+  helper `exchangePickRestLen`, 16 defs; ruling Q-S9-1 (a)).
+  `tempBanLawInsertCap` and `banLawTempStartCap`: after one step,
+  the temp-ban cache stays at or under `tempBanCap cap`.
+  `exchangeLawFitsCap`, `exchangeLawWithDialFits` and
+  `exchangeLawFillStepFits`: a peer exchange message stays at or
+  under `peerExchangeOf p` (row 15, 128). `exchangeLawDiscoveryCap`
+  and `exchangeLawNetDiscoveryCap`: after one exchange
+  (`processPeerExchange`, `netExchange`; row 14), the discovery set
+  stays at or under `maxDiscoveryPeers`.
+
+Premises of E3 and O1 for records. The domain premises are the seven
+S9 premises `TicksPositive`, `RecordOwnKey`, `RecordNotOwn`,
+`RecordReplaces`, `RecordIsNew`, `KadWithinCap` and
+`PendingWithinCap`, and the S7 premises `FlagElim`, `NatEqSelf`,
+`NatLeTrans` and `NatAddSatMono`. The file premises are facts of
+saturating arithmetic or of a fold with no proof in the kit:
+`RecNatLeSelf`, `RecNatLtSuccLe`, `RecNatLeAddOne`, `RecNatAddSubLe`
+and `RecFoldFillLe`.
+
+The law file `test/law/record.lang` has 136 defs: 5 file premises,
+3 top-level helpers (`recordAbsurdNoYes`, `recordStampNone`,
+`recordStoredStamp`), 18 E3 laws (Part 1), 23 kad store laws
+(Part 2), 7 record exchange laws (Part 3), 15 laws and 1 helper
+(`exchangePickRestLen`) of rows 11, 14 and 15 (Part 4, 16 defs),
+14 fixtures and 50 closed instances (`recordSees*`, Part 5). It has no copies of `step.lang` defs and declares no family
+(ruling Q-S9-4 (a)). The fixtures use the source defaults, cited by
+path and line: the value cap 66560, the pending cap 39 and the
+request interval 30 s (`RecordLimits`), the record cap 1024 (row 37),
+the future skew 300 s (row 39), the temp-ban cap 100, the exchange
+cap 128 (row 15) and the rate of 1000 ticks for each second. The eval
+rows are in `test/eval/record.lang` (56 names, 86 rows in
+`test/eval/expect.txt`).
+
+Limits of E3 and O1 for records. (1) `TicksPositive p` does not make
+a `NonZero` value in the kit: `nonZero` is stuck on a variable `Nat`.
+So `recordLawObservedDiv` and `recordLawAcceptStaleDiv` take a
+witness `d : NonZero Nat` and the path from
+`nonZero (ticksPerSecondOf p)` to `some d`. (2) The DOM has no decode
+step for row 15, so `exchangeFits p xs` is a premise of the row 15
+laws. (3) A put of the own key skips the record cap (kad.rs:628), so
+`kadLawPutCap` and `kadLawAcceptCap` take `RecordNotOwn own r`. For
+the own key the bound is the cap plus 1 (`kadLawPutOwnBound`,
+`kadLawAcceptOwnBound`); the closed instance
+`recordSeesKadOwnPastCapAt` reaches it. (4) `Attempts` has no LRU
+eviction in the DOM, so the O1 law of row 40 bounds only the pending
+list (`rxPendingOf`). (5) The trace laws over many steps and the
+proofs of the 5 file premises and of the 4 S7 domain premises are
+owed by S11 (ruling Q-S9-5 (a)).
+
 ## 7. Refusals
 
 Ten codes (Q-S0-24). `langc check --json` gives each with a fix hint.
@@ -1347,6 +1589,17 @@ change (`spine evals: 10 checked`, 32 pin tests). One run takes about 7
 minutes (398 s). With `RAMPART_TN` set, the pins row gives
 `pins: 40 SAME, 0 CHANGED`.
 
+S9 gate counts (serial run, clean build, `RAMPART_TN` unset).
+Check refusals 222 (S8: 222): S9 adds no refusal row. Evals 2018
+(1932): 86 new rows in `test/eval/expect.txt`. The new eval file is
+`test/eval/record.lang`. The law row gives `law files: 4 checked`
+(S8: 3): the new file `test/law/record.lang` (136 defs) has the laws
+E3 and O1 (records) of section 6. The other counts do not change
+(`spine evals: 10 checked`, 32 pin tests). One run takes about 7
+minutes (436 s).
+With `RAMPART_TN` set, the pins row gives `pins: 43 SAME, 0 CHANGED`
+(S8: 40): the new section 13 rows 41 to 43. Both runs exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -1374,7 +1627,7 @@ layer. Six siblings name Telcoin Network for another reason:
 
 | Id | Example | Laws |
 |---|---|---|
-| E1 | `oom-bound`: queues, caches, pending maps, peer tables and kad records stay under a `Params` cap | O1 |
+| E1 | `oom-bound`: queues, caches, pending maps, peer tables and kad records stay under a `Params` cap | O1; kad records, pending maps, caches and peer tables DONE in S9 (`test/law/record.lang`; eval rows in `test/eval/record.lang` and S7 eval files); queues stay for S10 |
 | E2 | `dos-amplify`: honest work (serve units) is at most `a * attacker bytes + b` (law D1 has the exact form `frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes`, section 6) | D1, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/amp.lang`) |
 | E3 | `reserved-slots`: committee peers keep `k` slots or permits under a flood | D2, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/reserve.lang`) |
 | E4 | `privesc-role`: no event at role `r` changes state above `r` | P1 |
@@ -1382,15 +1635,17 @@ layer. Six siblings name Telcoin Network for another reason:
 | E6 | `gossip-lead`: a bound on the lead to a batch or a certificate | A2 |
 | E7 | `eclipse`: the attacker cannot fill all peer slots | E1, DONE in S7 (`test/law/guard.lang`) |
 | E8 | `ban-evasion`: a fresh PeerId after a ban gets the budget of a new peer | E2 |
-| E9 | `stale-record`: a stale or replayed record is a `reject` | E3 |
+| E9 | `stale-record`: a stale or replayed record is a `reject` | E3, DONE in S9 (`test/law/record.lang`; eval rows in `test/eval/record.lang`) |
 | E10 | `bounded-response`: an admitted request of an honest committee peer ends within `t` events | D3, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/bound.lang`) |
 
 ## 13. Base draft (R2, Q-S0-15)
 
 CONFIRMED in S6 (OI-10): each of the 40 spans is the declaration line to
-its closing line at the pin, so no row changed. Each row cites
-telcoin-network at `6167184c0`. S5 wrote the hash of each span to
-`pins/spans.tsv`. "Minimal" is relative to the examples of section 12.
+its closing line at the pin, so no row changed. S9 adds the rows 41 to
+43 with a pin bump (Q-S9-7 (a), Q-S9-8 (a)), so the table has 43 rows.
+Each row cites telcoin-network at `6167184c0`. S5 wrote the hash of
+each span to `pins/spans.tsv`. "Minimal" is relative to the examples
+of section 12.
 
 | # | Name | Kind | path:start-end | Examples | Note |
 |---|---|---|---|---|---|
@@ -1434,6 +1689,9 @@ telcoin-network at `6167184c0`. S5 wrote the hash of each span to
 | 38 | `RecordTimestamp::supersedes` | method | crates/network-libp2p/src/freshness.rs:57-76 | E9 | newer signed record wins; future skew clamp |
 | 39 | `FUTURE_SKEW` | const | crates/network-libp2p/src/freshness.rs:13-13 | E9 | 300 s |
 | 40 | `RecordExchange::allow_request` | method | crates/network-libp2p/src/record_exchange.rs:59-63 | E1, E9 | pending and interval caps |
+| 41 | `ConsensusNetwork::record_freshness` | method | crates/network-libp2p/src/consensus.rs:3459-3484 | E9 | freshness check before the put: same value is Identical; a different value that does not supersede the cached record is Older; Q-S9-7 (a), Q-S9-9 (a) |
+| 42 | `KadStore::retains` | method | crates/network-libp2p/src/kad.rs:460-462 | E1 | the store keeps a row only if an owner retains it; no retention means every key; Q-S9-8 (a) |
+| 43 | `RecordRetention::retains` | method | crates/network-libp2p/src/retention.rs:198-208 | E1 | owner gate (required, tracked or connected key) and the `max_records` bound; Q-S9-8 (a) |
 
 Part note (S8, Q-S8-2 (a)). The part "admission" is the rows 20, 21
 and 35. Row 21 has the model defs `HoldBudget`, `HoldUse`, `holdLeak`,
@@ -1518,9 +1776,9 @@ span is 94 lines (row 24).
 | S6 | Base carriers, `Params` and cited constants; confirm the section 13 spans (Q-S0-4, Q-S0-15) | DONE |
 | S7 | Peers: score, penalty, bans, the peer table; laws A1, E1, E2, P1 | DONE |
 | S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | DONE |
-| S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | |
+| S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | DONE |
 | S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | |
-| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)) | |
+| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)); the trace laws of E3 and O1 (records) (Q-S9-5 (a)) | |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -1652,6 +1910,9 @@ span is 94 lines (row 24).
   it.
 - OI-24 The O1 rows 11, 14 and 15 (peer tables and caches) belong to S9 or
   S10. S9 decides.
+  CLOSED (S9, Q-S9-1 (a)): S9 owns the rows 11, 14 and 15. The S7 defs
+  are the carriers. Part 4 of `test/law/record.lang` has an O1 cap law
+  for each def for one step.
 - OI-25 The rows 24 to 26 (`crates/consensus/primary/src/network/mod.rs`)
   belong to S8 or S10. S8 decides.
   CLOSED (S8, Q-S8-1 (a)): S8 owns the rows 24 to 26.
@@ -1662,6 +1923,10 @@ span is 94 lines (row 24).
   S8 (Q-S8-2 (a)): no new row. "admission" is the rows 20, 21 and 35.
   "service class" is the class key of row 22. The S9 part "retention"
   stays open.
+  CLOSED (S9, Q-S9-2 (a), Q-S9-8 (a)): "retention" is the retention
+  gate that row 36 calls. The O1 (records) cap reads text outside row
+  36, so Q-S9-8 (a) adds the rows 42 (`KadStore::retains`) and 43
+  (`RecordRetention::retains` and `max_records`), with a pin bump.
 - OI-27 Row 32 is the sum of two constants: `GOSSIP_FRAME_BOUND` (16387)
   and `GOSSIP_READ_CHUNK` (8192). S10 decides if `GOSSIP_READ_CHUNK` gets
   its own row.
@@ -1688,3 +1953,8 @@ span is 94 lines (row 24).
 - OI-33 For S9: `futureSkewSecs` (row 39, a `TimestampSec` skew) stays in
   seconds. `paramsAt` does not scale it by `ticksPerSecond`. The S9
   freshness law states the link between this skew and a tick count.
+  CLOSED (S9, Q-S9-3 (a)): the skew stays in seconds. The local clock
+  in seconds is `recordObserved p t`, as
+  `natDiv tick (ticksPerSecondOf p)`, with the premise
+  `TicksPositive p`. `recordLawObservedDiv` and
+  `recordLawAcceptStaleDiv` state the link.

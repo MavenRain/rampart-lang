@@ -1,0 +1,133 @@
+-- S9 U3 eval file (PLAN section 13 rows 36 to 43; Q-S9-3 (a), Q-S9-6 (a)
+-- to Q-S9-9 (a)): the kad record store, the freshness check in front of
+-- the put, and the record exchange, at small values. An eval file sees
+-- DOM only. Each cite is telcoin-network at 6167184c0, path prefix
+-- crates/network-libp2p/src/: freshness.rs:14-76, kad.rs:598-661,
+-- consensus.rs:3459-3484 and record_exchange.rs:59-114.
+-- cap = the kad cap (field 12). rate = the tick rate (field 14). The
+-- other fields are the fields of boundEvalParams 1 (test/eval/bound.lang).
+-- The S9 defs do not read the ban and reconnect fields.
+def recordEvalParamsAt : Nat -> Nat -> Params :=
+  fun (cap : Nat) (rate : Nat) => paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 cap futureSkewSecs rate 1800 600 4 1 1
+def recordEvalParams : Params := recordEvalParamsAt kadMaxStoredRecords 1
+-- The default limits (Q-S9-6 (a)): value bytes 66560, pending 39 and
+-- interval 30. n is a small pending cap for a test.
+def recordEvalLimits : RecordLimits := recordLimitsOf 66560 39 30
+def recordEvalLimitsAt : Nat -> RecordLimits := fun (n : Nat) => recordLimitsOf 66560 n 30
+-- The defaults through paramsAt: the kad cap 1024 and the skew 300.
+def recordEvalDefaultCap : Option Nat := map (fun (p : Params) => kadPutCap p retainAll) (paramsAt 1 1800 600 4 1 1)
+def recordEvalDefaultSkew : Option Nat := map (fun (p : Params) => futureSkewSecsOf p) (paramsAt 1 1800 600 4 1 1)
+def recordEvalDefaultPending : Nat := rlPendingOf recordEvalLimits
+-- The clock in seconds at the tick t (Q-S9-3 (a)). The rate 0 gives 0.
+def recordEvalObserved : Nat -> Nat -> Nat := fun (rate : Nat) (t : Nat) => recordObserved (recordEvalParamsAt 4 rate) t
+-- Admission (row 39). The ceiling is obs + 300. It stops at natTop.
+def recordEvalCeiling : Nat -> Nat := fun (obs : Nat) => stampCeiling recordEvalParams obs
+def recordEvalCeilingTop : Nat := stampCeiling recordEvalParams (natSub natTop 100)
+def recordEvalAdmitEff : Nat -> Nat -> Nat :=
+  fun (signed : Nat) (obs : Nat) => rsEffectiveOf (stampAdmit recordEvalParams signed obs)
+def recordEvalClamped : Nat -> Nat -> Flag :=
+  fun (signed : Nat) (obs : Nat) => stampClamped (stampAdmit recordEvalParams signed obs)
+def recordEvalTopClamped : Flag := stampClamped (stampAdmit recordEvalParams natTop (natSub natTop 100))
+def recordEvalLegacyEff : Nat -> Nat -> Nat :=
+  fun (signed : Nat) (obs : Nat) => rsEffectiveOf (stampLegacy recordEvalParams signed obs)
+-- Normalize and supersedes (row 38). cs and ce are the signed time and
+-- the effective time of the cached stamp. cand is the signed time of the
+-- incoming record.
+def recordEvalNormEff : Nat -> Nat -> Nat -> Nat :=
+  fun (obs : Nat) (cs : Nat) (ce : Nat) => rsEffectiveOf (stampNormalize recordEvalParams obs (recordStampOf cs ce))
+def recordEvalSup : Nat -> Nat -> Nat -> Nat -> Flag :=
+  fun (obs : Nat) (cand : Nat) (cs : Nat) (ce : Nat) =>
+    stampSupersedes recordEvalParams obs (recordStampOf cand cand) (recordStampOf cs ce)
+-- The store has key 1 with value 10 and key 2 with value 20. Each entry
+-- has 100 bytes and the stamp 1000. The own key is 99. The retained keys
+-- are 99, 1, 2 and 3.
+def recordEvalOwn : RecordKey := recordKeyOf 99
+def recordEvalKeys : RecordKeys :=
+  rkCons recordEvalOwn (rkCons (recordKeyOf 1) (rkCons (recordKeyOf 2) (rkCons (recordKeyOf 3) rkNil)))
+def recordEvalEntry : Nat -> Nat -> KadEntry :=
+  fun (k : Nat) (v : Nat) => kadEntryOf (kadRecordOf (recordKeyOf k) v 100) (recordStampOf 1000 1000)
+def recordEvalStore : KadStore := ksCons (recordEvalEntry 1 10) (ksCons (recordEvalEntry 2 20) ksNil)
+-- 0 = freshNewer, 1 = freshIdentical, 2 = freshOlder.
+def recordEvalFreshNat : RecordFreshness -> Nat :=
+  fun (f : RecordFreshness) => elim (fun (x : RecordFreshness) => Nat) 0 1 2 f
+-- 0 = kadStored, 1 = kadOlder, 2 = kadMaxRecords, 3 = kadValueTooLarge.
+def recordEvalVerdictNat : KadVerdict -> Nat :=
+  fun (x : KadVerdict) => elim (fun (y : KadVerdict) => Nat) 0 1 2 3 x
+-- Freshness (row 41) at obs 1000: key k, value v, signed time signed.
+-- The same value is identical also with an older stamp (Q-S9-9 (a)).
+def recordEvalFresh : Nat -> Nat -> Nat -> Nat :=
+  fun (k : Nat) (v : Nat) (signed : Nat) =>
+    recordEvalFreshNat (recordFreshness recordEvalParams 1000 (kadRecordOf (recordKeyOf k) v 100) (stampAdmit recordEvalParams signed 1000) recordEvalStore)
+-- The put with no freshness check (row 36): key k, value 77, b bytes.
+def recordEvalPut : RecordRetention -> Nat -> Nat -> Nat -> KadPut :=
+  fun (ret : RecordRetention) (cap : Nat) (k : Nat) (b : Nat) =>
+    kadPut (recordEvalParamsAt cap 1) recordEvalLimits ret recordEvalOwn (kadRecordOf (recordKeyOf k) 77 b) (recordStampOf 1100 1100) recordEvalStore
+def recordEvalPutAll : Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (b : Nat) => recordEvalVerdictNat (kpVerdictOf (recordEvalPut retainAll cap k b))
+def recordEvalPutOwners : Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (b : Nat) =>
+    recordEvalVerdictNat (kpVerdictOf (recordEvalPut (retainOwners recordEvalKeys cap) kadMaxStoredRecords k b))
+-- The cap of the put (row 37 and row 43).
+def recordEvalCapAll : Nat -> Nat := fun (cap : Nat) => kadPutCap (recordEvalParamsAt cap 1) retainAll
+def recordEvalCapOwners : Nat -> Nat := fun (cap : Nat) => kadPutCap recordEvalParams (retainOwners recordEvalKeys cap)
+-- The put after the freshness check (Q-S9-7 (a)) at the tick 1000 with
+-- the rate 1. The incoming stamp is stampAdmit at obs 1000.
+def recordEvalAccept : RecordRetention -> Nat -> Nat -> Nat -> Nat -> KadPut :=
+  fun (ret : RecordRetention) (cap : Nat) (k : Nat) (v : Nat) (signed : Nat) =>
+    kadAccept (recordEvalParamsAt cap 1) recordEvalLimits ret recordEvalOwn 1000
+      (stampAdmit (recordEvalParamsAt cap 1) signed 1000) (kadRecordOf (recordKeyOf k) v 100) recordEvalStore
+def recordEvalAllVerdict : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (v : Nat) (signed : Nat) =>
+    recordEvalVerdictNat (kpVerdictOf (recordEvalAccept retainAll cap k v signed))
+def recordEvalAllLen : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (v : Nat) (signed : Nat) => kadLen (kpStoreOf (recordEvalAccept retainAll cap k v signed))
+def recordEvalOwnersVerdict : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (v : Nat) (signed : Nat) =>
+    recordEvalVerdictNat (kpVerdictOf (recordEvalAccept (retainOwners recordEvalKeys cap) kadMaxStoredRecords k v signed))
+def recordEvalOwnersLen : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (cap : Nat) (k : Nat) (v : Nat) (signed : Nat) =>
+    kadLen (kpStoreOf (recordEvalAccept (retainOwners recordEvalKeys cap) kadMaxStoredRecords k v signed))
+-- The value and the signed time of key 1 after the put (retainAll, cap 2).
+def recordEvalStoredValue : Nat -> Nat -> Option Nat :=
+  fun (v : Nat) (signed : Nat) =>
+    map (fun (e : KadEntry) => krValueOf (keRecordOf e)) (kadGet (recordKeyOf 1) (kpStoreOf (recordEvalAccept retainAll 2 1 v signed)))
+def recordEvalStoredSigned : Nat -> Nat -> Option Nat :=
+  fun (v : Nat) (signed : Nat) =>
+    map (fun (e : KadEntry) => rsSignedOf (keStampOf e)) (kadGet (recordKeyOf 1) (kpStoreOf (recordEvalAccept retainAll 2 1 v signed)))
+-- The stamp of the write (kad.rs:636-641) for key 1 and value v.
+def recordEvalKeep : Nat -> Nat -> Nat :=
+  fun (v : Nat) (signed : Nat) => rsSignedOf (kadKeepStamp (kadRecordOf (recordKeyOf 1) v 100) (recordStampOf signed signed) recordEvalStore)
+-- The record exchange (row 40). The tick of the last attempt of k, and
+-- the count of the attempts.
+def recordEvalLastTick : PeerId -> Attempts -> Option Nat :=
+  fun (k : PeerId) (xs : Attempts) => elim (fun (u : Attempts) => Option Nat) none
+    (fun (h : PeerId) (last : Nat) (rest : Attempts) (ih : Option Nat) => flagIf (peerIdSame k h) (some last) ih) xs
+def recordEvalAttemptsLen : Attempts -> Nat :=
+  fun (xs : Attempts) => elim (fun (u : Attempts) => Nat) 0
+    (fun (h : PeerId) (last : Nat) (rest : Attempts) (ih : Nat) => natAddSat ih 1) xs
+-- Peer 1 and then peer 2 ask at the tick 100 with the pending cap 2. In
+-- recordEvalRxDone the pending list is empty and the attempt of peer 1
+-- stays.
+def recordEvalRxEmpty : RecordExchange := recordExchangeOf pidNil atNil
+def recordEvalRxOne : RecordExchange := rxRequest (recordEvalLimitsAt 2) 100 (peerIdOf 1) recordEvalRxEmpty
+def recordEvalRxTwo : RecordExchange := rxRequest (recordEvalLimitsAt 2) 100 (peerIdOf 2) recordEvalRxOne
+def recordEvalRxDone : RecordExchange := recordExchangeOf pidNil (rxAttemptsOf recordEvalRxOne)
+def recordEvalRxFirst : Flag := rxAllow (recordEvalLimitsAt 2) 100 (peerIdOf 1) recordEvalRxEmpty
+def recordEvalRxOneLen : Nat := peerIdsLen (rxPendingOf recordEvalRxOne)
+def recordEvalRxOneHas : Flag := peerIdMember (peerIdOf 1) (rxPendingOf recordEvalRxOne)
+def recordEvalRxTick : Nat -> Option Nat := fun (k : Nat) => recordEvalLastTick (peerIdOf k) (rxAttemptsOf recordEvalRxOne)
+def recordEvalRxDup : Flag := rxAllow (recordEvalLimitsAt 2) 500 (peerIdOf 1) recordEvalRxOne
+-- Peer 3 asks at the tick 500 when peers 1 and 2 are pending.
+def recordEvalRxCapAllow : Nat -> Flag := fun (n : Nat) => rxAllow (recordEvalLimitsAt n) 500 (peerIdOf 3) recordEvalRxTwo
+def recordEvalRxCapLen : Nat := peerIdsLen (rxPendingOf (rxRequest (recordEvalLimitsAt 2) 500 (peerIdOf 3) recordEvalRxTwo))
+def recordEvalRxCapTick : Option Nat :=
+  recordEvalLastTick (peerIdOf 3) (rxAttemptsOf (rxRequest (recordEvalLimitsAt 2) 500 (peerIdOf 3) recordEvalRxTwo))
+-- Peer 1 asks again dt ticks after the tick 100 (default interval 30).
+def recordEvalRxRetry : Nat -> Flag := fun (dt : Nat) => rxAllow recordEvalLimits (natAddSat 100 dt) (peerIdOf 1) recordEvalRxDone
+def recordEvalRxRetryTick : Nat -> Option Nat :=
+  fun (dt : Nat) => recordEvalLastTick (peerIdOf 1) (rxAttemptsOf (rxRequest recordEvalLimits (natAddSat 100 dt) (peerIdOf 1) recordEvalRxDone))
+-- attemptSet and attemptDrop on peer 1 at the tick 100 and peer 2 at 50.
+def recordEvalAttempts : Attempts := atCons (peerIdOf 1) 100 (atCons (peerIdOf 2) 50 atNil)
+def recordEvalSetTick : Nat -> Option Nat := fun (t : Nat) => recordEvalLastTick (peerIdOf 1) (attemptSet (peerIdOf 1) t recordEvalAttempts)
+def recordEvalSetLen : Nat -> Nat := fun (t : Nat) => recordEvalAttemptsLen (attemptSet (peerIdOf 1) t recordEvalAttempts)
+def recordEvalDropTick : Nat -> Option Nat := fun (k : Nat) => recordEvalLastTick (peerIdOf k) (attemptDrop (peerIdOf 1) recordEvalAttempts)

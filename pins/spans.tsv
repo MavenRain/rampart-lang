@@ -40,3 +40,6 @@ KAD_MAX_STORED_RECORDS	crates/network-libp2p/src/peers/manager.rs	128	128	28243f
 RecordTimestamp::supersedes	crates/network-libp2p/src/freshness.rs	57	76	d521814188db713ac815600ae53fb83dd8139ca7d80dbfc4518fc9bee39b33d3
 FUTURE_SKEW	crates/network-libp2p/src/freshness.rs	13	13	77981c2e69d9758a33f4fddc8c840080622f812213ec344d1fc6b0c930117da8
 RecordExchange::allow_request	crates/network-libp2p/src/record_exchange.rs	59	63	17ebb5a9fd12eb3d111812802c65dd6941547c663626d7e859b628a8bc83120d
+ConsensusNetwork::record_freshness	crates/network-libp2p/src/consensus.rs	3459	3484	37eff04d5e242e37feb3c173e9f78b338cd1c528ec82f90f4f5a5fe5acc28edf
+KadStore::retains	crates/network-libp2p/src/kad.rs	460	462	a0f491aa53bbe8543b0d27856932b05168facf3f938c950494f8feb97abb35ad
+RecordRetention::retains	crates/network-libp2p/src/retention.rs	198	208	d1ada41f9eca67ebbe6c32dc20b951858480d4de70e1ffb9c1153480fafa4d68

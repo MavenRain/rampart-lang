@@ -2884,3 +2884,210 @@ def gapCount : GapSteps -> Nat :=
 def gapSum : (g : Nat -> Nat) -> (ss : GapSteps) -> Nat :=
   fun (g : Nat -> Nat) (ss : GapSteps) => elim (fun (u : GapSteps) => Nat) 0
     (fun (i : Nat) (rest : GapSteps) (ih : Nat) => natAddSat (g i) ih) ss
+
+-- S9 (U2b, rows 36 to 43, Q-S9-2 (a), Q-S9-3 (a), Q-S9-5 (a) to Q-S9-8 (a)):
+-- the kad record store, the freshness check in front of the put, and the
+-- record exchange. Each cite is telcoin-network at 6167184c0, path prefix
+-- crates/network-libp2p/src/ unless a path is given (PLAN section 13).
+-- Record time is in seconds (TimestampSec). recordObserved gives the
+-- local clock in seconds from the tick t (Q-S9-3 (a)). The request
+-- interval of the record exchange is in ticks. Laws: U4 (Q-S9-5 (a)).
+-- RecordKey: the kad record key. RecordKeys: a list of keys.
+family RecordKey := recordKeyOf (recordKeyNat : Nat)
+def recordKeySame : RecordKey -> RecordKey -> Flag :=
+  fun (a : RecordKey) (b : RecordKey) => natEq (recordKeyNat a) (recordKeyNat b)
+family RecordKeys := rkNil | rkCons (rkHeadOf : RecordKey) (rkTailOf : RecordKeys)
+def recordKeysHas : RecordKey -> RecordKeys -> Flag :=
+  fun (k : RecordKey) (xs : RecordKeys) => elim (fun (u : RecordKeys) => Flag) flagNo
+    (fun (h : RecordKey) (rest : RecordKeys) (ih : Flag) => flagIf (recordKeySame k h) flagYes ih) xs
+-- natAbove a b: a > b (the kit has no natLt).
+def natAbove : Nat -> Nat -> Flag := fun (a : Nat) (b : Nat) => flagIf (natLe a b) flagNo flagYes
+-- RecordStamp (freshness.rs:14-22, RecordTimestamp): the signed time and
+-- the comparison ceiling fixed at admission, in seconds. The ceiling is
+-- observed + FUTURE_SKEW (row 39, futureSkewSecsOf p). natAddSat stops at
+-- natTop (u64::MAX), as saturating_add.
+family RecordStamp := recordStampOf (rsSignedOf : Nat) (rsEffectiveOf : Nat)
+def stampCeiling : Params -> Nat -> Nat := fun (p : Params) (obs : Nat) => natAddSat obs (futureSkewSecsOf p)
+-- admit (freshness.rs:26-28): effective = min(signed, ceiling).
+def stampAdmit : Params -> Nat -> Nat -> RecordStamp :=
+  fun (p : Params) (signed : Nat) (obs : Nat) => recordStampOf signed (natMin signed (stampCeiling p obs))
+-- is_clamped (freshness.rs:44-46): effective < signed.
+def stampClamped : RecordStamp -> Flag := fun (s : RecordStamp) => natAbove (rsSignedOf s) (rsEffectiveOf s)
+-- legacy (freshness.rs:34-41): a clamped admission gets the ceiling 0.
+def stampLegacy : Params -> Nat -> Nat -> RecordStamp :=
+  fun (p : Params) (signed : Nat) (obs : Nat) =>
+    flagIf (stampClamped (stampAdmit p signed obs)) (recordStampOf signed 0) (stampAdmit p signed obs)
+-- supersedes (row 38, freshness.rs:57-76). stampNormalize is the cached
+-- value of :59-67. stampSupersedesNorm is :69-75 on that value, with the
+-- signed time cand of the candidate; natLe e obs is observed >= e. An
+-- equal signed time never supersedes (:68).
+def stampNormalize : Params -> Nat -> RecordStamp -> RecordStamp :=
+  fun (p : Params) (obs : Nat) (c : RecordStamp) =>
+    flagIf (natLe (rsSignedOf c) (stampCeiling p obs)) (recordStampOf (rsSignedOf c) (rsSignedOf c))
+      (flagIf (natLe (rsEffectiveOf c) (stampCeiling p obs)) c (stampLegacy p (rsSignedOf c) obs))
+def stampSupersedesNorm : Params -> Nat -> Nat -> RecordStamp -> Flag :=
+  fun (p : Params) (obs : Nat) (cand : Nat) (c : RecordStamp) =>
+    flagIf (stampClamped c)
+      (flagIf (natLe cand (stampCeiling p obs)) flagYes
+        (flagIf (natAbove cand (rsSignedOf c)) flagYes (natLe (rsEffectiveOf c) obs)))
+      (natAbove cand (rsSignedOf c))
+def stampSupersedes : Params -> Nat -> RecordStamp -> RecordStamp -> Flag :=
+  fun (p : Params) (obs : Nat) (incoming : RecordStamp) (cached : RecordStamp) =>
+    flagIf (natEq (rsSignedOf incoming) (rsSignedOf cached)) flagNo
+      (stampSupersedesNorm p obs (rsSignedOf incoming) (stampNormalize p obs cached))
+-- The local clock in seconds at the tick t (Q-S9-3 (a)): the floor of
+-- t / ticksPerSecondOf p, as now() = now_ms().secs(). A rate of 0 gives
+-- 0 (R0); a law states the premise TicksPositive.
+def recordObserved : Params -> Nat -> Nat :=
+  fun (p : Params) (t : Nat) => option 0 (fun (r : NonZero Nat) => natDiv t r) (nonZero (ticksPerSecondOf p))
+-- KadRecord: one record. krValueOf names the value bytes (two values are
+-- the same when the two Nat are equal); krBytesOf is r.value.len().
+-- KadEntry: a stored record and its RecordStamp. KadStore (row 36): the
+-- stored rows; kadLen is num_records (the model has no unreadable row).
+family KadRecord := kadRecordOf (krKeyOf : RecordKey) (krValueOf : Nat) (krBytesOf : Nat)
+family KadEntry := kadEntryOf (keRecordOf : KadRecord) (keStampOf : RecordStamp)
+family KadStore := ksNil | ksCons (ksEntryOf : KadEntry) (ksTailOf : KadStore)
+def kadEntryKey : KadEntry -> RecordKey := fun (e : KadEntry) => krKeyOf (keRecordOf e)
+def kadGet : RecordKey -> KadStore -> Option KadEntry :=
+  fun (k : RecordKey) (xs : KadStore) => elim (fun (u : KadStore) => Option KadEntry) none
+    (fun (h : KadEntry) (rest : KadStore) (ih : Option KadEntry) => flagIf (recordKeySame k (kadEntryKey h)) (some h) ih) xs
+def kadHas : RecordKey -> KadStore -> Flag :=
+  fun (k : RecordKey) (xs : KadStore) => option flagNo (fun (e : KadEntry) => flagYes) (kadGet k xs)
+def kadLen : KadStore -> Nat :=
+  fun (xs : KadStore) => elim (fun (u : KadStore) => Nat) 0
+    (fun (h : KadEntry) (rest : KadStore) (ih : Nat) => natAddSat ih 1) xs
+-- The write (:648-651, :656-659): a row of the key is replaced in place
+-- (the count stays), else the entry goes at the end (the count + 1).
+def kadReplace : KadEntry -> KadStore -> KadStore :=
+  fun (e : KadEntry) (xs : KadStore) => elim (fun (u : KadStore) => KadStore) ksNil
+    (fun (h : KadEntry) (rest : KadStore) (ih : KadStore) =>
+      flagIf (recordKeySame (kadEntryKey e) (kadEntryKey h)) (ksCons e ih) (ksCons h ih)) xs
+def kadPush : KadEntry -> KadStore -> KadStore :=
+  fun (e : KadEntry) (xs : KadStore) => elim (fun (u : KadStore) => KadStore) (ksCons e ksNil)
+    (fun (h : KadEntry) (rest : KadStore) (ih : KadStore) => ksCons h ih) xs
+def kadSet : KadEntry -> KadStore -> KadStore :=
+  fun (e : KadEntry) (xs : KadStore) => flagIf (kadHas (kadEntryKey e) xs) (kadReplace e xs) (kadPush e xs)
+-- RecordRetention: the retention of the store at the time of the put.
+--   retainAll: no retention (kad.rs:336, until enable_retention at
+--     kad.rs:365). Each key is retained (row 42, kad.rs:460-462) and the
+--     cap is kadRecordsOf p (config.max_records, kad.rs:625; row 37).
+--   retainOwners keys cap: keys are the required, tracked and connected
+--     keys (row 43, retention.rs:198-202). cap is
+--     retention.max_records().saturating_add(startup_unretained)
+--     (kad.rs:625-627; max_records at retention.rs:206-208), an argument
+--     of the put (Q-S9-8 (a)).
+family RecordRetention := retainAll | retainOwners (retainKeysOf : RecordKeys) (retainCapOf : Nat)
+def kadRetains : RecordKey -> RecordRetention -> Flag :=
+  fun (k : RecordKey) (ret : RecordRetention) => elim (fun (x : RecordRetention) => Flag) flagYes
+    (fun (keys : RecordKeys) (cap : Nat) => recordKeysHas k keys) ret
+def kadPutCap : Params -> RecordRetention -> Nat :=
+  fun (p : Params) (ret : RecordRetention) => elim (fun (x : RecordRetention) => Nat) (kadRecordsOf p)
+    (fun (keys : RecordKeys) (cap : Nat) => cap) ret
+-- RecordLimits (Q-S9-6 (a), the SlotLimits form): the caps of rows 36 and
+-- 40 that have no constant row. Each law holds for each value.
+--   rlValueBytesOf: MemoryStoreConfig max_value_bytes (kad.rs:604, config
+--     at kad.rs:326); default 65 * 1024 = 66560 at libp2p-kad 0.49.0
+--     src/record/store/memory.rs:67. A value of this length or more is
+--     ValueTooLarge.
+--   rlPendingOf: max_pending (record_exchange.rs:36, :61), set to
+--     max_peers() at consensus.rs:1028; crates/config/src/network.rs:913-914,
+--     default ceil(30 * 1.3) = 39 (f32; no source constant).
+--   rlIntervalOf: the request interval in ticks (record_exchange.rs:38,
+--     :62): heartbeat_interval with a floor of 1 s (consensus.rs:810-812);
+--     crates/config/src/network.rs:841, default 30 s at :895. The model
+--     takes the value after the floor and does not calculate it.
+family RecordLimits := recordLimitsOf (rlValueBytesOf : Nat) (rlPendingOf : Nat) (rlIntervalOf : Nat)
+-- The answer of a put. kadMaxRecords is the answer of the retention gate
+-- (:603) and of the cap (:628-633), as Error::MaxRecords for both.
+-- kadOlder: the freshness check refused the record (row 41).
+family KadVerdict := kadStored | kadOlder | kadMaxRecords | kadValueTooLarge
+family KadPut := kadPutOf (kpStoreOf : KadStore) (kpVerdictOf : KadVerdict)
+-- The cap refuses (:628): a new key, not the own key own, and the count
+-- at or above cap. The model has no TTL: evict_expired_records (:630)
+-- frees no row.
+def kadFullFlag : Nat -> RecordKey -> KadRecord -> KadStore -> Flag :=
+  fun (cap : Nat) (own : RecordKey) (r : KadRecord) (xs : KadStore) =>
+    flagIf (kadHas (krKeyOf r) xs) flagNo (flagIf (recordKeySame (krKeyOf r) own) flagNo (natLe cap (kadLen xs)))
+-- The stamp of the write (:636-641): the stored stamp when the stored
+-- value is the same, else the stamp st of the put.
+def kadKeepStamp : KadRecord -> RecordStamp -> KadStore -> RecordStamp :=
+  fun (r : KadRecord) (st : RecordStamp) (xs : KadStore) => option st
+    (fun (e : KadEntry) => flagIf (natEq (krValueOf (keRecordOf e)) (krValueOf r)) (keStampOf e) st) (kadGet (krKeyOf r) xs)
+-- put_with_timestamp (row 36, kad.rs:598-661): own is the node key
+-- (:624). The store changes only with kadStored.
+def kadPut : Params -> RecordLimits -> RecordRetention -> RecordKey -> KadRecord -> RecordStamp -> KadStore -> KadPut :=
+  fun (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey) (r : KadRecord) (st : RecordStamp) (xs : KadStore) =>
+    flagIf (kadRetains (krKeyOf r) ret)
+      (flagIf (natLe (rlValueBytesOf l) (krBytesOf r)) (kadPutOf xs kadValueTooLarge)
+        (flagIf (kadFullFlag (kadPutCap p ret) own r xs) (kadPutOf xs kadMaxRecords)
+          (kadPutOf (kadSet (kadEntryOf r (kadKeepStamp r st xs)) xs) kadStored)))
+      (kadPutOf xs kadMaxRecords)
+-- record_freshness (row 41, consensus.rs:3459-3484). The model has no
+-- undecodable row, so Undecodable is not a value.
+family RecordFreshness := freshNewer | freshIdentical | freshOlder
+def recordFreshness : Params -> Nat -> KadRecord -> RecordStamp -> KadStore -> RecordFreshness :=
+  fun (p : Params) (obs : Nat) (r : KadRecord) (incoming : RecordStamp) (xs : KadStore) => option freshNewer
+    (fun (e : KadEntry) => flagIf (natEq (krValueOf (keRecordOf e)) (krValueOf r)) freshIdentical
+      (flagIf (stampSupersedes p obs incoming (keStampOf e)) freshNewer freshOlder))
+    (kadGet (krKeyOf r) xs)
+-- kadAccept: the freshness check in front of the put (Q-S9-7 (a); the
+-- callers at consensus.rs:3041-3071 and :3280-3355). Newer and Identical
+-- go to the put; Older is kadOlder and the store does not change.
+-- incoming is the result of admission_timestamp (consensus.rs:3438-3450;
+-- stampAdmit when no stamp is cached), trusted input. t is the tick.
+def kadAccept : Params -> RecordLimits -> RecordRetention -> RecordKey -> Nat -> RecordStamp -> KadRecord -> KadStore -> KadPut :=
+  fun (p : Params) (l : RecordLimits) (ret : RecordRetention) (own : RecordKey) (t : Nat) (incoming : RecordStamp) (r : KadRecord) (xs : KadStore) =>
+    elim (fun (x : RecordFreshness) => KadPut)
+      (kadPut p l ret own r incoming xs) (kadPut p l ret own r incoming xs) (kadPutOf xs kadOlder)
+      (recordFreshness p (recordObserved p t) r incoming xs)
+-- The record exchange (row 40, record_exchange.rs). rxPendingOf: the
+-- PeerIds with a pending request (track, :66-68). rxAttemptsOf: each
+-- PeerId with the tick of its last attempt (attempts, an LruCache of
+-- MAX_PUBLISHED_TO_PEERS = 10000, consensus.rs:189; the model has no LRU
+-- drop). The first entry of a PeerId counts.
+family Attempts := atNil | atCons (atPeerOf : PeerId) (atTickOf : Nat) (atTailOf : Attempts)
+family RecordExchange := recordExchangeOf (rxPendingOf : PeerIds) (rxAttemptsOf : Attempts)
+def peerIdsLen : PeerIds -> Nat :=
+  fun (xs : PeerIds) => elim (fun (u : PeerIds) => Nat) 0
+    (fun (h : PeerId) (rest : PeerIds) (ih : Nat) => natAddSat ih 1) xs
+def peerIdsPush : PeerId -> PeerIds -> PeerIds :=
+  fun (k : PeerId) (xs : PeerIds) => elim (fun (u : PeerIds) => PeerIds) (pidCons k pidNil)
+    (fun (h : PeerId) (rest : PeerIds) (ih : PeerIds) => pidCons h ih) xs
+-- allow (:106-114): an attempt of k is recent when t - last < gap
+-- (natSub stops at 0, as duration_since). attemptSet books the tick t
+-- for k (history.put, :111) at the head.
+def attemptRecent : Nat -> Nat -> PeerId -> Attempts -> Flag :=
+  fun (gap : Nat) (t : Nat) (k : PeerId) (xs : Attempts) => elim (fun (u : Attempts) => Flag) flagNo
+    (fun (h : PeerId) (last : Nat) (rest : Attempts) (ih : Flag) => flagIf (peerIdSame k h) (natAbove gap (natSub t last)) ih) xs
+def attemptDrop : PeerId -> Attempts -> Attempts :=
+  fun (k : PeerId) (xs : Attempts) => elim (fun (u : Attempts) => Attempts) atNil
+    (fun (h : PeerId) (last : Nat) (rest : Attempts) (ih : Attempts) => flagIf (peerIdSame k h) ih (atCons h last ih)) xs
+def attemptSet : PeerId -> Nat -> Attempts -> Attempts :=
+  fun (k : PeerId) (t : Nat) (xs : Attempts) => atCons k t (attemptDrop k xs)
+-- allow_request (row 40, :59-63): no pending request of k, the pending
+-- count below the cap, and no recent attempt of k.
+def rxAllow : RecordLimits -> Nat -> PeerId -> RecordExchange -> Flag :=
+  fun (l : RecordLimits) (t : Nat) (k : PeerId) (x : RecordExchange) =>
+    flagIf (peerIdMember k (rxPendingOf x)) flagNo
+      (flagIf (natLe (rlPendingOf l) (peerIdsLen (rxPendingOf x))) flagNo
+        (flagIf (attemptRecent (rlIntervalOf l) t k (rxAttemptsOf x)) flagNo flagYes))
+-- One request at the tick t (consensus.rs:2395-2397): on an allow the
+-- attempt is booked and the request is tracked; on a refusal nothing
+-- changes (allow does not book a refused attempt, :108-109).
+def rxRequest : RecordLimits -> Nat -> PeerId -> RecordExchange -> RecordExchange :=
+  fun (l : RecordLimits) (t : Nat) (k : PeerId) (x : RecordExchange) =>
+    flagIf (rxAllow l t k x) (recordExchangeOf (peerIdsPush k (rxPendingOf x)) (attemptSet k t (rxAttemptsOf x))) x
+-- Named premises of the S9 laws (U4, the def-level premise form).
+def TicksPositive : (p : Params) -> Type 0 := fun (p : Params) => Path Flag (natLe 1 (ticksPerSecondOf p)) flagYes
+def RecordOwnKey : (own : RecordKey) -> (r : KadRecord) -> Type 0 :=
+  fun (own : RecordKey) (r : KadRecord) => Path Flag (recordKeySame (krKeyOf r) own) flagYes
+def RecordNotOwn : (own : RecordKey) -> (r : KadRecord) -> Type 0 :=
+  fun (own : RecordKey) (r : KadRecord) => Path Flag (recordKeySame (krKeyOf r) own) flagNo
+def RecordReplaces : (r : KadRecord) -> (xs : KadStore) -> Type 0 :=
+  fun (r : KadRecord) (xs : KadStore) => Path Flag (kadHas (krKeyOf r) xs) flagYes
+def RecordIsNew : (r : KadRecord) -> (xs : KadStore) -> Type 0 :=
+  fun (r : KadRecord) (xs : KadStore) => Path Flag (kadHas (krKeyOf r) xs) flagNo
+def KadWithinCap : (p : Params) -> (ret : RecordRetention) -> (xs : KadStore) -> Type 0 :=
+  fun (p : Params) (ret : RecordRetention) (xs : KadStore) => Path Flag (natLe (kadLen xs) (kadPutCap p ret)) flagYes
+def PendingWithinCap : (l : RecordLimits) -> (x : RecordExchange) -> Type 0 :=
+  fun (l : RecordLimits) (x : RecordExchange) => Path Flag (natLe (peerIdsLen (rxPendingOf x)) (rlPendingOf l)) flagYes
