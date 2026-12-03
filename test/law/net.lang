@@ -1,0 +1,1489 @@
+-- S10 law file (S10 U4, USER rulings Q-S10-1 (a) to Q-S10-8 (a)):
+-- law O1 (queues) for the five bounded queues and caches of the primary
+-- and worker network handlers (section 12 row E1; section 13 rows 45 to
+-- 51, 53 and 54), law D1 (codecs) for the decode ledger and encode cap
+-- (section 12 row E2; section 13 rows 28 and 44), and law A2 (gossip)
+-- for the deliverer-independent gossip verdicts and the lead bound over
+-- delivery premise g (section 12 row E6; section 13 rows 33, 34 and 45).
+-- Rows 16, 17 and 19 (Q-S10-8 (a), OI-30) keep the S7 defs and laws in
+-- test/law/guard.lang with no change; row 34 is proved in Part 3 below.
+-- The gate checks this file once: `langc --kit check test/law/net.lang`.
+-- langc puts domain/domain.lang in front. It does not put
+-- test/eval/step.lang in front, and this file has no copies of step.lang
+-- defs (Q-S10-5 (a)). Each cite is telcoin-network at 6167184c0.
+
+-- File premises (def-level premise form, Q-S7-10, Q-S8-5 (a), Q-S10-6 (a)).
+-- Each is a fact of Nat arithmetic or frameBodyCap with no proof in the
+-- kit (Nat has no eliminator). The laws also take the domain premises
+-- FlagElim, NatEqSelf, NatLeTrans, NatAddSatMono, FrameInRange and
+-- StepWindowPositive, and the nine S10 domain premises CapPositive,
+-- CmdWithinCap, EpochVotesWithinCap, CertTalliesWithinCap,
+-- RejectedWithinCap, PrefetchWithinCap, DecodeWithinBound,
+-- GossipDeliveryWithin and GossipPathWithin.
+def NetNatLeSelf : Type 0 := (m : Nat) -> Path Flag (natLe m m) flagYes
+def NetNatZeroLe : Type 0 := (n : Nat) -> Path Flag (natLe 0 n) flagYes
+def NetNatLtSuccLe : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe b a) flagNo ->
+    Path Flag (natLe (natAddSat a 1) b) flagYes
+def NetNatLeAddOne : Type 0 := (m : Nat) -> Path Flag (natLe m (natAddSat m 1)) flagYes
+def NetNatAddSatMonoRight : Type 0 := (a : Nat) -> (d : Nat) -> (d2 : Nat) -> Path Flag (natLe d d2) flagYes ->
+    Path Flag (natLe (natAddSat a d) (natAddSat a d2)) flagYes
+def NetNatAddSatLeLeft : Type 0 := (a : Nat) -> (d : Nat) -> Path Flag (natLe a (natAddSat a d)) flagYes
+def NetNatMulSatMonoRight : Type 0 := (k : Nat) -> (x : Nat) -> (y : Nat) -> Path Flag (natLe x y) flagYes ->
+    Path Flag (natLe (natMulSat k x) (natMulSat k y)) flagYes
+def NetNatMulSatComm : Type 0 := (a : Nat) -> (b : Nat) -> Path Nat (natMulSat a b) (natMulSat b a)
+def NetNatMulSatSplit : Type 0 := (k : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natMulSat k (natAddSat x y)) (natAddSat (natMulSat k x) (natMulSat k y))) flagYes
+def NetNatMulSatMerge : Type 0 := (k : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natAddSat (natMulSat k x) (natMulSat k y)) (natMulSat k (natAddSat x y))) flagYes
+def NetNatMulSatStep : Type 0 := (k : Nat) -> (x : Nat) ->
+    Path Flag (natLe (natAddSat k (natMulSat k x)) (natMulSat k (natAddSat 1 x))) flagYes
+def NetFrameBodyCapMono : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes -> FrameInRange b ->
+    Path Flag (natLe (frameBodyCap a) (frameBodyCap b)) flagYes
+def NetGapsWithin : (w : Nat) -> (stepGap : Nat -> Nat) -> Type 0 :=
+  fun (w : Nat) (stepGap : Nat -> Nat) => (i : Nat) -> Path Flag (natLe (stepGap i) w) flagYes
+
+-- Local helpers (no family declared, rule R1).
+def netAbsurdNoYes : (T : Type 0) -> Path Flag flagNo flagYes -> T :=
+  fun (T : Type 0) (p : Path Flag flagNo flagYes) =>
+    subst Flag (fun (u : Flag) => flagIf u T Unit) flagNo flagYes p unit
+def netEncodeOkFlag : EncodeVerdict -> Flag :=
+  fun (v : EncodeVerdict) => elim (fun (x : EncodeVerdict) => Flag) flagYes flagNo v
+def netLawNotLeSwap : (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) -> (ao : NetNatLeAddOne) ->
+    (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagNo -> Path Flag (natLe b a) flagYes :=
+  fun (tr : NatLeTrans) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (a : Nat) (b : Nat)
+      (h : Path Flag (natLe a b) flagNo) =>
+    tr b (natAddSat b 1) a (ao b) (lt b a h)
+def netLawMinLeRight : (fe : FlagElim) -> (ls : NetNatLeSelf) -> (a : Nat) -> (b : Nat) ->
+    Path Flag (natLe (natMin a b) b) flagYes :=
+  fun (fe : FlagElim) (ls : NetNatLeSelf) (a : Nat) (b : Nat) =>
+    fe (fun (c : Flag) => Path Flag (natLe a b) c -> Path Flag (natLe (flagIf c a b) b) flagYes)
+      (fun (e : Path Flag (natLe a b) flagYes) => e)
+      (fun (e : Path Flag (natLe a b) flagNo) => ls b)
+      (natLe a b) refl
+def netLawMaxGeLeft : (fe : FlagElim) -> (ls : NetNatLeSelf) -> (a : Nat) -> (b : Nat) ->
+    Path Flag (natLe a (natMax a b)) flagYes :=
+  fun (fe : FlagElim) (ls : NetNatLeSelf) (a : Nat) (b : Nat) =>
+    fe (fun (c : Flag) => Path Flag (natLe a b) c -> Path Flag (natLe a (flagIf c b a)) flagYes)
+      (fun (e : Path Flag (natLe a b) flagYes) => e)
+      (fun (e : Path Flag (natLe a b) flagNo) => ls a)
+      (natLe a b) refl
+def netLawMaxGeRight : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (a : Nat) -> (b : Nat) -> Path Flag (natLe b (natMax a b)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne)
+      (a : Nat) (b : Nat) =>
+    fe (fun (c : Flag) => Path Flag (natLe a b) c -> Path Flag (natLe b (flagIf c b a)) flagYes)
+      (fun (e : Path Flag (natLe a b) flagYes) => ls b)
+      (fun (e : Path Flag (natLe a b) flagNo) => netLawNotLeSwap tr lt ao a b e)
+      (natLe a b) refl
+def netCertInsertExisting : Nat -> Digest -> Nat -> Nat -> BlsPublicKey -> CertTallies -> CertTallyOut :=
+  fun (quorum : Nat) (d : Digest) (num : Nat) (seq : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    flagIf (natLe quorum (certTalliesNewSigs d k xs))
+      (certTallyOutOf ctNil ctQuorumCleared)
+      (certTallyOutOf (certTalliesUpdate d seq num k xs) ctRecorded)
+def netCertInsertNew : Nat -> Nat -> Nat -> Digest -> Nat -> Nat -> BlsPublicKey -> CertTallies -> CertTallyOut :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (seq : Nat) (k : BlsPublicKey)
+      (xs : CertTallies) =>
+    flagIf (natLe eqCap (certTalliesSignerCount num k xs))
+      (certTallyOutOf xs ctEquivocationDrop)
+      (flagIf (natLe quorum 1)
+        (certTallyOutOf ctNil ctQuorumCleared)
+        (certTallyOutOf
+          (ctCons d (certTallyOf seq num (bkCons k bkNil))
+            (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+          ctRecorded))
+def netDecodeAfterRaw : FrameHead -> Nat -> Nat -> DecodeVerdict :=
+  fun (h : FrameHead) (sent : Nat) (made : Nat) =>
+    flagIf (frameBodyFlag h)
+      (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+      decBadBodyCap
+def netDecodeWorkAfterRaw : FrameHead -> Nat -> Nat -> Nat :=
+  fun (h : FrameHead) (sent : Nat) (made : Nat) =>
+    flagIf (frameBodyFlag h) (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0
+
+-- Part 1: law O1 (queues), five bounded carriers (Q-S10-1 (a), Q-S10-7 (a)).
+
+-- Carrier 1.1: command channel (crates/network-libp2p/src/consensus.rs:989,
+-- tokio::sync::mpsc::channel(100); cap nlCommandChannelCapOf l).
+def cmdLawPushLen : (x : Nat) -> (q : CmdQueue) ->
+    Path Nat (cmdQueueLen (cmdQueuePush x q)) (natAddSat (cmdQueueLen q) 1) :=
+  fun (x : Nat) (q : CmdQueue) =>
+    elim (fun (u : CmdQueue) => Path Nat (cmdQueueLen (cmdQueuePush x u)) (natAddSat (cmdQueueLen u) 1)) refl
+      (fun (h : Nat) (rest : CmdQueue) (ih : Path Nat (cmdQueueLen (cmdQueuePush x rest)) (natAddSat (cmdQueueLen rest) 1)) =>
+        cong (fun (n : Nat) => natAddSat n 1) ih) q
+def cmdLawPopLenLe : (ao : NetNatLeAddOne) -> (q : CmdQueue) ->
+    Path Flag (natLe (cmdQueueLen (cmdQueuePop q)) (cmdQueueLen q)) flagYes :=
+  fun (ao : NetNatLeAddOne) (q : CmdQueue) =>
+    elim (fun (u : CmdQueue) => Path Flag (natLe (cmdQueueLen (cmdQueuePop u)) (cmdQueueLen u)) flagYes)
+      refl
+      (fun (h : Nat) (rest : CmdQueue) (ih : Path Flag (natLe (cmdQueueLen (cmdQueuePop rest)) (cmdQueueLen rest)) flagYes) =>
+        ao (cmdQueueLen rest)) q
+def cmdLawPopCap : (tr : NatLeTrans) -> (ao : NetNatLeAddOne) -> (l : NetLimits) -> (q : CmdQueue) ->
+    CmdWithinCap l q -> CmdWithinCap l (cmdQueuePop q) :=
+  fun (tr : NatLeTrans) (ao : NetNatLeAddOne) (l : NetLimits) (q : CmdQueue) (hc : CmdWithinCap l q) =>
+    tr (cmdQueueLen (cmdQueuePop q)) (cmdQueueLen q) (nlCommandChannelCapOf l) (cmdLawPopLenLe ao q) hc
+def cmdLawSendFull : (l : NetLimits) -> (x : Nat) -> (q : CmdQueue) ->
+    Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagYes ->
+    Path CmdSendOut (cmdQueueSend l x q) (cmdSendOutOf q cmdFull) :=
+  fun (l : NetLimits) (x : Nat) (q : CmdQueue)
+      (hf : Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagYes) =>
+    cong (fun (b : Flag) => flagIf b (cmdSendOutOf q cmdFull) (cmdSendOutOf (cmdQueuePush x q) cmdQueued)) hf
+def cmdLawSendQueued : (l : NetLimits) -> (x : Nat) -> (q : CmdQueue) ->
+    Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagNo ->
+    Path CmdSendOut (cmdQueueSend l x q) (cmdSendOutOf (cmdQueuePush x q) cmdQueued) :=
+  fun (l : NetLimits) (x : Nat) (q : CmdQueue)
+      (hl : Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagNo) =>
+    cong (fun (b : Flag) => flagIf b (cmdSendOutOf q cmdFull) (cmdSendOutOf (cmdQueuePush x q) cmdQueued)) hl
+def cmdLawSendCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (l : NetLimits) -> (x : Nat) -> (q : CmdQueue) ->
+    CmdWithinCap l q -> CmdWithinCap l (csoQueueOf (cmdQueueSend l x q)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (l : NetLimits) (x : Nat) (q : CmdQueue) (hc : CmdWithinCap l q) =>
+    fe (fun (c : Flag) => Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) c ->
+          CmdWithinCap l (csoQueueOf (flagIf c (cmdSendOutOf q cmdFull) (cmdSendOutOf (cmdQueuePush x q) cmdQueued))))
+      (fun (e : Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagYes) => hc)
+      (fun (e : Path Flag (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) flagNo) =>
+        trans Flag (natLe (cmdQueueLen (cmdQueuePush x q)) (nlCommandChannelCapOf l))
+          (natLe (natAddSat (cmdQueueLen q) 1) (nlCommandChannelCapOf l)) flagYes
+          (cong (fun (n : Nat) => natLe n (nlCommandChannelCapOf l)) (cmdLawPushLen x q))
+          (lt (cmdQueueLen q) (nlCommandChannelCapOf l) e))
+      (natLe (nlCommandChannelCapOf l) (cmdQueueLen q)) refl
+def cmdLawPushHeadNonEmpty : (h : Nat) -> (rest : CmdQueue) -> (x : Nat) ->
+    Path (Option Nat) (cmdQueueHead (cmdQueuePush x (cqCons h rest))) (some h) :=
+  fun (h : Nat) (rest : CmdQueue) (x : Nat) => refl
+def cmdLawPopCons : (h : Nat) -> (rest : CmdQueue) -> Path CmdQueue (cmdQueuePop (cqCons h rest)) rest :=
+  fun (h : Nat) (rest : CmdQueue) => refl
+
+-- Carrier 1.2: epoch votes dedup cache (row 46 record_epoch_vote at
+-- crates/consensus/primary/src/network/handler.rs:322-333; row 48
+-- MAX_EPOCH_VOTES = 1024 at primary/network/mod.rs:142).
+def evLawEvictLen : (fe : FlagElim) -> (xs : EpochVotes) ->
+    Path Nat (epochVotesLen (epochVotesEvictMin xs)) (epochVotesLen (epochVotesTail xs)) :=
+  fun (fe : FlagElim) (xs : EpochVotes) =>
+    elim (fun (u : EpochVotes) => Path Nat (epochVotesLen (epochVotesEvictMin u)) (epochVotesLen (epochVotesTail u)))
+      refl
+      (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes)
+          (ih : Path Nat (epochVotesLen (epochVotesEvictMin rest)) (epochVotesLen (epochVotesTail rest))) =>
+        elim (fun (r : EpochVotes) =>
+              Path Nat (epochVotesLen (epochVotesEvictMin r)) (epochVotesLen (epochVotesTail r)) ->
+              Path Nat (epochVotesLen (flagIf (epochVotesEmpty r) evNil
+                (flagIf (natLe s (epochVotesMinSeq r)) r (evCons h s (epochVotesEvictMin r))))) (epochVotesLen r))
+          (fun (e : Path Nat (epochVotesLen (epochVotesEvictMin evNil)) (epochVotesLen (epochVotesTail evNil))) => refl)
+          (fun (h2 : EpochVoteKey) (s2 : Nat) (r2 : EpochVotes)
+              (ir : Path Nat (epochVotesLen (epochVotesEvictMin r2)) (epochVotesLen (epochVotesTail r2)) ->
+                Path Nat (epochVotesLen (flagIf (epochVotesEmpty r2) evNil
+                  (flagIf (natLe s (epochVotesMinSeq r2)) r2 (evCons h s (epochVotesEvictMin r2))))) (epochVotesLen r2))
+              (e : Path Nat (epochVotesLen (epochVotesEvictMin (evCons h2 s2 r2))) (epochVotesLen r2)) =>
+            fe (fun (c : Flag) =>
+                  Path Nat (epochVotesLen (flagIf c (evCons h2 s2 r2) (evCons h s (epochVotesEvictMin (evCons h2 s2 r2)))))
+                    (natAddSat (epochVotesLen r2) 1))
+              refl
+              (cong (fun (n : Nat) => natAddSat n 1) e)
+              (natLe s (epochVotesMinSeq (evCons h2 s2 r2))))
+          rest ih) xs
+def evLawEvictPlusOneCap : (fe : FlagElim) -> (cap : Nat) -> (xs : EpochVotes) ->
+    CapPositive cap -> EpochVotesWithinCap cap xs ->
+    Path Flag (natLe (natAddSat (epochVotesLen (epochVotesEvictMin xs)) 1) cap) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (xs : EpochVotes) (hp : CapPositive cap) =>
+    elim (fun (u : EpochVotes) => EpochVotesWithinCap cap u ->
+          Path Flag (natLe (natAddSat (epochVotesLen (epochVotesEvictMin u)) 1) cap) flagYes)
+      (fun (hc : EpochVotesWithinCap cap evNil) => hp)
+      (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes)
+          (ih : EpochVotesWithinCap cap rest -> Path Flag (natLe (natAddSat (epochVotesLen (epochVotesEvictMin rest)) 1) cap) flagYes)
+          (hc : EpochVotesWithinCap cap (evCons h s rest)) =>
+        trans Flag (natLe (natAddSat (epochVotesLen (epochVotesEvictMin (evCons h s rest))) 1) cap)
+          (natLe (natAddSat (epochVotesLen rest) 1) cap) flagYes
+          (cong (fun (n : Nat) => natLe (natAddSat n 1) cap) (evLawEvictLen fe (evCons h s rest)))
+          hc) xs
+def evLawReplaceLen : (fe : FlagElim) -> (k : EpochVoteKey) -> (seq : Nat) -> (xs : EpochVotes) ->
+    Path Nat (epochVotesLen (epochVotesReplace k seq xs)) (epochVotesLen xs) :=
+  fun (fe : FlagElim) (k : EpochVoteKey) (seq : Nat) (xs : EpochVotes) =>
+    elim (fun (u : EpochVotes) => Path Nat (epochVotesLen (epochVotesReplace k seq u)) (epochVotesLen u)) refl
+      (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes)
+          (ih : Path Nat (epochVotesLen (epochVotesReplace k seq rest)) (epochVotesLen rest)) =>
+        fe (fun (c : Flag) => Path Nat (epochVotesLen (flagIf c (evCons h seq (epochVotesReplace k seq rest))
+              (evCons h s (epochVotesReplace k seq rest)))) (natAddSat (epochVotesLen rest) 1))
+          (cong (fun (n : Nat) => natAddSat n 1) ih)
+          (cong (fun (n : Nat) => natAddSat n 1) ih)
+          (epochVoteKeySame k h)) xs
+def evLawRecordSeenNoEvict : (cap : Nat) -> (k : EpochVoteKey) -> (xs : EpochVotes) ->
+    Path Flag (epochVoteSeen k xs) flagYes ->
+    Path EpochVotes (epochVotesRecord cap k xs) (epochVotesReplace k (natAddSat (epochVotesMaxSeq xs) 1) xs) :=
+  fun (cap : Nat) (k : EpochVoteKey) (xs : EpochVotes) (hs : Path Flag (epochVoteSeen k xs) flagYes) =>
+    cong (fun (b : Flag) => flagIf b (epochVotesReplace k (natAddSat (epochVotesMaxSeq xs) 1) xs)
+      (evCons k (natAddSat (epochVotesMaxSeq xs) 1) (flagIf (natLe cap (epochVotesLen xs)) (epochVotesEvictMin xs) xs))) hs
+def evLawRecordSeenLen : (fe : FlagElim) -> (cap : Nat) -> (k : EpochVoteKey) -> (xs : EpochVotes) ->
+    Path Flag (epochVoteSeen k xs) flagYes -> Path Nat (epochVotesLen (epochVotesRecord cap k xs)) (epochVotesLen xs) :=
+  fun (fe : FlagElim) (cap : Nat) (k : EpochVoteKey) (xs : EpochVotes) (hs : Path Flag (epochVoteSeen k xs) flagYes) =>
+    trans Nat (epochVotesLen (epochVotesRecord cap k xs))
+      (epochVotesLen (epochVotesReplace k (natAddSat (epochVotesMaxSeq xs) 1) xs)) (epochVotesLen xs)
+      (cong epochVotesLen (evLawRecordSeenNoEvict cap k xs hs))
+      (evLawReplaceLen fe k (natAddSat (epochVotesMaxSeq xs) 1) xs)
+def evLawRecordNewFullEvicts : (cap : Nat) -> (k : EpochVoteKey) -> (xs : EpochVotes) ->
+    Path Flag (epochVoteSeen k xs) flagNo -> Path Flag (natLe cap (epochVotesLen xs)) flagYes ->
+    Path EpochVotes (epochVotesRecord cap k xs)
+      (evCons k (natAddSat (epochVotesMaxSeq xs) 1) (epochVotesEvictMin xs)) :=
+  fun (cap : Nat) (k : EpochVoteKey) (xs : EpochVotes) (hn : Path Flag (epochVoteSeen k xs) flagNo)
+      (hf : Path Flag (natLe cap (epochVotesLen xs)) flagYes) =>
+    trans EpochVotes (epochVotesRecord cap k xs)
+      (evCons k (natAddSat (epochVotesMaxSeq xs) 1) (flagIf (natLe cap (epochVotesLen xs)) (epochVotesEvictMin xs) xs))
+      (evCons k (natAddSat (epochVotesMaxSeq xs) 1) (epochVotesEvictMin xs))
+      (cong (fun (b : Flag) => flagIf b (epochVotesReplace k (natAddSat (epochVotesMaxSeq xs) 1) xs)
+        (evCons k (natAddSat (epochVotesMaxSeq xs) 1) (flagIf (natLe cap (epochVotesLen xs)) (epochVotesEvictMin xs) xs))) hn)
+      (cong (fun (c : Flag) => evCons k (natAddSat (epochVotesMaxSeq xs) 1) (flagIf c (epochVotesEvictMin xs) xs)) hf)
+def evLawInsertAtCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (cap : Nat) -> (k : EpochVoteKey) ->
+    (seq : Nat) -> (xs : EpochVotes) -> CapPositive cap -> EpochVotesWithinCap cap xs ->
+    EpochVotesWithinCap cap (epochVotesInsertAt cap k seq xs) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (cap : Nat) (k : EpochVoteKey) (seq : Nat) (xs : EpochVotes)
+      (hp : CapPositive cap) (hc : EpochVotesWithinCap cap xs) =>
+    fe (fun (a : Flag) => EpochVotesWithinCap cap (flagIf a (epochVotesReplace k seq xs)
+          (evCons k seq (flagIf (natLe cap (epochVotesLen xs)) (epochVotesEvictMin xs) xs))))
+      (trans Flag (natLe (epochVotesLen (epochVotesReplace k seq xs)) cap) (natLe (epochVotesLen xs) cap) flagYes
+        (cong (fun (n : Nat) => natLe n cap) (evLawReplaceLen fe k seq xs)) hc)
+      (fe (fun (c : Flag) => Path Flag (natLe cap (epochVotesLen xs)) c ->
+            EpochVotesWithinCap cap (evCons k seq (flagIf c (epochVotesEvictMin xs) xs)))
+        (fun (e : Path Flag (natLe cap (epochVotesLen xs)) flagYes) => evLawEvictPlusOneCap fe cap xs hp hc)
+        (fun (e : Path Flag (natLe cap (epochVotesLen xs)) flagNo) => lt (epochVotesLen xs) cap e)
+        (natLe cap (epochVotesLen xs)) refl)
+      (epochVoteSeen k xs)
+def evLawRecordCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (cap : Nat) -> (k : EpochVoteKey) ->
+    (xs : EpochVotes) -> CapPositive cap -> EpochVotesWithinCap cap xs ->
+    EpochVotesWithinCap cap (epochVotesRecord cap k xs) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (cap : Nat) (k : EpochVoteKey) (xs : EpochVotes) =>
+    evLawInsertAtCap fe lt cap k (natAddSat (epochVotesMaxSeq xs) 1) xs
+def evLawRecordMaxCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (k : EpochVoteKey) -> (xs : EpochVotes) ->
+    EpochVotesWithinCap maxEpochVotes xs -> EpochVotesWithinCap maxEpochVotes (epochVotesRecord maxEpochVotes k xs) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (k : EpochVoteKey) (xs : EpochVotes)
+      (hc : EpochVotesWithinCap maxEpochVotes xs) =>
+    evLawRecordCap fe lt maxEpochVotes k xs refl hc
+
+-- Carrier 1.3: consensus certificate tally (row 45 primary/handler.rs:445-550;
+-- row 47 MAX_CONSENSUS_CERTS = 20 at primary/network/mod.rs:132; row 49
+-- MAX_TALLIES_PER_SIGNER_PER_NUMBER = 2 at mod.rs:149).
+def certLawCapFloor : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (p : Params) -> Path Flag (natLe maxConsensusCerts (certTallyCap p)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (p : Params) =>
+    netLawMaxGeRight fe tr ls lt ao (committeeSizeOf p) maxConsensusCerts
+def certLawCapCommittee : (fe : FlagElim) -> (ls : NetNatLeSelf) -> (p : Params) ->
+    Path Flag (natLe (committeeSizeOf p) (certTallyCap p)) flagYes :=
+  fun (fe : FlagElim) (ls : NetNatLeSelf) (p : Params) =>
+    netLawMaxGeLeft fe ls (committeeSizeOf p) maxConsensusCerts
+def certLawCapPositive : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (p : Params) -> CapPositive (certTallyCap p) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) (p : Params) =>
+    tr 1 maxConsensusCerts (certTallyCap p) refl (certLawCapFloor fe tr ls lt ao p)
+def certLawEvictLen : (fe : FlagElim) -> (xs : CertTallies) ->
+    Path Nat (certTalliesLen (certTalliesEvictMin xs)) (certTalliesLen (certTalliesTail xs)) :=
+  fun (fe : FlagElim) (xs : CertTallies) =>
+    elim (fun (u : CertTallies) => Path Nat (certTalliesLen (certTalliesEvictMin u)) (certTalliesLen (certTalliesTail u)))
+      refl
+      (fun (hd : Digest) (ht : CertTally) (rest : CertTallies)
+          (ih : Path Nat (certTalliesLen (certTalliesEvictMin rest)) (certTalliesLen (certTalliesTail rest))) =>
+        elim (fun (r : CertTallies) =>
+              Path Nat (certTalliesLen (certTalliesEvictMin r)) (certTalliesLen (certTalliesTail r)) ->
+              Path Nat (certTalliesLen (flagIf (certTalliesEmpty r) ctNil
+                (flagIf (natLe (ctSeqOf ht) (certTalliesMinSeq r)) r (ctCons hd ht (certTalliesEvictMin r))))) (certTalliesLen r))
+          (fun (e : Path Nat (certTalliesLen (certTalliesEvictMin ctNil)) (certTalliesLen (certTalliesTail ctNil))) => refl)
+          (fun (hd2 : Digest) (ht2 : CertTally) (r2 : CertTallies)
+              (ir : Path Nat (certTalliesLen (certTalliesEvictMin r2)) (certTalliesLen (certTalliesTail r2)) ->
+                Path Nat (certTalliesLen (flagIf (certTalliesEmpty r2) ctNil
+                  (flagIf (natLe (ctSeqOf ht) (certTalliesMinSeq r2)) r2 (ctCons hd ht (certTalliesEvictMin r2))))) (certTalliesLen r2))
+              (e : Path Nat (certTalliesLen (certTalliesEvictMin (ctCons hd2 ht2 r2))) (certTalliesLen r2)) =>
+            fe (fun (c : Flag) =>
+                  Path Nat (certTalliesLen (flagIf c (ctCons hd2 ht2 r2) (ctCons hd ht (certTalliesEvictMin (ctCons hd2 ht2 r2)))))
+                    (natAddSat (certTalliesLen r2) 1))
+              refl
+              (cong (fun (n : Nat) => natAddSat n 1) e)
+              (natLe (ctSeqOf ht) (certTalliesMinSeq (ctCons hd2 ht2 r2))))
+          rest ih) xs
+def certLawEvictPlusOneCap : (fe : FlagElim) -> (cap : Nat) -> (xs : CertTallies) ->
+    CapPositive cap -> CertTalliesWithinCap cap xs ->
+    Path Flag (natLe (natAddSat (certTalliesLen (certTalliesEvictMin xs)) 1) cap) flagYes :=
+  fun (fe : FlagElim) (cap : Nat) (xs : CertTallies) (hp : CapPositive cap) =>
+    elim (fun (u : CertTallies) => CertTalliesWithinCap cap u ->
+          Path Flag (natLe (natAddSat (certTalliesLen (certTalliesEvictMin u)) 1) cap) flagYes)
+      (fun (hc : CertTalliesWithinCap cap ctNil) => hp)
+      (fun (hd : Digest) (ht : CertTally) (rest : CertTallies)
+          (ih : CertTalliesWithinCap cap rest -> Path Flag (natLe (natAddSat (certTalliesLen (certTalliesEvictMin rest)) 1) cap) flagYes)
+          (hc : CertTalliesWithinCap cap (ctCons hd ht rest)) =>
+        trans Flag (natLe (natAddSat (certTalliesLen (certTalliesEvictMin (ctCons hd ht rest))) 1) cap)
+          (natLe (natAddSat (certTalliesLen rest) 1) cap) flagYes
+          (cong (fun (n : Nat) => natLe (natAddSat n 1) cap) (certLawEvictLen fe (ctCons hd ht rest)))
+          hc) xs
+def certLawUpdateLen : (fe : FlagElim) -> (d : Digest) -> (seq : Nat) -> (num : Nat) -> (k : BlsPublicKey) ->
+    (xs : CertTallies) -> Path Nat (certTalliesLen (certTalliesUpdate d seq num k xs)) (certTalliesLen xs) :=
+  fun (fe : FlagElim) (d : Digest) (seq : Nat) (num : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    elim (fun (u : CertTallies) => Path Nat (certTalliesLen (certTalliesUpdate d seq num k u)) (certTalliesLen u)) refl
+      (fun (hd : Digest) (ht : CertTally) (rest : CertTallies)
+          (ih : Path Nat (certTalliesLen (certTalliesUpdate d seq num k rest)) (certTalliesLen rest)) =>
+        fe (fun (c : Flag) => Path Nat (certTalliesLen (flagIf c
+              (ctCons hd (certTallyOf seq num (blsKeysAdd k (ctSignersOf ht))) (certTalliesUpdate d seq num k rest))
+              (ctCons hd ht (certTalliesUpdate d seq num k rest)))) (natAddSat (certTalliesLen rest) 1))
+          (cong (fun (n : Nat) => natAddSat n 1) ih)
+          (cong (fun (n : Nat) => natAddSat n 1) ih)
+          (digestSame d hd)) xs
+def certLawInsertAtCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) ->
+    (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) -> (seq : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> CapPositive cap -> CertTalliesWithinCap cap xs ->
+    CertTalliesWithinCap cap (ctoTalliesOf (certTallyInsertAt cap eqCap quorum d num seq k xs)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (lt : NetNatLtSuccLe) (cap : Nat) (eqCap : Nat) (quorum : Nat)
+      (d : Digest) (num : Nat) (seq : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hp : CapPositive cap) (hc : CertTalliesWithinCap cap xs) =>
+    fe (fun (a : Flag) => CertTalliesWithinCap cap (ctoTalliesOf (flagIf a (certTallyOutOf xs ctDupSigner)
+          (flagIf (certTalliesHas d xs)
+            (netCertInsertExisting quorum d num seq k xs)
+            (netCertInsertNew cap eqCap quorum d num seq k xs)))))
+      hc
+      (fe (fun (b : Flag) => CertTalliesWithinCap cap (ctoTalliesOf (flagIf b
+            (netCertInsertExisting quorum d num seq k xs)
+            (netCertInsertNew cap eqCap quorum d num seq k xs))))
+        (fe (fun (q : Flag) => CertTalliesWithinCap cap (ctoTalliesOf (flagIf q
+              (certTallyOutOf ctNil ctQuorumCleared)
+              (certTallyOutOf (certTalliesUpdate d seq num k xs) ctRecorded))))
+          (tr 0 1 cap refl hp)
+          (trans Flag (natLe (certTalliesLen (certTalliesUpdate d seq num k xs)) cap)
+            (natLe (certTalliesLen xs) cap) flagYes
+            (cong (fun (n : Nat) => natLe n cap) (certLawUpdateLen fe d seq num k xs)) hc)
+          (natLe quorum (certTalliesNewSigs d k xs)))
+        (fe (fun (eqf : Flag) => CertTalliesWithinCap cap (ctoTalliesOf (flagIf eqf
+              (certTallyOutOf xs ctEquivocationDrop)
+              (flagIf (natLe quorum 1)
+                (certTallyOutOf ctNil ctQuorumCleared)
+                (certTallyOutOf
+                  (ctCons d (certTallyOf seq num (bkCons k bkNil))
+                    (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+                  ctRecorded)))))
+          hc
+          (fe (fun (q1 : Flag) => CertTalliesWithinCap cap (ctoTalliesOf (flagIf q1
+                (certTallyOutOf ctNil ctQuorumCleared)
+                (certTallyOutOf
+                  (ctCons d (certTallyOf seq num (bkCons k bkNil))
+                    (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+                  ctRecorded))))
+            (tr 0 1 cap refl hp)
+            (fe (fun (c : Flag) => Path Flag (natLe cap (certTalliesLen xs)) c ->
+                  CertTalliesWithinCap cap (ctCons d (certTallyOf seq num (bkCons k bkNil))
+                    (flagIf c (certTalliesEvictMin xs) xs)))
+              (fun (e : Path Flag (natLe cap (certTalliesLen xs)) flagYes) => certLawEvictPlusOneCap fe cap xs hp hc)
+              (fun (e : Path Flag (natLe cap (certTalliesLen xs)) flagNo) => lt (certTalliesLen xs) cap e)
+              (natLe cap (certTalliesLen xs)) refl)
+            (natLe quorum 1))
+          (natLe eqCap (certTalliesSignerCount num k xs)))
+        (certTalliesHas d xs))
+      (certTalliesHasSigner d k xs)
+def certLawStepAtCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) ->
+    (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> CapPositive cap -> CertTalliesWithinCap cap xs ->
+    CertTalliesWithinCap cap (ctoTalliesOf (certTallyStepAt cap eqCap quorum d num k xs)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (lt : NetNatLtSuccLe) (cap : Nat) (eqCap : Nat) (quorum : Nat)
+      (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    certLawInsertAtCap fe tr lt cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs
+def certLawStepCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> (p : Params) -> (d : Digest) -> (num : Nat) -> (k : BlsPublicKey) ->
+    (xs : CertTallies) -> CertTalliesWithinCap (certTallyCap p) xs ->
+    CertTalliesWithinCap (certTallyCap p) (ctoTalliesOf (certTallyStep p d num k xs)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne)
+      (p : Params) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hc : CertTalliesWithinCap (certTallyCap p) xs) =>
+    certLawStepAtCap fe tr lt (certTallyCap p) maxTalliesPerSignerPerNumber (certQuorum p) d num k xs
+      (certLawCapPositive fe tr ls lt ao p) hc
+-- Check-order and wipe laws for certTallyStepAt (dup before equivocation
+-- before eviction; quorum clears the map to ctNil).
+def certLawDupSigner : (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> Path Flag (certTalliesHasSigner d k xs) flagYes ->
+    Path CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs) (certTallyOutOf xs ctDupSigner) :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hd : Path Flag (certTalliesHasSigner d k xs) flagYes) =>
+    cong (fun (a : Flag) => flagIf a (certTallyOutOf xs ctDupSigner)
+      (flagIf (certTalliesHas d xs)
+        (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))) hd
+def certLawEquivDrop : (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> Path Flag (certTalliesHasSigner d k xs) flagNo ->
+    Path Flag (certTalliesHas d xs) flagNo -> Path Flag (natLe eqCap (certTalliesSignerCount num k xs)) flagYes ->
+    Path CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs) (certTallyOutOf xs ctEquivocationDrop) :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hnd : Path Flag (certTalliesHasSigner d k xs) flagNo)
+      (hnew : Path Flag (certTalliesHas d xs) flagNo)
+      (heq : Path Flag (natLe eqCap (certTalliesSignerCount num k xs)) flagYes) =>
+    trans CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs)
+      (flagIf (certTalliesHas d xs)
+        (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+      (certTallyOutOf xs ctEquivocationDrop)
+      (cong (fun (a : Flag) => flagIf a (certTallyOutOf xs ctDupSigner)
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))) hnd)
+      (trans CertTallyOut
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (certTallyOutOf xs ctEquivocationDrop)
+        (cong (fun (b : Flag) => flagIf b
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)) hnew)
+        (cong (fun (c : Flag) => flagIf c (certTallyOutOf xs ctEquivocationDrop)
+          (flagIf (natLe quorum 1) (certTallyOutOf ctNil ctQuorumCleared)
+            (certTallyOutOf
+              (ctCons d (certTallyOf (natAddSat (certTalliesMaxSeq xs) 1) num (bkCons k bkNil))
+                (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+              ctRecorded))) heq))
+def certLawQuorumWipeExisting : (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> Path Flag (certTalliesHasSigner d k xs) flagNo ->
+    Path Flag (certTalliesHas d xs) flagYes -> Path Flag (natLe quorum (certTalliesNewSigs d k xs)) flagYes ->
+    Path CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs) (certTallyOutOf ctNil ctQuorumCleared) :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hnd : Path Flag (certTalliesHasSigner d k xs) flagNo)
+      (hhas : Path Flag (certTalliesHas d xs) flagYes)
+      (hq : Path Flag (natLe quorum (certTalliesNewSigs d k xs)) flagYes) =>
+    trans CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs)
+      (flagIf (certTalliesHas d xs)
+        (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+      (certTallyOutOf ctNil ctQuorumCleared)
+      (cong (fun (a : Flag) => flagIf a (certTallyOutOf xs ctDupSigner)
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))) hnd)
+      (trans CertTallyOut
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+        (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (certTallyOutOf ctNil ctQuorumCleared)
+        (cong (fun (b : Flag) => flagIf b
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)) hhas)
+        (cong (fun (q : Flag) => flagIf q (certTallyOutOf ctNil ctQuorumCleared)
+          (certTallyOutOf (certTalliesUpdate d (natAddSat (certTalliesMaxSeq xs) 1) num k xs) ctRecorded)) hq))
+def certLawQuorumWipeNew : (cap : Nat) -> (eqCap : Nat) -> (quorum : Nat) -> (d : Digest) -> (num : Nat) ->
+    (k : BlsPublicKey) -> (xs : CertTallies) -> Path Flag (certTalliesHasSigner d k xs) flagNo ->
+    Path Flag (certTalliesHas d xs) flagNo -> Path Flag (natLe eqCap (certTalliesSignerCount num k xs)) flagNo ->
+    Path Flag (natLe quorum 1) flagYes ->
+    Path CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs) (certTallyOutOf ctNil ctQuorumCleared) :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies)
+      (hnd : Path Flag (certTalliesHasSigner d k xs) flagNo)
+      (hnew : Path Flag (certTalliesHas d xs) flagNo)
+      (hneq : Path Flag (natLe eqCap (certTalliesSignerCount num k xs)) flagNo)
+      (hq1 : Path Flag (natLe quorum 1) flagYes) =>
+    trans CertTallyOut (certTallyStepAt cap eqCap quorum d num k xs)
+      (flagIf (certTalliesHas d xs)
+        (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+      (certTallyOutOf ctNil ctQuorumCleared)
+      (cong (fun (a : Flag) => flagIf a (certTallyOutOf xs ctDupSigner)
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))) hnd)
+      (trans CertTallyOut
+        (flagIf (certTalliesHas d xs)
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs))
+        (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+        (certTallyOutOf ctNil ctQuorumCleared)
+        (cong (fun (b : Flag) => flagIf b
+          (netCertInsertExisting quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)) hnew)
+        (trans CertTallyOut
+          (netCertInsertNew cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs)
+          (flagIf (natLe quorum 1) (certTallyOutOf ctNil ctQuorumCleared)
+            (certTallyOutOf
+              (ctCons d (certTallyOf (natAddSat (certTalliesMaxSeq xs) 1) num (bkCons k bkNil))
+                (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+              ctRecorded))
+          (certTallyOutOf ctNil ctQuorumCleared)
+          (cong (fun (c : Flag) => flagIf c (certTallyOutOf xs ctEquivocationDrop)
+            (flagIf (natLe quorum 1) (certTallyOutOf ctNil ctQuorumCleared)
+              (certTallyOutOf
+                (ctCons d (certTallyOf (natAddSat (certTalliesMaxSeq xs) 1) num (bkCons k bkNil))
+                  (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+                ctRecorded))) hneq)
+          (cong (fun (q1 : Flag) => flagIf q1 (certTallyOutOf ctNil ctQuorumCleared)
+            (certTallyOutOf
+              (ctCons d (certTallyOf (natAddSat (certTalliesMaxSeq xs) 1) num (bkCons k bkNil))
+                (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+              ctRecorded)) hq1)))
+
+-- Carrier 1.4: rejected batch cache (row 50 REJECTED_BATCH_DIGESTS_CAPACITY = 1024
+-- at crates/consensus/worker/src/network/handler.rs:57-58; row 54
+-- record_validation_failure at :204-209; is_body_fault at :73-88).
+def rejectedLawPushLen : (d : Digest) -> (xs : RejectedBatches) ->
+    Path Nat (rejectedLen (rejectedPush d xs)) (natAddSat (rejectedLen xs) 1) :=
+  fun (d : Digest) (xs : RejectedBatches) =>
+    elim (fun (u : RejectedBatches) => Path Nat (rejectedLen (rejectedPush d u)) (natAddSat (rejectedLen u) 1)) refl
+      (fun (h : Digest) (rest : RejectedBatches)
+          (ih : Path Nat (rejectedLen (rejectedPush d rest)) (natAddSat (rejectedLen rest) 1)) =>
+        cong (fun (n : Nat) => natAddSat n 1) ih) xs
+def rejectedLawRemoveLenLe : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (d : Digest) -> (xs : RejectedBatches) ->
+    Path Flag (natLe (rejectedLen (rejectedRemove d xs)) (rejectedLen xs)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (d : Digest) (xs : RejectedBatches) =>
+    elim (fun (t : RejectedBatches) => Path Flag (natLe (rejectedLen (rejectedRemove d t)) (rejectedLen t)) flagYes) refl
+      (fun (h : Digest) (rest : RejectedBatches)
+          (ih : Path Flag (natLe (rejectedLen (rejectedRemove d rest)) (rejectedLen rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (natLe (rejectedLen (flagIf c (rejectedRemove d rest) (rbCons h (rejectedRemove d rest))))
+              (natAddSat (rejectedLen rest) 1)) flagYes)
+          (tr (rejectedLen (rejectedRemove d rest)) (rejectedLen rest) (natAddSat (rejectedLen rest) 1) ih (ao (rejectedLen rest)))
+          (am (rejectedLen (rejectedRemove d rest)) (rejectedLen rest) 1 ih)
+          (digestSame d h)) xs
+def rejectedLawRemoveHasLen : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (d : Digest) -> (xs : RejectedBatches) -> Path Flag (rejectedHas d xs) flagYes ->
+    Path Flag (natLe (natAddSat (rejectedLen (rejectedRemove d xs)) 1) (rejectedLen xs)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (d : Digest) (xs : RejectedBatches) =>
+    elim (fun (t : RejectedBatches) => Path Flag (rejectedHas d t) flagYes ->
+          Path Flag (natLe (natAddSat (rejectedLen (rejectedRemove d t)) 1) (rejectedLen t)) flagYes)
+      (fun (p : Path Flag (rejectedHas d rbNil) flagYes) =>
+        netAbsurdNoYes (Path Flag (natLe (natAddSat (rejectedLen (rejectedRemove d rbNil)) 1) (rejectedLen rbNil)) flagYes) p)
+      (fun (h : Digest) (rest : RejectedBatches)
+          (ih : Path Flag (rejectedHas d rest) flagYes ->
+            Path Flag (natLe (natAddSat (rejectedLen (rejectedRemove d rest)) 1) (rejectedLen rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (flagIf c flagYes (rejectedHas d rest)) flagYes ->
+              Path Flag (natLe (natAddSat (rejectedLen (flagIf c (rejectedRemove d rest) (rbCons h (rejectedRemove d rest)))) 1)
+                (natAddSat (rejectedLen rest) 1)) flagYes)
+          (fun (p : Path Flag flagYes flagYes) =>
+            am (rejectedLen (rejectedRemove d rest)) (rejectedLen rest) 1 (rejectedLawRemoveLenLe fe tr am ao d rest))
+          (fun (p : Path Flag (rejectedHas d rest) flagYes) =>
+            am (natAddSat (rejectedLen (rejectedRemove d rest)) 1) (rejectedLen rest) 1 (ih p))
+          (digestSame d h)) xs
+def rejectedLawTrimPushCap : (fe : FlagElim) -> (cap : Nat) -> (d : Digest) -> (xs : RejectedBatches) ->
+    RejectedWithinCap cap xs -> RejectedWithinCap cap (rejectedTrim cap (rejectedPush d xs)) :=
+  fun (fe : FlagElim) (cap : Nat) (d : Digest) (xs : RejectedBatches) =>
+    elim (fun (t : RejectedBatches) => RejectedWithinCap cap t ->
+          RejectedWithinCap cap (rejectedTrim cap (rejectedPush d t)))
+      (fun (h : RejectedWithinCap cap rbNil) =>
+        fe (fun (b : Flag) => Path Flag (natLe (rejectedLen (rbCons d rbNil)) cap) b ->
+              RejectedWithinCap cap (flagIf b (rbCons d rbNil) rbNil))
+          (fun (e : Path Flag (natLe (rejectedLen (rbCons d rbNil)) cap) flagYes) => e)
+          (fun (e : Path Flag (natLe (rejectedLen (rbCons d rbNil)) cap) flagNo) => h)
+          (natLe (rejectedLen (rbCons d rbNil)) cap) refl)
+      (fun (hd : Digest) (rest : RejectedBatches)
+          (ih : RejectedWithinCap cap rest -> RejectedWithinCap cap (rejectedTrim cap (rejectedPush d rest)))
+          (h : RejectedWithinCap cap (rbCons hd rest)) =>
+        fe (fun (b : Flag) => Path Flag (natLe (rejectedLen (rbCons hd (rejectedPush d rest))) cap) b ->
+              RejectedWithinCap cap (flagIf b (rbCons hd (rejectedPush d rest)) (rejectedPush d rest)))
+          (fun (e : Path Flag (natLe (rejectedLen (rbCons hd (rejectedPush d rest))) cap) flagYes) => e)
+          (fun (e : Path Flag (natLe (rejectedLen (rbCons hd (rejectedPush d rest))) cap) flagNo) =>
+            trans Flag (natLe (rejectedLen (rejectedPush d rest)) cap) (natLe (natAddSat (rejectedLen rest) 1) cap) flagYes
+              (cong (fun (n : Nat) => natLe n cap) (rejectedLawPushLen d rest)) h)
+          (natLe (rejectedLen (rbCons hd (rejectedPush d rest))) cap) refl) xs
+def rejectedLawPutCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (cap : Nat) -> (d : Digest) -> (xs : RejectedBatches) ->
+    RejectedWithinCap cap xs -> RejectedWithinCap cap (rejectedPut cap d xs) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (cap : Nat) (d : Digest)
+      (xs : RejectedBatches) (h : RejectedWithinCap cap xs) =>
+    fe (fun (c : Flag) => Path Flag (rejectedHas d xs) c ->
+          RejectedWithinCap cap (flagIf c (rejectedPush d (rejectedRemove d xs)) (rejectedTrim cap (rejectedPush d xs))))
+      (fun (e : Path Flag (rejectedHas d xs) flagYes) =>
+        trans Flag (natLe (rejectedLen (rejectedPush d (rejectedRemove d xs))) cap)
+          (natLe (natAddSat (rejectedLen (rejectedRemove d xs)) 1) cap) flagYes
+          (cong (fun (n : Nat) => natLe n cap) (rejectedLawPushLen d (rejectedRemove d xs)))
+          (tr (natAddSat (rejectedLen (rejectedRemove d xs)) 1) (rejectedLen xs) cap
+            (rejectedLawRemoveHasLen fe tr am ao d xs e) h))
+      (fun (e : Path Flag (rejectedHas d xs) flagNo) => rejectedLawTrimPushCap fe cap d xs h)
+      (rejectedHas d xs) refl
+def rejectedLawNonBodyUnchanged : (cap : Nat) -> (d : Digest) -> (err : BatchFault) -> (xs : RejectedBatches) ->
+    Path Flag (isBodyFault err) flagNo -> Path RejectedBatches (rejectedRecordFailure cap d err xs) xs :=
+  fun (cap : Nat) (d : Digest) (err : BatchFault) (xs : RejectedBatches)
+      (hnb : Path Flag (isBodyFault err) flagNo) =>
+    cong (fun (b : Flag) => flagIf b (rejectedPut cap d xs) xs) hnb
+def rejectedLawInvalidDigestUnchanged : (cap : Nat) -> (d : Digest) -> (xs : RejectedBatches) ->
+    Path RejectedBatches (rejectedRecordFailure cap d faultInvalidDigest xs) xs :=
+  fun (cap : Nat) (d : Digest) (xs : RejectedBatches) => refl
+def rejectedLawCanonicalUnchanged : (cap : Nat) -> (d : Digest) -> (xs : RejectedBatches) ->
+    Path RejectedBatches (rejectedRecordFailure cap d faultCanonicalChain xs) xs :=
+  fun (cap : Nat) (d : Digest) (xs : RejectedBatches) => refl
+def rejectedLawRecordCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (cap : Nat) -> (d : Digest) -> (err : BatchFault) -> (xs : RejectedBatches) ->
+    RejectedWithinCap cap xs -> RejectedWithinCap cap (rejectedRecordFailure cap d err xs) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (cap : Nat) (d : Digest)
+      (err : BatchFault) (xs : RejectedBatches) (hc : RejectedWithinCap cap xs) =>
+    elim (fun (e : BatchFault) => RejectedWithinCap cap (rejectedRecordFailure cap d e xs))
+      hc hc (rejectedLawPutCap fe tr am ao cap d xs hc) err
+def rejectedLawRecordMaxCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (d : Digest) -> (err : BatchFault) -> (xs : RejectedBatches) ->
+    RejectedWithinCap rejectedBatchDigestsCapacity xs ->
+    RejectedWithinCap rejectedBatchDigestsCapacity (rejectedRecordFailure rejectedBatchDigestsCapacity d err xs) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (d : Digest) (err : BatchFault)
+      (xs : RejectedBatches) =>
+    rejectedLawRecordCap fe tr am ao rejectedBatchDigestsCapacity d err xs
+
+-- Carrier 1.5: gossip prefetch pool (row 51 MAX_CONCURRENT_GOSSIP_PREFETCHES = 8
+-- at crates/consensus/worker/src/network/mod.rs:114; row 53 try_admit_prefetch
+-- at worker/handler.rs:123-134; Drop for PrefetchPermit at :106-110).
+def prefetchLawShedBeforeDup : (cap : Nat) -> (d : Digest) -> (xs : PrefetchPool) ->
+    Path Flag (natLe cap (prefetchLen xs)) flagYes ->
+    Path PrefetchOut (prefetchAdmit cap d xs) (prefetchOutOf xs pfShedFull) :=
+  fun (cap : Nat) (d : Digest) (xs : PrefetchPool) (hf : Path Flag (natLe cap (prefetchLen xs)) flagYes) =>
+    cong (fun (b : Flag) => flagIf b (prefetchOutOf xs pfShedFull)
+      (flagIf (prefetchHas d xs) (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted))) hf
+def prefetchLawDupInFlight : (cap : Nat) -> (d : Digest) -> (xs : PrefetchPool) ->
+    Path Flag (natLe cap (prefetchLen xs)) flagNo -> Path Flag (prefetchHas d xs) flagYes ->
+    Path PrefetchOut (prefetchAdmit cap d xs) (prefetchOutOf xs pfDupInFlight) :=
+  fun (cap : Nat) (d : Digest) (xs : PrefetchPool) (hnf : Path Flag (natLe cap (prefetchLen xs)) flagNo)
+      (hdup : Path Flag (prefetchHas d xs) flagYes) =>
+    trans PrefetchOut (prefetchAdmit cap d xs)
+      (flagIf (prefetchHas d xs) (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted))
+      (prefetchOutOf xs pfDupInFlight)
+      (cong (fun (b : Flag) => flagIf b (prefetchOutOf xs pfShedFull)
+        (flagIf (prefetchHas d xs) (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted))) hnf)
+      (cong (fun (c : Flag) => flagIf c (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted)) hdup)
+def prefetchLawAdmitCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (cap : Nat) -> (d : Digest) ->
+    (xs : PrefetchPool) -> PrefetchWithinCap cap xs -> PrefetchWithinCap cap (pfoPoolOf (prefetchAdmit cap d xs)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (cap : Nat) (d : Digest) (xs : PrefetchPool)
+      (hc : PrefetchWithinCap cap xs) =>
+    fe (fun (a : Flag) => Path Flag (natLe cap (prefetchLen xs)) a ->
+          PrefetchWithinCap cap (pfoPoolOf (flagIf a (prefetchOutOf xs pfShedFull)
+            (flagIf (prefetchHas d xs) (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted)))))
+      (fun (e : Path Flag (natLe cap (prefetchLen xs)) flagYes) => hc)
+      (fun (e : Path Flag (natLe cap (prefetchLen xs)) flagNo) =>
+        fe (fun (b : Flag) => PrefetchWithinCap cap (pfoPoolOf (flagIf b
+              (prefetchOutOf xs pfDupInFlight) (prefetchOutOf (pfCons d xs) pfAdmitted))))
+          hc
+          (lt (prefetchLen xs) cap e)
+          (prefetchHas d xs))
+      (natLe cap (prefetchLen xs)) refl
+def prefetchLawAdmitMaxCap : (fe : FlagElim) -> (lt : NetNatLtSuccLe) -> (d : Digest) -> (xs : PrefetchPool) ->
+    PrefetchWithinCap maxConcurrentGossipPrefetches xs ->
+    PrefetchWithinCap maxConcurrentGossipPrefetches (pfoPoolOf (prefetchAdmit maxConcurrentGossipPrefetches d xs)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) (d : Digest) (xs : PrefetchPool) =>
+    prefetchLawAdmitCap fe lt maxConcurrentGossipPrefetches d xs
+def prefetchLawReleaseLenLe : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (d : Digest) -> (xs : PrefetchPool) ->
+    Path Flag (natLe (prefetchLen (prefetchRelease d xs)) (prefetchLen xs)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (d : Digest) (xs : PrefetchPool) =>
+    elim (fun (t : PrefetchPool) => Path Flag (natLe (prefetchLen (prefetchRelease d t)) (prefetchLen t)) flagYes) refl
+      (fun (h : Digest) (rest : PrefetchPool)
+          (ih : Path Flag (natLe (prefetchLen (prefetchRelease d rest)) (prefetchLen rest)) flagYes) =>
+        fe (fun (c : Flag) => Path Flag (natLe (prefetchLen (flagIf c (prefetchRelease d rest) (pfCons h (prefetchRelease d rest))))
+              (natAddSat (prefetchLen rest) 1)) flagYes)
+          (tr (prefetchLen (prefetchRelease d rest)) (prefetchLen rest) (natAddSat (prefetchLen rest) 1) ih (ao (prefetchLen rest)))
+          (am (prefetchLen (prefetchRelease d rest)) (prefetchLen rest) 1 ih)
+          (digestSame d h)) xs
+def prefetchLawReleaseCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    (cap : Nat) -> (d : Digest) -> (xs : PrefetchPool) ->
+    PrefetchWithinCap cap xs -> PrefetchWithinCap cap (prefetchRelease d xs) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) (cap : Nat) (d : Digest)
+      (xs : PrefetchPool) (hc : PrefetchWithinCap cap xs) =>
+    tr (prefetchLen (prefetchRelease d xs)) (prefetchLen xs) cap (prefetchLawReleaseLenLe fe tr am ao d xs) hc
+def prefetchLawReleaseNotHas : (fe : FlagElim) -> (d : Digest) -> (xs : PrefetchPool) ->
+    Path Flag (prefetchHas d (prefetchRelease d xs)) flagNo :=
+  fun (fe : FlagElim) (d : Digest) (xs : PrefetchPool) =>
+    elim (fun (t : PrefetchPool) => Path Flag (prefetchHas d (prefetchRelease d t)) flagNo) refl
+      (fun (h : Digest) (rest : PrefetchPool) (ih : Path Flag (prefetchHas d (prefetchRelease d rest)) flagNo) =>
+        fe (fun (c : Flag) => Path Flag (digestSame d h) c ->
+              Path Flag (prefetchHas d (flagIf c (prefetchRelease d rest) (pfCons h (prefetchRelease d rest)))) flagNo)
+          (fun (e : Path Flag (digestSame d h) flagYes) => ih)
+          (fun (e : Path Flag (digestSame d h) flagNo) =>
+            trans Flag (flagIf (digestSame d h) flagYes (prefetchHas d (prefetchRelease d rest)))
+              (prefetchHas d (prefetchRelease d rest)) flagNo
+              (cong (fun (b : Flag) => flagIf b flagYes (prefetchHas d (prefetchRelease d rest))) e) ih)
+          (digestSame d h) refl) xs
+
+-- Part 2: law D1 (codecs), decode ledger and encode cap (Q-S10-3 (a),
+-- rows 28 and 44, crates/network-libp2p/src/codec.rs:32-155).
+
+-- Decode work bound (unconditional, including the snappy .take(uncompressed_len)
+-- cap at codec.rs:91) and step/ledger/join laws.
+def decodeLawNone : (zl : NetNatZeroLe) -> (limit : Nat) -> DecodeWithinBound limit decodeLedgerNone :=
+  fun (zl : NetNatZeroLe) (limit : Nat) => zl (decodeBound limit 0)
+def decodeLawCappedLeRaw : (fe : FlagElim) -> (ls : NetNatLeSelf) -> (h : FrameHead) -> (made : Nat) ->
+    Path Flag (natLe (decodeCapped h made) (frameRawOf h)) flagYes :=
+  fun (fe : FlagElim) (ls : NetNatLeSelf) (h : FrameHead) (made : Nat) =>
+    netLawMinLeRight fe ls made (frameRawOf h)
+def decodeLawBombTake : (h : FrameHead) -> (made : Nat) -> Path Flag (natLe made (frameRawOf h)) flagNo ->
+    Path Nat (decodeCapped h made) (frameRawOf h) :=
+  fun (h : FrameHead) (made : Nat) (hb : Path Flag (natLe made (frameRawOf h)) flagNo) =>
+    cong (fun (b : Flag) => flagIf b made (frameRawOf h)) hb
+def decodeLawBombLenOk : (nq : NatEqSelf) -> (h : FrameHead) -> (made : Nat) ->
+    Path Flag (natLe made (frameRawOf h)) flagNo -> Path Flag (decodeLenFlag h made) flagYes :=
+  fun (nq : NatEqSelf) (h : FrameHead) (made : Nat) (hb : Path Flag (natLe made (frameRawOf h)) flagNo) =>
+    trans Flag (decodeLenFlag h made) (natEq (frameRawOf h) (frameRawOf h)) flagYes
+      (cong (fun (n : Nat) => natEq n (frameRawOf h)) (decodeLawBombTake h made hb))
+      (nq (frameRawOf h))
+def decodeLawWorkBound : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (natLe (decodeWork limit h sent made) limit) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (zl : NetNatZeroLe)
+      (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat) =>
+    fe (fun (r : Flag) => Path Flag (frameRawFlag limit h) r ->
+          Path Flag (natLe (flagIf r (flagIf (frameBodyFlag h)
+            (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0) 0) limit) flagYes)
+      (fun (hr : Path Flag (frameRawFlag limit h) flagYes) =>
+        fe (fun (b : Flag) => Path Flag (natLe (flagIf b
+              (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0) limit) flagYes)
+          (fe (fun (s : Flag) => Path Flag (natLe (flagIf s (decodeCapped h made) 0) limit) flagYes)
+            (tr (decodeCapped h made) (frameRawOf h) limit (decodeLawCappedLeRaw fe ls h made) hr)
+            (zl limit)
+            (natLe (frameBodyOf h) sent))
+          (zl limit)
+          (frameBodyFlag h))
+      (fun (hr : Path Flag (frameRawFlag limit h) flagNo) => zl limit)
+      (frameRawFlag limit h) refl
+def decodeLawReadWireCap : (fe : FlagElim) -> (tr : NatLeTrans) -> (ar : NetNatAddSatMonoRight) ->
+    (ls : NetNatLeSelf) -> (cm : NetFrameBodyCapMono) -> (limit : Nat) -> (h : FrameHead) -> (sent : Nat) ->
+    FrameInRange limit -> Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
+    Path Flag (natLe (frameReadBytes limit h sent) (frameWireCap limit)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf) (cm : NetFrameBodyCapMono)
+      (limit : Nat) (h : FrameHead) (sent : Nat) (ir : FrameInRange limit)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagYes) =>
+    trans Flag (natLe (frameReadBytes limit h sent) (frameWireCap limit))
+      (natLe (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) (frameWireCap limit)) flagYes
+      (cong (fun (n : Nat) => natLe n (frameWireCap limit))
+        (trans Nat (frameReadBytes limit h sent)
+          (flagIf (frameBodyFlag h) (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes)
+          (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))
+          (cong (fun (r : Flag) => flagIf r
+            (flagIf (frameBodyFlag h) (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes)
+            framePrefixBytes) hr)
+          (cong (fun (b : Flag) => flagIf b
+            (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes) hb)))
+      (ar frameHeadBytes (natMin sent (frameBodyOf h)) (frameBodyCap limit)
+        (tr (natMin sent (frameBodyOf h)) (frameBodyOf h) (frameBodyCap limit)
+          (netLawMinLeRight fe ls sent (frameBodyOf h))
+          (tr (frameBodyOf h) (frameBodyCap (frameRawOf h)) (frameBodyCap limit)
+            hb (cm (frameRawOf h) limit hr ir))))
+def decodeLawStepFlag : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (decodeStepFlag limit (decodeWork limit h sent made) (frameReadBytes limit h sent)) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft)
+      (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat) =>
+    fe (fun (r : Flag) => Path Flag (frameRawFlag limit h) r ->
+          Path Flag (decodeStepFlag limit
+            (flagIf r (flagIf (frameBodyFlag h) (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0) 0)
+            (flagIf r (flagIf (frameBodyFlag h) (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes)
+              framePrefixBytes)) flagYes)
+      (fun (hr : Path Flag (frameRawFlag limit h) flagYes) =>
+        fe (fun (b : Flag) => Path Flag (decodeStepFlag limit
+              (flagIf b (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0)
+              (flagIf b (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))) frameHeadBytes)) flagYes)
+          (fe (fun (s : Flag) => Path Flag (decodeStepFlag limit
+                (flagIf s (decodeCapped h made) 0)
+                (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))) flagYes)
+            (tr (decodeScaled (decodeCapped h made)) (natMulSat frameHeadBytes limit)
+              (decodeBound limit (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))))
+              (mr frameHeadBytes (decodeCapped h made) limit
+                (tr (decodeCapped h made) (frameRawOf h) limit (decodeLawCappedLeRaw fe ls h made) hr))
+              (trans Flag (natLe (natMulSat frameHeadBytes limit)
+                    (decodeBound limit (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))))
+                (natLe (natMulSat limit frameHeadBytes)
+                    (decodeBound limit (natAddSat frameHeadBytes (natMin sent (frameBodyOf h))))) flagYes
+                (cong (fun (n : Nat) => natLe n (decodeBound limit (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))))
+                  (mc frameHeadBytes limit))
+                (mr limit frameHeadBytes (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))
+                  (al frameHeadBytes (natMin sent (frameBodyOf h))))))
+            (zl (decodeBound limit (natAddSat frameHeadBytes (natMin sent (frameBodyOf h)))))
+            (natLe (frameBodyOf h) sent))
+          (zl (decodeBound limit frameHeadBytes))
+          (frameBodyFlag h))
+      (fun (hr : Path Flag (frameRawFlag limit h) flagNo) => zl (decodeBound limit framePrefixBytes))
+      (frameRawFlag limit h) refl
+def decodeLawAdd : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) -> (limit : Nat) -> (l : DecodeLedger) ->
+    (w : Nat) -> (n : Nat) -> DecodeWithinBound limit l -> Path Flag (decodeStepFlag limit w n) flagYes ->
+    DecodeWithinBound limit (decodeLedgerAdd l w n) :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (sp : NetNatMulSatSplit)
+      (mg : NetNatMulSatMerge) (limit : Nat) (l : DecodeLedger) (w : Nat) (n : Nat)
+      (hi : DecodeWithinBound limit l) (hs : Path Flag (decodeStepFlag limit w n) flagYes) =>
+    tr (decodeScaled (natAddSat (decWorkOf l) w))
+      (natAddSat (decodeScaled (decWorkOf l)) (decodeScaled w))
+      (decodeBound limit (natAddSat (decBytesOf l) n))
+      (sp frameHeadBytes (decWorkOf l) w)
+      (tr (natAddSat (decodeScaled (decWorkOf l)) (decodeScaled w))
+        (natAddSat (decodeBound limit (decBytesOf l)) (decodeScaled w))
+        (decodeBound limit (natAddSat (decBytesOf l) n))
+        (am (decodeScaled (decWorkOf l)) (decodeBound limit (decBytesOf l)) (decodeScaled w) hi)
+        (tr (natAddSat (decodeBound limit (decBytesOf l)) (decodeScaled w))
+          (natAddSat (decodeBound limit (decBytesOf l)) (decodeBound limit n))
+          (decodeBound limit (natAddSat (decBytesOf l) n))
+          (ar (decodeBound limit (decBytesOf l)) (decodeScaled w) (decodeBound limit n) hs)
+          (mg limit (decBytesOf l) n)))
+def decodeLawJoin : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) -> (limit : Nat) -> (l : DecodeLedger) ->
+    (m : DecodeLedger) -> DecodeWithinBound limit l -> DecodeWithinBound limit m ->
+    DecodeWithinBound limit (decodeJoin l m) :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (sp : NetNatMulSatSplit)
+      (mg : NetNatMulSatMerge) (limit : Nat) (l : DecodeLedger) (m : DecodeLedger)
+      (hl : DecodeWithinBound limit l) (hm : DecodeWithinBound limit m) =>
+    decodeLawAdd tr am ar sp mg limit l (decWorkOf m) (decBytesOf m) hl hm
+def decodeLawFrameStep : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) ->
+    (limit : Nat) -> (l : DecodeLedger) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    DecodeWithinBound limit l -> DecodeWithinBound limit (decodeFrameStep limit l h sent made) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge)
+      (limit : Nat) (l : DecodeLedger) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hl : DecodeWithinBound limit l) =>
+    decodeLawAdd tr am ar sp mg limit l (decodeWork limit h sent made) (frameReadBytes limit h sent) hl
+      (decodeLawStepFlag fe tr ls zl al mr mc limit h sent made)
+def decodeLawFrameStepRpc : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) ->
+    (nl : NetLimits) -> (l : DecodeLedger) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    DecodeWithinBound (nlMaxRpcMessageSizeOf nl) l ->
+    DecodeWithinBound (nlMaxRpcMessageSizeOf nl) (decodeFrameStep (nlMaxRpcMessageSizeOf nl) l h sent made) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge) (nl : NetLimits) =>
+    decodeLawFrameStep fe tr am ar ls zl al mr mc sp mg (nlMaxRpcMessageSizeOf nl)
+
+-- Decode check-order laws (codec.rs:52, :63, :76, :95): each earlier
+-- refusal zeroes decodeWork and short-circuits all later checks.
+def decodeLawTooLarge : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagNo -> Path DecodeVerdict (decodeVerdict limit h sent made) decTooLarge :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat) (hr : Path Flag (frameRawFlag limit h) flagNo) =>
+    cong (fun (r : Flag) => flagIf r (netDecodeAfterRaw h sent made) decTooLarge) hr
+def decodeLawTooLargeWork : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagNo -> Path Nat (decodeWork limit h sent made) 0 :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat) (hr : Path Flag (frameRawFlag limit h) flagNo) =>
+    cong (fun (r : Flag) => flagIf r (netDecodeWorkAfterRaw h sent made) 0) hr
+def decodeLawBadBodyCap : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagNo ->
+    Path DecodeVerdict (decodeVerdict limit h sent made) decBadBodyCap :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagNo) =>
+    trans DecodeVerdict (decodeVerdict limit h sent made) (netDecodeAfterRaw h sent made) decBadBodyCap
+      (cong (fun (r : Flag) => flagIf r (netDecodeAfterRaw h sent made) decTooLarge) hr)
+      (cong (fun (b : Flag) => flagIf b
+        (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+        decBadBodyCap) hb)
+def decodeLawBadBodyWork : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagNo ->
+    Path Nat (decodeWork limit h sent made) 0 :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagNo) =>
+    trans Nat (decodeWork limit h sent made) (netDecodeWorkAfterRaw h sent made) 0
+      (cong (fun (r : Flag) => flagIf r (netDecodeWorkAfterRaw h sent made) 0) hr)
+      (cong (fun (b : Flag) => flagIf b (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0) hb)
+def decodeLawShortBody : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
+    Path Flag (natLe (frameBodyOf h) sent) flagNo ->
+    Path DecodeVerdict (decodeVerdict limit h sent made) decShortBody :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagYes)
+      (hs : Path Flag (natLe (frameBodyOf h) sent) flagNo) =>
+    trans DecodeVerdict (decodeVerdict limit h sent made) (netDecodeAfterRaw h sent made) decShortBody
+      (cong (fun (r : Flag) => flagIf r (netDecodeAfterRaw h sent made) decTooLarge) hr)
+      (trans DecodeVerdict (netDecodeAfterRaw h sent made)
+        (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+        decShortBody
+        (cong (fun (b : Flag) => flagIf b
+          (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+          decBadBodyCap) hb)
+        (cong (fun (s : Flag) => flagIf s (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody) hs))
+def decodeLawShortBodyWork : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
+    Path Flag (natLe (frameBodyOf h) sent) flagNo -> Path Nat (decodeWork limit h sent made) 0 :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagYes)
+      (hs : Path Flag (natLe (frameBodyOf h) sent) flagNo) =>
+    trans Nat (decodeWork limit h sent made) (netDecodeWorkAfterRaw h sent made) 0
+      (cong (fun (r : Flag) => flagIf r (netDecodeWorkAfterRaw h sent made) 0) hr)
+      (trans Nat (netDecodeWorkAfterRaw h sent made) (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0
+        (cong (fun (b : Flag) => flagIf b (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h made) 0) 0) hb)
+        (cong (fun (s : Flag) => flagIf s (decodeCapped h made) 0) hs))
+def decodeLawLenMismatch : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
+    Path Flag (natLe (frameBodyOf h) sent) flagYes -> Path Flag (decodeLenFlag h made) flagNo ->
+    Path DecodeVerdict (decodeVerdict limit h sent made) decLenMismatch :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagYes)
+      (hs : Path Flag (natLe (frameBodyOf h) sent) flagYes) (hl : Path Flag (decodeLenFlag h made) flagNo) =>
+    trans DecodeVerdict (decodeVerdict limit h sent made) (netDecodeAfterRaw h sent made) decLenMismatch
+      (cong (fun (r : Flag) => flagIf r (netDecodeAfterRaw h sent made) decTooLarge) hr)
+      (trans DecodeVerdict (netDecodeAfterRaw h sent made)
+        (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+        decLenMismatch
+        (cong (fun (b : Flag) => flagIf b
+          (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+          decBadBodyCap) hb)
+        (trans DecodeVerdict
+          (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+          (flagIf (decodeLenFlag h made) decOk decLenMismatch) decLenMismatch
+          (cong (fun (s : Flag) => flagIf s (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody) hs)
+          (cong (fun (u : Flag) => flagIf u decOk decLenMismatch) hl)))
+def decodeLawOk : (limit : Nat) -> (h : FrameHead) -> (sent : Nat) -> (made : Nat) ->
+    Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
+    Path Flag (natLe (frameBodyOf h) sent) flagYes -> Path Flag (decodeLenFlag h made) flagYes ->
+    Path DecodeVerdict (decodeVerdict limit h sent made) decOk :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (made : Nat)
+      (hr : Path Flag (frameRawFlag limit h) flagYes) (hb : Path Flag (frameBodyFlag h) flagYes)
+      (hs : Path Flag (natLe (frameBodyOf h) sent) flagYes) (hl : Path Flag (decodeLenFlag h made) flagYes) =>
+    trans DecodeVerdict (decodeVerdict limit h sent made) (netDecodeAfterRaw h sent made) decOk
+      (cong (fun (r : Flag) => flagIf r (netDecodeAfterRaw h sent made) decTooLarge) hr)
+      (trans DecodeVerdict (netDecodeAfterRaw h sent made)
+        (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+        decOk
+        (cong (fun (b : Flag) => flagIf b
+          (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+          decBadBodyCap) hb)
+        (trans DecodeVerdict
+          (flagIf (natLe (frameBodyOf h) sent) (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody)
+          (flagIf (decodeLenFlag h made) decOk decLenMismatch) decOk
+          (cong (fun (s : Flag) => flagIf s (flagIf (decodeLenFlag h made) decOk decLenMismatch) decShortBody) hs)
+          (cong (fun (u : Flag) => flagIf u decOk decLenMismatch) hl)))
+
+-- Encode cap laws (row 44 encode_message, codec.rs:135; RPC NetLimits
+-- instantiation, Q-S10-7 (a)).
+def encodeLawRefuseOver : (limit : Nat) -> (rawLen : Nat) -> Path Flag (encodeCapFlag limit rawLen) flagNo ->
+    Path EncodeVerdict (encodeVerdict limit rawLen) encTooLarge :=
+  fun (limit : Nat) (rawLen : Nat) (ho : Path Flag (encodeCapFlag limit rawLen) flagNo) =>
+    cong (fun (b : Flag) => flagIf b encOk encTooLarge) ho
+def encodeLawRefuseSentZero : (limit : Nat) -> (rawLen : Nat) -> Path Flag (encodeCapFlag limit rawLen) flagNo ->
+    Path Nat (encodeSentRaw limit rawLen) 0 :=
+  fun (limit : Nat) (rawLen : Nat) (ho : Path Flag (encodeCapFlag limit rawLen) flagNo) =>
+    cong (fun (b : Flag) => flagIf b rawLen 0) ho
+def encodeLawAcceptOk : (limit : Nat) -> (rawLen : Nat) -> Path Flag (encodeCapFlag limit rawLen) flagYes ->
+    Path EncodeVerdict (encodeVerdict limit rawLen) encOk :=
+  fun (limit : Nat) (rawLen : Nat) (ha : Path Flag (encodeCapFlag limit rawLen) flagYes) =>
+    cong (fun (b : Flag) => flagIf b encOk encTooLarge) ha
+def encodeLawAcceptBound : (fe : FlagElim) -> (limit : Nat) -> (rawLen : Nat) ->
+    Path EncodeVerdict (encodeVerdict limit rawLen) encOk -> Path Flag (natLe rawLen limit) flagYes :=
+  fun (fe : FlagElim) (limit : Nat) (rawLen : Nat) =>
+    fe (fun (b : Flag) => Path Flag (encodeCapFlag limit rawLen) b ->
+          Path EncodeVerdict (flagIf b encOk encTooLarge) encOk -> Path Flag (natLe rawLen limit) flagYes)
+      (fun (e : Path Flag (encodeCapFlag limit rawLen) flagYes) (hok : Path EncodeVerdict encOk encOk) => e)
+      (fun (e : Path Flag (encodeCapFlag limit rawLen) flagNo) (hok : Path EncodeVerdict encTooLarge encOk) =>
+        netAbsurdNoYes (Path Flag (natLe rawLen limit) flagYes) (cong netEncodeOkFlag hok))
+      (encodeCapFlag limit rawLen) refl
+def encodeLawSentBound : (fe : FlagElim) -> (zl : NetNatZeroLe) -> (limit : Nat) -> (rawLen : Nat) ->
+    Path Flag (natLe (encodeSentRaw limit rawLen) limit) flagYes :=
+  fun (fe : FlagElim) (zl : NetNatZeroLe) (limit : Nat) (rawLen : Nat) =>
+    fe (fun (b : Flag) => Path Flag (encodeCapFlag limit rawLen) b ->
+          Path Flag (natLe (flagIf b rawLen 0) limit) flagYes)
+      (fun (e : Path Flag (encodeCapFlag limit rawLen) flagYes) => e)
+      (fun (e : Path Flag (encodeCapFlag limit rawLen) flagNo) => zl limit)
+      (encodeCapFlag limit rawLen) refl
+def encodeLawRpcRefuseOver : (nl : NetLimits) -> (rawLen : Nat) ->
+    Path Flag (encodeCapFlag (nlMaxRpcMessageSizeOf nl) rawLen) flagNo ->
+    Path EncodeVerdict (encodeVerdict (nlMaxRpcMessageSizeOf nl) rawLen) encTooLarge :=
+  fun (nl : NetLimits) => encodeLawRefuseOver (nlMaxRpcMessageSizeOf nl)
+def encodeLawRpcAcceptBound : (fe : FlagElim) -> (nl : NetLimits) -> (rawLen : Nat) ->
+    Path EncodeVerdict (encodeVerdict (nlMaxRpcMessageSizeOf nl) rawLen) encOk ->
+    Path Flag (natLe rawLen (nlMaxRpcMessageSizeOf nl)) flagYes :=
+  fun (fe : FlagElim) (nl : NetLimits) => encodeLawAcceptBound fe (nlMaxRpcMessageSizeOf nl)
+def encodeLawRpcSentBound : (fe : FlagElim) -> (zl : NetNatZeroLe) -> (nl : NetLimits) -> (rawLen : Nat) ->
+    Path Flag (natLe (encodeSentRaw (nlMaxRpcMessageSizeOf nl) rawLen) (nlMaxRpcMessageSizeOf nl)) flagYes :=
+  fun (fe : FlagElim) (zl : NetNatZeroLe) (nl : NetLimits) => encodeLawSentBound fe zl (nlMaxRpcMessageSizeOf nl)
+
+-- Part 3: law A2 (gossip), deliverer-independence, check-order and lead
+-- bound over delivery premise g (Q-S10-4 (a), Q-S10-8 (a); rows 33, 34
+-- and 45).
+
+-- Deliverer-independence: none of verify_gossip, primary process_gossip
+-- or worker process_gossip reads the deliverer PeerId (U1 verified).
+def gossipLawVerifyDeliverIndep : (p1 : PeerId) -> (p2 : PeerId) -> (maxSize : Nat) -> (dataLen : Nat) ->
+    (src : GossipSource) -> (auth : TopicAuth) ->
+    Path GossipAcceptance (gossipDeliverVerify p1 maxSize dataLen src auth)
+      (gossipDeliverVerify p2 maxSize dataLen src auth) :=
+  fun (p1 : PeerId) (p2 : PeerId) (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth) => refl
+def gossipLawPrimaryDeliverIndep : (p1 : PeerId) -> (p2 : PeerId) -> (decodeOk : Flag) -> (msg : PrimaryGossipMsg) ->
+    Path PrimaryGossipVerdict (primaryGossipDeliver p1 decodeOk msg) (primaryGossipDeliver p2 decodeOk msg) :=
+  fun (p1 : PeerId) (p2 : PeerId) (decodeOk : Flag) (msg : PrimaryGossipMsg) => refl
+def gossipLawWorkerDeliverIndep : (p1 : PeerId) -> (p2 : PeerId) -> (decodeOk : Flag) -> (topicOk : Flag) ->
+    (epochOk : Flag) -> (inCache : Flag) -> (admitted : Flag) ->
+    Path WorkerGossipVerdict (workerGossipDeliver p1 decodeOk topicOk epochOk inCache admitted)
+      (workerGossipDeliver p2 decodeOk topicOk epochOk inCache admitted) :=
+  fun (p1 : PeerId) (p2 : PeerId) (decodeOk : Flag) (topicOk : Flag) (epochOk : Flag)
+      (inCache : Flag) (admitted : Flag) => refl
+
+-- Check-order laws for verify_gossip (row 34, consensus.rs:2741-2766):
+-- size cap fires before gossipAuthorized.
+def gossipLawSizeBeforeAuth : (maxSize : Nat) -> (dataLen : Nat) -> (src : GossipSource) -> (auth : TopicAuth) ->
+    Path Flag (natLe dataLen maxSize) flagNo ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen src auth) gossipRejectTooLarge :=
+  fun (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth)
+      (hb : Path Flag (natLe dataLen maxSize) flagNo) =>
+    cong (fun (b : Flag) => flagIf b
+      (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized) gossipRejectTooLarge) hb
+def gossipLawUnauthReject : (maxSize : Nat) -> (dataLen : Nat) -> (src : GossipSource) -> (auth : TopicAuth) ->
+    Path Flag (natLe dataLen maxSize) flagYes -> Path Flag (gossipAuthorized src auth) flagNo ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen src auth) gossipRejectUnauthorized :=
+  fun (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth)
+      (hs : Path Flag (natLe dataLen maxSize) flagYes) (ha : Path Flag (gossipAuthorized src auth) flagNo) =>
+    trans GossipAcceptance (verifyGossip maxSize dataLen src auth)
+      (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized) gossipRejectUnauthorized
+      (cong (fun (b : Flag) => flagIf b
+        (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized) gossipRejectTooLarge) hs)
+      (cong (fun (c : Flag) => flagIf c gossipAccept gossipRejectUnauthorized) ha)
+def gossipLawVerifyAccept : (maxSize : Nat) -> (dataLen : Nat) -> (src : GossipSource) -> (auth : TopicAuth) ->
+    Path Flag (natLe dataLen maxSize) flagYes -> Path Flag (gossipAuthorized src auth) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen src auth) gossipAccept :=
+  fun (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth)
+      (hs : Path Flag (natLe dataLen maxSize) flagYes) (ha : Path Flag (gossipAuthorized src auth) flagYes) =>
+    trans GossipAcceptance (verifyGossip maxSize dataLen src auth)
+      (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized) gossipAccept
+      (cong (fun (b : Flag) => flagIf b
+        (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized) gossipRejectTooLarge) hs)
+      (cong (fun (c : Flag) => flagIf c gossipAccept gossipRejectUnauthorized) ha)
+def gossipLawSrcNoneRejects : (maxSize : Nat) -> (dataLen : Nat) -> (auth : TopicAuth) ->
+    Path Flag (natLe dataLen maxSize) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen srcNone auth) gossipRejectUnauthorized :=
+  fun (maxSize : Nat) (dataLen : Nat) (auth : TopicAuth) (hs : Path Flag (natLe dataLen maxSize) flagYes) =>
+    gossipLawUnauthReject maxSize dataLen srcNone auth hs
+      (elim (fun (t : TopicAuth) => Path Flag (gossipAuthorized srcNone t) flagNo) refl refl
+        (fun (keys : BlsKeys) => refl) auth)
+def gossipLawOpenUnresolvedAccepts : (maxSize : Nat) -> (dataLen : Nat) ->
+    Path Flag (natLe dataLen maxSize) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen srcUnresolved topicOpen) gossipAccept :=
+  fun (maxSize : Nat) (dataLen : Nat) (hs : Path Flag (natLe dataLen maxSize) flagYes) =>
+    gossipLawVerifyAccept maxSize dataLen srcUnresolved topicOpen hs refl
+def gossipLawOpenKeyAccepts : (maxSize : Nat) -> (dataLen : Nat) -> (k : BlsPublicKey) ->
+    Path Flag (natLe dataLen maxSize) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen (srcKey k) topicOpen) gossipAccept :=
+  fun (maxSize : Nat) (dataLen : Nat) (k : BlsPublicKey) (hs : Path Flag (natLe dataLen maxSize) flagYes) =>
+    gossipLawVerifyAccept maxSize dataLen (srcKey k) topicOpen hs refl
+def gossipLawRestrictedUnresolvedRejects : (maxSize : Nat) -> (dataLen : Nat) -> (keys : BlsKeys) ->
+    Path Flag (natLe dataLen maxSize) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen srcUnresolved (topicRestricted keys)) gossipRejectUnauthorized :=
+  fun (maxSize : Nat) (dataLen : Nat) (keys : BlsKeys) (hs : Path Flag (natLe dataLen maxSize) flagYes) =>
+    gossipLawUnauthReject maxSize dataLen srcUnresolved (topicRestricted keys) hs refl
+def gossipLawAbsentRejects : (maxSize : Nat) -> (dataLen : Nat) -> (src : GossipSource) ->
+    Path Flag (natLe dataLen maxSize) flagYes ->
+    Path GossipAcceptance (verifyGossip maxSize dataLen src topicAbsent) gossipRejectUnauthorized :=
+  fun (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (hs : Path Flag (natLe dataLen maxSize) flagYes) =>
+    gossipLawUnauthReject maxSize dataLen src topicAbsent hs refl
+
+-- Cheap-first gate order in primary RequestHandler::process_gossip
+-- (row 45, primary/handler.rs:340-634): decode, topic, staleness,
+-- committee membership and dedup/seen all fire before BLS verification.
+def gossipLawPrimaryDecodeFirst : (msg : PrimaryGossipMsg) ->
+    Path PrimaryGossipVerdict (primaryGossipVerdict flagNo msg) pgDecodeErr :=
+  fun (msg : PrimaryGossipMsg) => refl
+def gossipLawPgCertTopicFirst : (validRec : Flag) -> (hasComm : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict (primaryGossipVerdict flagYes (pgCert flagNo validRec hasComm sigOk)) pgInvalidTopic :=
+  fun (validRec : Flag) (hasComm : Flag) (sigOk : Flag) => refl
+def gossipLawPgCertValidBeforeSig : (hasComm : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict (primaryGossipVerdict flagYes (pgCert flagYes flagNo hasComm sigOk)) pgInvalidCert :=
+  fun (hasComm : Flag) (sigOk : Flag) => refl
+def gossipLawPgConsTopicFirst : (fresh : Flag) -> (hasComm : Flag) -> (inComm : Flag) -> (pastCert : Flag) ->
+    (dupSig : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagNo fresh hasComm inComm pastCert dupSig sigOk)) pgInvalidTopic :=
+  fun (fresh : Flag) (hasComm : Flag) (inComm : Flag) (pastCert : Flag) (dupSig : Flag) (sigOk : Flag) => refl
+def gossipLawPgConsFreshBeforeSig : (hasComm : Flag) -> (inComm : Flag) -> (pastCert : Flag) ->
+    (dupSig : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagYes flagNo hasComm inComm pastCert dupSig sigOk)) pgIgnore :=
+  fun (hasComm : Flag) (inComm : Flag) (pastCert : Flag) (dupSig : Flag) (sigOk : Flag) => refl
+def gossipLawPgConsNonCommBeforeSig : (pastCert : Flag) -> (dupSig : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagYes flagYes flagYes flagNo pastCert dupSig sigOk)) pgNotInCommittee :=
+  fun (pastCert : Flag) (dupSig : Flag) (sigOk : Flag) => refl
+def gossipLawPgConsPastBeforeSig : (dupSig : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagYes flagYes flagYes flagYes flagYes dupSig sigOk)) pgIgnore :=
+  fun (dupSig : Flag) (sigOk : Flag) => refl
+def gossipLawPgConsDupBeforeSig : (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagYes flagYes flagYes flagYes flagNo flagYes sigOk)) pgIgnore :=
+  fun (sigOk : Flag) => refl
+def gossipLawPgVoteTopicFirst : (hasRec : Flag) -> (digOk : Flag) -> (inComm : Flag) -> (seen : Flag) ->
+    (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgEpochVote flagNo hasRec digOk inComm seen sigOk)) pgInvalidTopic :=
+  fun (hasRec : Flag) (digOk : Flag) (inComm : Flag) (seen : Flag) (sigOk : Flag) => refl
+def gossipLawPgVoteDigestBeforeSig : (inComm : Flag) -> (seen : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgEpochVote flagYes flagYes flagNo inComm seen sigOk)) pgInvalidEpochVote :=
+  fun (inComm : Flag) (seen : Flag) (sigOk : Flag) => refl
+def gossipLawPgVoteNonCommBeforeSig : (seen : Flag) -> (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgEpochVote flagYes flagYes flagYes flagNo seen sigOk)) pgNotInCommittee :=
+  fun (seen : Flag) (sigOk : Flag) => refl
+def gossipLawPgVoteSeenBeforeSig : (sigOk : Flag) ->
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgEpochVote flagYes flagYes flagYes flagYes flagYes sigOk)) pgIgnore :=
+  fun (sigOk : Flag) => refl
+
+-- Check-order laws for worker RequestHandler::process_gossip
+-- (row 33, worker/handler.rs:218-290): decode, topic, epoch, local cache
+-- and prefetch admission run in order.
+def gossipLawWorkerDecodeFirst : (topicOk : Flag) -> (epochOk : Flag) -> (inCache : Flag) -> (admitted : Flag) ->
+    Path WorkerGossipVerdict (workerGossipVerdict flagNo topicOk epochOk inCache admitted) wgDecodeErr :=
+  fun (topicOk : Flag) (epochOk : Flag) (inCache : Flag) (admitted : Flag) => refl
+def gossipLawWorkerTopicFirst : (epochOk : Flag) -> (inCache : Flag) -> (admitted : Flag) ->
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagNo epochOk inCache admitted) wgInvalidTopic :=
+  fun (epochOk : Flag) (inCache : Flag) (admitted : Flag) => refl
+def gossipLawWorkerEpochBeforeCache : (inCache : Flag) -> (admitted : Flag) ->
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagNo inCache admitted) wgEpochMismatch :=
+  fun (inCache : Flag) (admitted : Flag) => refl
+def gossipLawWorkerCacheBeforeAdmit : (admitted : Flag) ->
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagYes flagYes admitted) wgIgnore :=
+  fun (admitted : Flag) => refl
+def gossipLawWorkerShedIgnore :
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagYes flagNo flagNo) wgIgnore := refl
+def gossipLawWorkerPrefetch :
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagYes flagNo flagYes) wgPrefetch := refl
+
+-- Lead bound laws (Q-S10-4 (a)): delivery premise g plus at most
+-- gossipCheckSteps (2) handler check steps of stepWindowOf p.
+def gossipLawGapSum : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (zl : NetNatZeroLe) -> (ms : NetNatMulSatStep) -> (w : Nat) -> (stepGap : Nat -> Nat) ->
+    NetGapsWithin w stepGap -> (ss : GapSteps) ->
+    Path Flag (natLe (gapSum stepGap ss) (natMulSat w (gapCount ss))) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (zl : NetNatZeroLe)
+      (ms : NetNatMulSatStep) (w : Nat) (stepGap : Nat -> Nat) (hg : NetGapsWithin w stepGap) (ss : GapSteps) =>
+    elim (fun (u : GapSteps) => Path Flag (natLe (gapSum stepGap u) (natMulSat w (gapCount u))) flagYes)
+      (zl (natMulSat w 0))
+      (fun (i : Nat) (rest : GapSteps)
+          (ih : Path Flag (natLe (gapSum stepGap rest) (natMulSat w (gapCount rest))) flagYes) =>
+        tr (natAddSat (stepGap i) (gapSum stepGap rest)) (natAddSat w (natMulSat w (gapCount rest)))
+          (natMulSat w (natAddSat 1 (gapCount rest)))
+          (tr (natAddSat (stepGap i) (gapSum stepGap rest)) (natAddSat w (gapSum stepGap rest))
+            (natAddSat w (natMulSat w (gapCount rest)))
+            (am (stepGap i) w (gapSum stepGap rest) (hg i))
+            (ar w (gapSum stepGap rest) (natMulSat w (gapCount rest)) ih))
+          (ms w (gapCount rest))) ss
+def gossipLawHandlerBound : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (zl : NetNatZeroLe) -> (ms : NetNatMulSatStep) -> (mr : NetNatMulSatMonoRight) -> (p : Params) ->
+    StepWindowPositive p -> (stepGap : Nat -> Nat) -> NetGapsWithin (stepWindowOf p) stepGap ->
+    (ss : GapSteps) -> GossipPathWithin ss ->
+    Path Flag (natLe (gapSum stepGap ss) (gossipHandlerBound p)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (zl : NetNatZeroLe)
+      (ms : NetNatMulSatStep) (mr : NetNatMulSatMonoRight) (p : Params) (sw : StepWindowPositive p)
+      (stepGap : Nat -> Nat) (hg : NetGapsWithin (stepWindowOf p) stepGap) (ss : GapSteps)
+      (hp : GossipPathWithin ss) =>
+    tr (gapSum stepGap ss) (natMulSat (stepWindowOf p) (gapCount ss)) (gossipHandlerBound p)
+      (gossipLawGapSum tr am ar zl ms (stepWindowOf p) stepGap hg ss)
+      (mr (stepWindowOf p) (gapCount ss) gossipCheckSteps hp)
+def gossipLawLead : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (p : Params) -> StepWindowPositive p -> (g : Nat) -> (deliv : Nat) -> (h : Nat) ->
+    GossipDeliveryWithin g deliv -> Path Flag (natLe h (gossipHandlerBound p)) flagYes ->
+    Path Flag (natLe (gossipLead deliv h) (gossipLeadBound p g)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (p : Params)
+      (sw : StepWindowPositive p) (g : Nat) (deliv : Nat) (h : Nat)
+      (hd : GossipDeliveryWithin g deliv) (hh : Path Flag (natLe h (gossipHandlerBound p)) flagYes) =>
+    tr (natAddSat deliv h) (natAddSat g h) (gossipLeadBound p g)
+      (am deliv g h hd)
+      (ar g h (gossipHandlerBound p) hh)
+def gossipLawPathLead : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (zl : NetNatZeroLe) -> (ms : NetNatMulSatStep) -> (mr : NetNatMulSatMonoRight) ->
+    (p : Params) -> StepWindowPositive p -> (g : Nat) -> (deliv : Nat) ->
+    GossipDeliveryWithin g deliv -> (stepGap : Nat -> Nat) -> NetGapsWithin (stepWindowOf p) stepGap ->
+    (ss : GapSteps) -> GossipPathWithin ss ->
+    Path Flag (natLe (gossipPathLead deliv stepGap ss) (gossipLeadBound p g)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (zl : NetNatZeroLe)
+      (ms : NetNatMulSatStep) (mr : NetNatMulSatMonoRight) (p : Params) (sw : StepWindowPositive p)
+      (g : Nat) (deliv : Nat) (hd : GossipDeliveryWithin g deliv) (stepGap : Nat -> Nat)
+      (hg : NetGapsWithin (stepWindowOf p) stepGap) (ss : GapSteps) (hp : GossipPathWithin ss) =>
+    gossipLawLead tr am ar p sw g deliv (gapSum stepGap ss) hd
+      (gossipLawHandlerBound tr am ar zl ms mr p sw stepGap hg ss hp)
+
+-- Part 4: closed instances at small caps (2 to 8) and default NetLimits.
+-- Values align with test/eval/net.lang and test/eval/expect.txt (U3).
+
+def netCaseParamsAt : Nat -> Nat -> Params :=
+  fun (n : Nat) (w : Nat) =>
+    paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 n 1 w
+def netCaseParams : Params := netCaseParamsAt 4 2
+def netCaseParams30 : Params := netCaseParamsAt 30 2
+def netCaseDefaultLimits : NetLimits := netLimitsOf 1048576 100
+def netCaseLimitsCap2 : NetLimits := netLimitsOf 64 2
+def netCaseLimitsCap3 : NetLimits := netLimitsOf 64 3
+
+-- Closed instances of the file premises at normal and edge (0, natTop) values.
+def netSeesLeSelfAt : Path Flag (natLe 7 7) flagYes := refl
+def netSeesLeSelfTop : Path Flag (natLe natTop natTop) flagYes := refl
+def netSeesZeroLeAt : Path Flag (natLe 0 0) flagYes := refl
+def netSeesZeroLeTop : Path Flag (natLe 0 natTop) flagYes := refl
+def netSeesLtSuccAt : Path Flag (natLe (natAddSat 3 1) 4) flagYes := refl
+def netSeesLtSuccTop : Path Flag (natLe (natAddSat 0 1) natTop) flagYes := refl
+def netSeesLeAddOneAt : Path Flag (natLe 5 (natAddSat 5 1)) flagYes := refl
+def netSeesLeAddOneTop : Path Flag (natLe natTop (natAddSat natTop 1)) flagYes := refl
+def netSeesAddMonoRightAt : Path Flag (natLe (natAddSat 4 2) (natAddSat 4 5)) flagYes := refl
+def netSeesAddMonoRightTop : Path Flag (natLe (natAddSat natTop 2) (natAddSat natTop 5)) flagYes := refl
+def netSeesAddLeLeftAt : Path Flag (natLe 8 (natAddSat 8 5)) flagYes := refl
+def netSeesAddLeLeftTop : Path Flag (natLe natTop (natAddSat natTop 5)) flagYes := refl
+def netSeesMulMonoRightAt : Path Flag (natLe (natMulSat 8 3) (natMulSat 8 6)) flagYes := refl
+def netSeesMulMonoRightTop : Path Flag (natLe (natMulSat 8 3) (natMulSat 8 natTop)) flagYes := refl
+def netSeesMulCommAt : Path Nat (natMulSat 8 64) (natMulSat 64 8) := refl
+def netSeesMulCommTop : Path Nat (natMulSat 8 natTop) (natMulSat natTop 8) := refl
+def netSeesMulSplitAt : Path Flag (natLe (natMulSat 8 (natAddSat 3 4)) (natAddSat (natMulSat 8 3) (natMulSat 8 4))) flagYes := refl
+def netSeesMulSplitTop : Path Flag (natLe (natMulSat 8 (natAddSat natTop 4)) (natAddSat (natMulSat 8 natTop) (natMulSat 8 4))) flagYes := refl
+def netSeesMulMergeAt : Path Flag (natLe (natAddSat (natMulSat 64 10) (natMulSat 64 20)) (natMulSat 64 (natAddSat 10 20))) flagYes := refl
+def netSeesMulMergeTop : Path Flag (natLe (natAddSat (natMulSat 64 natTop) (natMulSat 64 20)) (natMulSat 64 (natAddSat natTop 20))) flagYes := refl
+def netSeesMulStepAt : Path Flag (natLe (natAddSat 2 (natMulSat 2 3)) (natMulSat 2 (natAddSat 1 3))) flagYes := refl
+def netSeesMulStepTop : Path Flag (natLe (natAddSat 2 (natMulSat 2 natTop)) (natMulSat 2 (natAddSat 1 natTop))) flagYes := refl
+def netSeesBodyCapMonoAt : Path Flag (natLe (frameBodyCap 64) (frameBodyCap 1048576)) flagYes := refl
+
+-- Closed instances for Part 1: CmdQueue (cap 2 and cap 3; default 100).
+def netCaseCmdQ : CmdQueue := cqCons 10 (cqCons 20 cqNil)
+def netSeesCmdDefaultCap : Path Nat (nlCommandChannelCapOf netCaseDefaultLimits) 100 := refl
+def netSeesCmdFullAt : Path CmdSendOut (cmdQueueSend netCaseLimitsCap2 30 netCaseCmdQ) (cmdSendOutOf netCaseCmdQ cmdFull) :=
+  cmdLawSendFull netCaseLimitsCap2 30 netCaseCmdQ refl
+def netSeesCmdQueuedAt : Path CmdSendVerdict (csoVerdictOf (cmdQueueSend netCaseLimitsCap3 30 netCaseCmdQ)) cmdQueued := refl
+def netSeesCmdQueuedLenAt : Path Nat (cmdQueueLen (csoQueueOf (cmdQueueSend netCaseLimitsCap3 30 netCaseCmdQ))) 3 := refl
+def netSeesCmdPopHeadAt : Path (Option Nat) (cmdQueueHead (cmdQueuePop netCaseCmdQ)) (some 20) := refl
+def netSeesCmdSendCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    CmdWithinCap netCaseLimitsCap2 (csoQueueOf (cmdQueueSend netCaseLimitsCap2 30 netCaseCmdQ)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => cmdLawSendCap fe lt netCaseLimitsCap2 30 netCaseCmdQ refl
+def netSeesCmdSendCap3Use : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    CmdWithinCap netCaseLimitsCap3 (csoQueueOf (cmdQueueSend netCaseLimitsCap3 30 netCaseCmdQ)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => cmdLawSendCap fe lt netCaseLimitsCap3 30 netCaseCmdQ refl
+def netSeesCmdDefaultSendCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    CmdWithinCap netCaseDefaultLimits (csoQueueOf (cmdQueueSend netCaseDefaultLimits 30 netCaseCmdQ)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => cmdLawSendCap fe lt netCaseDefaultLimits 30 netCaseCmdQ refl
+def netSeesCmdPopCapUse : (tr : NatLeTrans) -> (ao : NetNatLeAddOne) ->
+    CmdWithinCap netCaseLimitsCap2 (cmdQueuePop netCaseCmdQ) :=
+  fun (tr : NatLeTrans) (ao : NetNatLeAddOne) => cmdLawPopCap tr ao netCaseLimitsCap2 netCaseCmdQ refl
+
+-- Closed instances for Part 1: EpochVotes (cap 2 chain a1, a2, a1, a3; max 1024).
+def netCaseEvK1 : EpochVoteKey := epochVoteKeyOf (blsKeyOf 1) 1
+def netCaseEvK2 : EpochVoteKey := epochVoteKeyOf (blsKeyOf 2) 1
+def netCaseEvK3 : EpochVoteKey := epochVoteKeyOf (blsKeyOf 3) 1
+def netCaseEv1 : EpochVotes := epochVotesRecord 2 netCaseEvK1 evNil
+def netCaseEv2 : EpochVotes := epochVotesRecord 2 netCaseEvK2 netCaseEv1
+def netCaseEv3 : EpochVotes := epochVotesRecord 2 netCaseEvK1 netCaseEv2
+def netCaseEv4 : EpochVotes := epochVotesRecord 2 netCaseEvK3 netCaseEv3
+def netSeesEvMaxConst : Path Nat maxEpochVotes 1024 := refl
+def netSeesEv4LenAt : Path Nat (epochVotesLen netCaseEv4) 2 := refl
+def netSeesEv4Seq1At : Path (Option Nat) (epochVotesGetSeq netCaseEvK1 netCaseEv4) (some 3) := refl
+def netSeesEv4Seq3At : Path (Option Nat) (epochVotesGetSeq netCaseEvK3 netCaseEv4) (some 4) := refl
+def netSeesEv4Evicted2At : Path Flag (epochVoteSeen netCaseEvK2 netCaseEv4) flagNo := refl
+def netSeesEvEvictLenUse : (fe : FlagElim) ->
+    Path Nat (epochVotesLen (epochVotesEvictMin netCaseEv4)) (epochVotesLen (epochVotesTail netCaseEv4)) :=
+  fun (fe : FlagElim) => evLawEvictLen fe netCaseEv4
+def netSeesEvRecordCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    EpochVotesWithinCap 2 (epochVotesRecord 2 netCaseEvK3 netCaseEv3) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => evLawRecordCap fe lt 2 netCaseEvK3 netCaseEv3 refl refl
+def netSeesEvRecordMaxCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    EpochVotesWithinCap maxEpochVotes (epochVotesRecord maxEpochVotes netCaseEvK3 netCaseEv3) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => evLawRecordMaxCap fe lt netCaseEvK3 netCaseEv3 refl
+
+-- Closed instances for Part 1: CertTallies (cap 2, eq 2, q 2 chain; Params cap).
+def netCaseCt1 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 1) 10 (blsKeyOf 1) ctNil
+def netCaseCt2 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 1) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt1)
+def netCaseCt3 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 2) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt2)
+def netCaseCt4 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 3) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt3)
+def netCaseCt5 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt4)
+def netCaseCt6 : CertTallyOut := certTallyStepAt 2 2 2 (digestOf 2) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt5)
+def netSeesCtCap4At : Path Nat (certTallyCap netCaseParams) 20 := refl
+def netSeesCtCap30At : Path Nat (certTallyCap netCaseParams30) 30 := refl
+def netSeesCtQuorum4At : Path Nat (certQuorum netCaseParams) 2 := refl
+def netSeesCtCapPosUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) -> CapPositive (certTallyCap netCaseParams) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) =>
+    certLawCapPositive fe tr ls lt ao netCaseParams
+def netSeesCt1VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt1) ctRecorded := refl
+def netSeesCt2VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt2) ctDupSigner := refl
+def netSeesCt3VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt3) ctRecorded := refl
+def netSeesCt4VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt4) ctEquivocationDrop := refl
+def netSeesCt5VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt5) ctRecorded := refl
+def netSeesCt5Evicted1At : Path Flag (certTalliesHas (digestOf 1) (ctoTalliesOf netCaseCt5)) flagNo := refl
+def netSeesCt5LenAt : Path Nat (certTalliesLen (ctoTalliesOf netCaseCt5)) 2 := refl
+def netSeesCt6VAt : Path CertTallyVerdict (ctoVerdictOf netCaseCt6) ctQuorumCleared := refl
+def netSeesCt6LenAt : Path Nat (certTalliesLen (ctoTalliesOf netCaseCt6)) 0 := refl
+def netSeesCtDupUse :
+    Path CertTallyOut (certTallyStepAt 2 2 2 (digestOf 1) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt1))
+      (certTallyOutOf (ctoTalliesOf netCaseCt1) ctDupSigner) :=
+  certLawDupSigner 2 2 2 (digestOf 1) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt1) refl
+def netSeesCtEquivUse :
+    Path CertTallyOut (certTallyStepAt 2 2 2 (digestOf 3) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt3))
+      (certTallyOutOf (ctoTalliesOf netCaseCt3) ctEquivocationDrop) :=
+  certLawEquivDrop 2 2 2 (digestOf 3) 10 (blsKeyOf 1) (ctoTalliesOf netCaseCt3) refl refl refl
+def netSeesCtQuorumWipeUse :
+    Path CertTallyOut (certTallyStepAt 2 2 2 (digestOf 2) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt5))
+      (certTallyOutOf ctNil ctQuorumCleared) :=
+  certLawQuorumWipeExisting 2 2 2 (digestOf 2) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt5) refl refl refl
+def netSeesCtStepAtCapUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (lt : NetNatLtSuccLe) ->
+    CertTalliesWithinCap 2 (ctoTalliesOf (certTallyStepAt 2 2 2 (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt4))) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (lt : NetNatLtSuccLe) =>
+    certLawStepAtCap fe tr lt 2 2 2 (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt4) refl refl
+def netSeesCtStepCapUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (lt : NetNatLtSuccLe) ->
+    (ao : NetNatLeAddOne) ->
+    CertTalliesWithinCap (certTallyCap netCaseParams)
+      (ctoTalliesOf (certTallyStep netCaseParams (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt4))) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (lt : NetNatLtSuccLe) (ao : NetNatLeAddOne) =>
+    certLawStepCap fe tr ls lt ao netCaseParams (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf netCaseCt4) refl
+
+-- Closed instances for Part 1: RejectedBatches (cap 2 chain d1, d2, d1, d3; max 1024).
+def netCaseRb1 : RejectedBatches := rejectedRecordFailure 2 (digestOf 1) faultBody rbNil
+def netCaseRb2 : RejectedBatches := rejectedRecordFailure 2 (digestOf 2) faultBody netCaseRb1
+def netCaseRb3 : RejectedBatches := rejectedRecordFailure 2 (digestOf 1) faultBody netCaseRb2
+def netCaseRb4 : RejectedBatches := rejectedRecordFailure 2 (digestOf 3) faultBody netCaseRb3
+def netSeesRbMaxConst : Path Nat rejectedBatchDigestsCapacity 1024 := refl
+def netSeesRbNonBodyInv : Path RejectedBatches (rejectedRecordFailure 2 (digestOf 5) faultInvalidDigest netCaseRb2) netCaseRb2 :=
+  rejectedLawInvalidDigestUnchanged 2 (digestOf 5) netCaseRb2
+def netSeesRbNonBodyCan : Path RejectedBatches (rejectedRecordFailure 2 (digestOf 5) faultCanonicalChain netCaseRb2) netCaseRb2 :=
+  rejectedLawCanonicalUnchanged 2 (digestOf 5) netCaseRb2
+def netSeesRb4LenAt : Path Nat (rejectedLen netCaseRb4) 2 := refl
+def netSeesRb4Has1At : Path Flag (rejectedHas (digestOf 1) netCaseRb4) flagYes := refl
+def netSeesRb4Has2At : Path Flag (rejectedHas (digestOf 2) netCaseRb4) flagNo := refl
+def netSeesRb4Has3At : Path Flag (rejectedHas (digestOf 3) netCaseRb4) flagYes := refl
+def netSeesRbRecordCapUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    RejectedWithinCap 2 (rejectedRecordFailure 2 (digestOf 3) faultBody netCaseRb3) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) =>
+    rejectedLawRecordCap fe tr am ao 2 (digestOf 3) faultBody netCaseRb3 refl
+def netSeesRbRecordMaxCapUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    RejectedWithinCap rejectedBatchDigestsCapacity
+      (rejectedRecordFailure rejectedBatchDigestsCapacity (digestOf 3) faultBody netCaseRb3) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) =>
+    rejectedLawRecordMaxCap fe tr am ao (digestOf 3) faultBody netCaseRb3 refl
+
+-- Closed instances for Part 1: PrefetchPool (cap 2 chain; max 8).
+def netCasePf1 : PrefetchOut := prefetchAdmit 2 (digestOf 1) pfNil
+def netCasePf2 : PrefetchOut := prefetchAdmit 2 (digestOf 1) (pfoPoolOf netCasePf1)
+def netCasePf3 : PrefetchOut := prefetchAdmit 2 (digestOf 2) (pfoPoolOf netCasePf2)
+def netCasePf4 : PrefetchOut := prefetchAdmit 2 (digestOf 3) (pfoPoolOf netCasePf3)
+def netCasePf5 : PrefetchOut := prefetchAdmit 2 (digestOf 1) (pfoPoolOf netCasePf4)
+def netCasePfRel : PrefetchPool := prefetchRelease (digestOf 1) (pfoPoolOf netCasePf5)
+def netCasePf6 : PrefetchOut := prefetchAdmit 2 (digestOf 3) netCasePfRel
+def netSeesPfMaxConst : Path Nat maxConcurrentGossipPrefetches 8 := refl
+def netSeesPf1VAt : Path PrefetchVerdict (pfoVerdictOf netCasePf1) pfAdmitted := refl
+def netSeesPf2VAt : Path PrefetchVerdict (pfoVerdictOf netCasePf2) pfDupInFlight := refl
+def netSeesPf3VAt : Path PrefetchVerdict (pfoVerdictOf netCasePf3) pfAdmitted := refl
+def netSeesPf4VAt : Path PrefetchVerdict (pfoVerdictOf netCasePf4) pfShedFull := refl
+def netSeesPf5ShedBeforeDup :
+    Path PrefetchOut (prefetchAdmit 2 (digestOf 1) (pfoPoolOf netCasePf4)) (prefetchOutOf (pfoPoolOf netCasePf4) pfShedFull) :=
+  prefetchLawShedBeforeDup 2 (digestOf 1) (pfoPoolOf netCasePf4) refl
+def netSeesPfRelNotHas : Path Flag (prefetchHas (digestOf 1) netCasePfRel) flagNo := refl
+def netSeesPf6VAt : Path PrefetchVerdict (pfoVerdictOf netCasePf6) pfAdmitted := refl
+def netSeesPf6LenAt : Path Nat (prefetchLen (pfoPoolOf netCasePf6)) 2 := refl
+def netSeesPfAdmitCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    PrefetchWithinCap 2 (pfoPoolOf (prefetchAdmit 2 (digestOf 3) netCasePfRel)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => prefetchLawAdmitCap fe lt 2 (digestOf 3) netCasePfRel refl
+def netSeesPfAdmitMaxCapUse : (fe : FlagElim) -> (lt : NetNatLtSuccLe) ->
+    PrefetchWithinCap maxConcurrentGossipPrefetches
+      (pfoPoolOf (prefetchAdmit maxConcurrentGossipPrefetches (digestOf 3) netCasePfRel)) :=
+  fun (fe : FlagElim) (lt : NetNatLtSuccLe) => prefetchLawAdmitMaxCap fe lt (digestOf 3) netCasePfRel refl
+def netSeesPfReleaseCapUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ao : NetNatLeAddOne) ->
+    PrefetchWithinCap 2 (prefetchRelease (digestOf 1) (pfoPoolOf netCasePf5)) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ao : NetNatLeAddOne) =>
+    prefetchLawReleaseCap fe tr am ao 2 (digestOf 1) (pfoPoolOf netCasePf5) refl
+
+-- Closed instances for Part 2: D1 codecs (limit 64 and RPC default 1048576).
+def netCaseDecFull : DecodeLedger := decodeFrameStep 64 decodeLedgerNone (frameHeadOf 64 40) 40 64
+def netCaseDecBomb : DecodeLedger := decodeFrameStep 64 decodeLedgerNone (frameHeadOf 64 10) 10 9999
+def netSeesRpcDefault : Path Nat (nlMaxRpcMessageSizeOf netCaseDefaultLimits) 1048576 := refl
+def netSeesRpcInRange : FrameInRange (nlMaxRpcMessageSizeOf netCaseDefaultLimits) := refl
+def netSeesDecTooLargeAt : Path DecodeVerdict (decodeVerdict 64 (frameHeadOf 65 40) 40 65) decTooLarge :=
+  decodeLawTooLarge 64 (frameHeadOf 65 40) 40 65 refl
+def netSeesDecBadBodyAt : Path DecodeVerdict (decodeVerdict 64 (frameHeadOf 64 110) 110 64) decBadBodyCap :=
+  decodeLawBadBodyCap 64 (frameHeadOf 64 110) 110 64 refl refl
+def netSeesDecShortBodyAt : Path DecodeVerdict (decodeVerdict 64 (frameHeadOf 64 40) 20 64) decShortBody :=
+  decodeLawShortBody 64 (frameHeadOf 64 40) 20 64 refl refl refl
+def netSeesDecMismatchAt : Path DecodeVerdict (decodeVerdict 64 (frameHeadOf 64 40) 40 50) decLenMismatch :=
+  decodeLawLenMismatch 64 (frameHeadOf 64 40) 40 50 refl refl refl refl
+def netSeesDecOkAt : Path DecodeVerdict (decodeVerdict 64 (frameHeadOf 64 40) 40 64) decOk :=
+  decodeLawOk 64 (frameHeadOf 64 40) 40 64 refl refl refl refl
+def netSeesDecBombWorkAt : Path Nat (decodeWork 64 (frameHeadOf 64 10) 10 9999) 64 := refl
+def netSeesDecBombTakeUse : Path Nat (decodeCapped (frameHeadOf 64 10) 9999) 64 :=
+  decodeLawBombTake (frameHeadOf 64 10) 9999 refl
+def netSeesDecBombLenOkUse : (nq : NatEqSelf) -> Path Flag (decodeLenFlag (frameHeadOf 64 10) 9999) flagYes :=
+  fun (nq : NatEqSelf) => decodeLawBombLenOk nq (frameHeadOf 64 10) 9999 refl
+def netSeesDecWorkBoundUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    Path Flag (natLe (decodeWork 64 (frameHeadOf 64 10) 10 9999) 64) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ls : NetNatLeSelf) (zl : NetNatZeroLe) =>
+    decodeLawWorkBound fe tr ls zl 64 (frameHeadOf 64 10) 10 9999
+def netSeesDecBombFlagAt : DecodeWithinBound 64 netCaseDecBomb := refl
+def netSeesDecJoinFlagAt : DecodeWithinBound 64 (decodeJoin netCaseDecFull netCaseDecBomb) := refl
+def netSeesDecFrameStepUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) ->
+    DecodeWithinBound 64 (decodeFrameStep 64 decodeLedgerNone (frameHeadOf 64 10) 10 9999) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge) =>
+    decodeLawFrameStep fe tr am ar ls zl al mr mc sp mg 64 decodeLedgerNone (frameHeadOf 64 10) 10 9999 refl
+def netSeesDecFrameStepRpcUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (am : NatAddSatMono) ->
+    (ar : NetNatAddSatMonoRight) -> (ls : NetNatLeSelf) -> (zl : NetNatZeroLe) ->
+    (al : NetNatAddSatLeLeft) -> (mr : NetNatMulSatMonoRight) -> (mc : NetNatMulSatComm) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) ->
+    DecodeWithinBound (nlMaxRpcMessageSizeOf netCaseDefaultLimits)
+      (decodeFrameStep (nlMaxRpcMessageSizeOf netCaseDefaultLimits) decodeLedgerNone (frameHeadOf 64 10) 10 9999) :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf)
+      (zl : NetNatZeroLe) (al : NetNatAddSatLeLeft) (mr : NetNatMulSatMonoRight) (mc : NetNatMulSatComm)
+      (sp : NetNatMulSatSplit) (mg : NetNatMulSatMerge) =>
+    decodeLawFrameStepRpc fe tr am ar ls zl al mr mc sp mg netCaseDefaultLimits decodeLedgerNone
+      (frameHeadOf 64 10) 10 9999 refl
+def netSeesDecJoinUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (sp : NetNatMulSatSplit) -> (mg : NetNatMulSatMerge) ->
+    DecodeWithinBound 64 (decodeJoin netCaseDecFull netCaseDecBomb) :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (sp : NetNatMulSatSplit)
+      (mg : NetNatMulSatMerge) =>
+    decodeLawJoin tr am ar sp mg 64 netCaseDecFull netCaseDecBomb refl refl
+def netSeesDecRpcWireUse : (fe : FlagElim) -> (tr : NatLeTrans) -> (ar : NetNatAddSatMonoRight) ->
+    (ls : NetNatLeSelf) -> (cm : NetFrameBodyCapMono) ->
+    Path Flag (natLe (frameReadBytes (nlMaxRpcMessageSizeOf netCaseDefaultLimits) (frameHeadOf 64 40) 40)
+      (frameWireCap (nlMaxRpcMessageSizeOf netCaseDefaultLimits))) flagYes :=
+  fun (fe : FlagElim) (tr : NatLeTrans) (ar : NetNatAddSatMonoRight) (ls : NetNatLeSelf) (cm : NetFrameBodyCapMono) =>
+    decodeLawReadWireCap fe tr ar ls cm (nlMaxRpcMessageSizeOf netCaseDefaultLimits) (frameHeadOf 64 40) 40
+      netSeesRpcInRange refl refl
+def netSeesEncOkAt : Path EncodeVerdict (encodeVerdict 64 64) encOk := encodeLawAcceptOk 64 64 refl
+def netSeesEncSentAt : Path Nat (encodeSentRaw 64 64) 64 := refl
+def netSeesEncOverAt : Path EncodeVerdict (encodeVerdict 64 65) encTooLarge := encodeLawRefuseOver 64 65 refl
+def netSeesEncOverZeroAt : Path Nat (encodeSentRaw 64 65) 0 := encodeLawRefuseSentZero 64 65 refl
+def netSeesEncAcceptBoundUse : (fe : FlagElim) -> Path Flag (natLe 64 64) flagYes :=
+  fun (fe : FlagElim) => encodeLawAcceptBound fe 64 64 refl
+def netSeesEncRpcOverAt :
+    Path EncodeVerdict (encodeVerdict (nlMaxRpcMessageSizeOf netCaseDefaultLimits) 1048577) encTooLarge :=
+  encodeLawRpcRefuseOver netCaseDefaultLimits 1048577 refl
+def netSeesEncRpcAcceptBoundUse : (fe : FlagElim) ->
+    Path Flag (natLe 1048576 (nlMaxRpcMessageSizeOf netCaseDefaultLimits)) flagYes :=
+  fun (fe : FlagElim) => encodeLawRpcAcceptBound fe netCaseDefaultLimits 1048576 refl
+def netSeesEncRpcSentUse : (fe : FlagElim) -> (zl : NetNatZeroLe) ->
+    Path Flag (natLe (encodeSentRaw (nlMaxRpcMessageSizeOf netCaseDefaultLimits) 1048577)
+      (nlMaxRpcMessageSizeOf netCaseDefaultLimits)) flagYes :=
+  fun (fe : FlagElim) (zl : NetNatZeroLe) => encodeLawRpcSentBound fe zl netCaseDefaultLimits 1048577
+
+-- Closed instances for Part 3: A2 gossip verdicts and lead bound.
+def netCaseAuth : TopicAuth := topicRestricted (bkCons (blsKeyOf 1) (bkCons (blsKeyOf 2) bkNil))
+def netCasePath : GapSteps := gapCons 1 (gapCons 0 gapNil)
+def netSeesGossipSizeBeforeAuthAt :
+    Path GossipAcceptance (verifyGossip 12000 12001 (srcKey (blsKeyOf 3)) netCaseAuth) gossipRejectTooLarge :=
+  gossipLawSizeBeforeAuth 12000 12001 (srcKey (blsKeyOf 3)) netCaseAuth refl
+def netSeesGossipAcceptAt :
+    Path GossipAcceptance (verifyGossip 12000 12000 (srcKey (blsKeyOf 1)) netCaseAuth) gossipAccept :=
+  gossipLawVerifyAccept 12000 12000 (srcKey (blsKeyOf 1)) netCaseAuth refl refl
+def netSeesGossipUnauthAt :
+    Path GossipAcceptance (verifyGossip 12000 12000 (srcKey (blsKeyOf 3)) netCaseAuth) gossipRejectUnauthorized :=
+  gossipLawUnauthReject 12000 12000 (srcKey (blsKeyOf 3)) netCaseAuth refl refl
+def netSeesGossipDeliverEq :
+    Path GossipAcceptance (gossipDeliverVerify (peerIdOf 1) 12000 12000 (srcKey (blsKeyOf 1)) netCaseAuth)
+      (gossipDeliverVerify (peerIdOf 99) 12000 12000 (srcKey (blsKeyOf 1)) netCaseAuth) :=
+  gossipLawVerifyDeliverIndep (peerIdOf 1) (peerIdOf 99) 12000 12000 (srcKey (blsKeyOf 1)) netCaseAuth
+def netSeesPgVoteSeenAt :
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgEpochVote flagYes flagYes flagYes flagYes flagYes flagNo)) pgIgnore :=
+  gossipLawPgVoteSeenBeforeSig flagNo
+def netSeesPgConsNonCommAt :
+    Path PrimaryGossipVerdict
+      (primaryGossipVerdict flagYes (pgConsensus flagYes flagYes flagYes flagNo flagNo flagNo flagNo)) pgNotInCommittee :=
+  gossipLawPgConsNonCommBeforeSig flagNo flagNo flagNo
+def netSeesPrimaryDeliverEq :
+    Path PrimaryGossipVerdict
+      (primaryGossipDeliver (peerIdOf 1) flagYes (pgEpochVote flagYes flagYes flagYes flagYes flagNo flagYes))
+      (primaryGossipDeliver (peerIdOf 99) flagYes (pgEpochVote flagYes flagYes flagYes flagYes flagNo flagYes)) :=
+  gossipLawPrimaryDeliverIndep (peerIdOf 1) (peerIdOf 99) flagYes
+    (pgEpochVote flagYes flagYes flagYes flagYes flagNo flagYes)
+def netSeesWgPrefetchAt :
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagYes flagNo flagYes) wgPrefetch :=
+  gossipLawWorkerPrefetch
+def netSeesWgCacheIgnoreAt :
+    Path WorkerGossipVerdict (workerGossipVerdict flagYes flagYes flagYes flagYes flagYes) wgIgnore :=
+  gossipLawWorkerCacheBeforeAdmit flagYes
+def netSeesWorkerDeliverEq :
+    Path WorkerGossipVerdict
+      (workerGossipDeliver (peerIdOf 1) flagYes flagYes flagYes flagNo flagYes)
+      (workerGossipDeliver (peerIdOf 99) flagYes flagYes flagYes flagNo flagYes) :=
+  gossipLawWorkerDeliverIndep (peerIdOf 1) (peerIdOf 99) flagYes flagYes flagYes flagNo flagYes
+def netSeesLeadWindow : StepWindowPositive netCaseParams := refl
+def netSeesLeadSteps : Path Nat gossipCheckSteps 2 := refl
+def netSeesLeadPathWithin : GossipPathWithin netCasePath := refl
+def netSeesLeadDelivWithin : GossipDeliveryWithin 10 10 := refl
+def netSeesLeadBoundAt : Path Nat (gossipLeadBound netCaseParams 10) 14 := refl
+def netSeesLeadPathAt : Path Nat (gossipPathLead 10 (fun (i : Nat) => 2) netCasePath) 14 := refl
+def netSeesLeadLeAt : Path Flag (natLe (gossipPathLead 10 (fun (i : Nat) => 2) netCasePath) (gossipLeadBound netCaseParams 10)) flagYes := refl
+def netSeesLeadPathUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NetNatAddSatMonoRight) ->
+    (zl : NetNatZeroLe) -> (ms : NetNatMulSatStep) -> (mr : NetNatMulSatMonoRight) ->
+    Path Flag (natLe (gossipPathLead 10 (fun (i : Nat) => 2) netCasePath) (gossipLeadBound netCaseParams 10)) flagYes :=
+  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NetNatAddSatMonoRight) (zl : NetNatZeroLe)
+      (ms : NetNatMulSatStep) (mr : NetNatMulSatMonoRight) =>
+    gossipLawPathLead tr am ar zl ms mr netCaseParams netSeesLeadWindow 10 10 netSeesLeadDelivWithin
+      (fun (i : Nat) => 2) (fun (i : Nat) => refl) netCasePath netSeesLeadPathWithin

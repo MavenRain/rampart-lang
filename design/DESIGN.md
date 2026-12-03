@@ -185,9 +185,9 @@ counterexample search only. It feeds the T2 report. It is not a proof.
   section 13 row yet. S6 gives `PeerId`, `IpAddr`, `Multiaddr` and
   `BlsPublicKey` (Q-S6-4). A later slice adds the carriers that its laws
   use.
-- `docs/PLAN.md` section 13 gives the base: 43 names keyed to the
+- `docs/PLAN.md` section 13 gives the base: 54 names keyed to the
   examples E1 to E9. S6 confirmed the first 40 spans; S9 added rows
-  41 to 43.
+  41 to 43; S10 added rows 44 to 54.
 
 ## 9. Four C programs
 

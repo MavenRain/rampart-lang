@@ -27,13 +27,20 @@ S8 DONE (2026-12-01): admission and permits for rows 20 to 26, 29,
 30 and 35: the hold budget, the frame read, the class permits and the
 sync stream serve; the `Params` fields `n`, `f`, `w`; laws D1, D2, D3
 (section 6, `test/law/admit.lang`).
-Now: S9 DONE (2026-12-02): records for rows 11, 14, 15 and 36 to 43:
+S9 DONE (2026-12-02): records for rows 11, 14, 15 and 36 to 43:
 the kad store, the freshness check, the record exchange, the retention
 gate, the temp-ban cache and the peer exchange; the record
 `RecordLimits`; the new section 13 rows 41 to 43 (the pins have 43
 rows); laws E3 and O1 (records) (section 6, `test/law/record.lang`).
-The S9 gate passes (section 10, S9 gate counts). Next: S10
-(section 14).
+The S9 gate passes (section 10, S9 gate counts).
+Now: S10 DONE (2026-12-02): the primary and worker network handlers
+and codecs for rows 16, 17, 19, 28, 33, 34 and 44 to 54: the command
+channel, the epoch votes cache, the certificate tally, the rejected
+batch cache, the gossip prefetch pool, the decode ledger, the encode
+cap and the gossip verdicts; the record `NetLimits`; the new section
+13 rows 44 to 54 (the pins have 54 rows); laws O1 (queues), D1
+(codecs) and A2 (section 6, `test/law/net.lang`). The S10 gate passes
+(section 10, S10 gate counts). Next: S11 (section 14).
 
 ## 1. Rulings and questions
 
@@ -127,6 +134,14 @@ The S9 gate passes (section 10, S9 gate counts). Next: S10
 | 2026-12-01 | Q-S9-7 (a): a new section 13 row for `record_freshness` (consensus.rs:3459-3484), with a pin bump; the E3 step def is the freshness check in front of the put: a record that does not supersede the cached record is a reject, and the store does not change. | USER, S9 |
 | 2026-12-01 | Q-S9-8 (a): new section 13 rows for kad.rs:460-462 and retention.rs:198-208, with a pin bump; the O1 (records) cap is an argument of the put step (the retention cap at the time of the put), not `kadRecordsOf p`; `kadRecordsOf p` stays the cap with no retention; the law has the own key and the replacement as named premises (U4 takes the exact bound form from the quoted source); this changes the O1 (records) cap of Q-S9-5 (a). | USER, S9 |
 | 2026-12-02 | Q-S9-9 (a): E3 states the reject rule for a record with a different value; for an Identical value (the same value) the stored stamp does not change (`kadKeepStamp` keeps it). | USER, S9 |
+| 2026-12-02 | Q-S10-1 (a): S10 adds one cap law for one step for each bounded queue or cache in the primary and worker handlers: the command channel (consensus.rs:989, `channel(100)`), the epoch votes (primary mod.rs:142, 1024; handler.rs:322-333), the certificate tally (mod.rs:132, :149; handler.rs:469-520), the rejected batch cache (worker handler.rs:57-58, 1024) and the prefetch pool (worker mod.rs:114, 8; handler.rs:123-134). Each carrier is a bounded queue value with a cited capacity (Q-S0-5 (a)). The S7 `EventQueue` does not change. | USER, S10 |
+| 2026-12-02 | Q-S10-2 (a): add about 10 new section 13 rows with a pin bump at the same pin 6167184c0: `encode_message` (codec.rs:113-155), the primary `process_gossip` (handler.rs:340-634), `record_epoch_vote`, the named constant caps of Q-S10-1 (not the literal 100, see Q-S10-7) and `GOSSIP_READ_CHUNK` (gossip_config.rs:52), closing OI-27; U1 reads each span at the pin before the bump. | USER, S10 |
+| 2026-12-02 | Q-S10-3 (a): D1 (codecs) is a new decode ledger that does not change the S8 defs; it uses S8 `FrameHead` and the three checks of `decode_message` (codec.rs:52, :63 and :95, row 28), with flag `frameHeadBytes * work <= limit * bytes` per frame and a join over frames, plus a cap law for encode (codec.rs:135). | USER, S10 |
+| 2026-12-02 | Q-S10-4 (a): A2 takes a delivery premise `g` and bounds the lead by `g` plus the handler steps of the TN checks; S10 adds a one-step law that the gossip verdict does not read the peer that sent the message if U1 confirms it (otherwise S10 asks again); the trace law goes to S11. | USER, S10 |
+| 2026-12-02 | Q-S10-5 (a): a new law file `test/law/net.lang` with no `step.lang` copies; the gate loop at `test/gate.sh:108` becomes `for law in retain guard admit record net`. | USER, S10 |
+| 2026-12-02 | Q-S10-6 (a): def-level premise form (Q-S7-10, Q-S8-5 (a), Q-S9-5 (a)): each def proves its part of the bound for one step; S10 adds the trace laws of O1 (queues), D1 (codecs) and A2 to the S11 row of section 14. | USER, S10 |
+| 2026-12-02 | Q-S10-7 (a): a new `NetLimits` record, as `RecordLimits` (Q-S9-6 (a)), holding `max_rpc_message_size` (config/src/network.rs:572, default 1 MiB at :691) and the literal 100 of the command channel; no `Params` change and no pin bump. | USER, S10 |
+| 2026-12-02 | Q-S10-8 (a): one slice; S10 owns the open rows 16, 17, 19 and 34, uses the S7 defs with no change and closes OI-30. | USER, S10 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -859,6 +874,86 @@ law D2 uses `k`.
   text and add the premise "the value differs".
   RULED: (a).
 
+### 1.10 Questions for the USER (S10)
+
+- Q-S10-1 The scope and carriers of O1 (queues). (a) S10 adds one cap
+  law for one step for each bounded queue or cache in the primary and
+  worker handlers: the command channel (consensus.rs:989,
+  `channel(100)`), the epoch votes (primary mod.rs:142, 1024;
+  handler.rs:322-333), the certificate tally (mod.rs:132, :149;
+  handler.rs:469-520), the rejected batch cache (worker
+  handler.rs:57-58, 1024) and the prefetch pool (worker mod.rs:114,
+  8; handler.rs:123-134). Each carrier is a bounded queue value with
+  a cited capacity (Q-S0-5 (a)). The S7 `EventQueue` does not change.
+  (b) The command channel only. (c) As (a), and also a cap law for
+  the S7 `EventQueue` (an S7 change).
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-2 New section 13 rows (OI-27). (a) Add about 10 rows with a
+  pin bump at the same pin 6167184c0: `encode_message`
+  (codec.rs:113-155), the primary `process_gossip`
+  (handler.rs:340-634; row 33 covers only the worker one),
+  `record_epoch_vote`, the named constant caps of Q-S10-1 (not the
+  literal 100, see Q-S10-7) and `GOSSIP_READ_CHUNK`
+  (gossip_config.rs:52), which closes OI-27. The U1 survey reads each
+  span at the pin before the bump. (b) No pin bump: the caps are cited
+  arguments, as Q-S8-12 and Q-S8-14. (c) Rows for the two function
+  spans only.
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-3 The meaning of "D1 (codecs)". S8 closed D1 as a ledger of
+  serve units (lease, permit, served frame), and no PLAN text defines
+  a codec part. (a) A new decode ledger that does not change the S8
+  defs. It uses the S8 `FrameHead` and the three checks of
+  `decode_message` (codec.rs:52, :63 and :95, row 28). The flag is
+  `frameHeadBytes * work <= limit * bytes` for each frame, with a join
+  over the frames. S10 also adds a cap law for encode (codec.rs:135).
+  (b) A fourth unit kind in `AmpLedger` (this changes Q-S8-16 and
+  Q-S8-18). (c) The frame caps of the sync codec only, with no
+  ledger.
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-4 The content and form of A2 (OI-11, OI-28). The mesh fan-out
+  is outside the model (X3), as the scheduler gap of D3. (a) A2 takes
+  a delivery premise `g`. It bounds the lead by `g` plus the handler
+  steps of the TN checks. S10 adds a one-step law that the gossip
+  verdict does not read the peer that sent the message, if the U1
+  survey finds that the verdict does not read it (if it does, S10
+  asks again). The trace law goes to S11. (b) Move A2 to EXTERNAL
+  (the DISCHARGED count goes from 10 to 9). (c) As (a), and put the
+  heartbeat and mesh defaults in a limits record.
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-5 The file of the S10 laws. (a) A new file `test/law/net.lang`,
+  as Q-S8-9 (a) and Q-S9-4 (a): the gate loop at test/gate.sh:108
+  becomes `for law in retain guard admit record net`, and the file has
+  no `step.lang` copies. (b) Three files, one for each law. (c) Add
+  the S10 laws to `test/law/admit.lang`.
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-6 The premise form and the S11 obligation. (a) The def-level
+  premise form (Q-S7-10, Q-S8-5 (a), Q-S9-5 (a)): each def proves its
+  part of the bound for one step. S10 adds the trace laws of
+  O1 (queues), D1 (codecs) and A2 to the S11 row of section 14 (the
+  row does not name them now). (b) S10 states and proves the trace
+  laws.
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-7 The caps with no constant row. (a) A new `NetLimits` record,
+  as `RecordLimits` (Q-S9-6 (a)): `max_rpc_message_size`
+  (config/src/network.rs:572, default 1 MiB at :691) and the literal
+  100 of the command channel. No `Params` change and no pin bump.
+  (b) New `Params` fields (each eval row and closed instance that
+  builds `Params` changes).
+  Recommended: (a).
+  RULED: (a).
+- Q-S10-8 The split of S10 and the open rows 16, 17, 19 and 34
+  (OI-30). (a) One slice. S10 owns these rows, uses the S7 defs with
+  no change and closes OI-30. (b) Two slices: S10a (codec and worker)
+  and S10b (primary and A2). (c) Leave the rows for S11.
+  Recommended: (a).
+  RULED: (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error.
@@ -1426,6 +1521,144 @@ list (`rxPendingOf`). (5) The trace laws over many steps and the
 proofs of the 5 file premises and of the 4 S7 domain premises are
 owed by S11 (ruling Q-S9-5 (a)).
 
+Law O1 for queues (rows 45 to 51, 53 and 54; rulings Q-S10-1 (a),
+Q-S10-2 (a), Q-S10-7 (a)): bounded state. Each law bounds one queue or
+cache of the primary and worker network handlers for one step (ruling
+Q-S10-6 (a)). `NetLimits` (ruling Q-S10-7 (a), as `RecordLimits`) has
+the caps with no constant row: the literal 100 of the command channel
+(consensus.rs:989) and `max_rpc_message_size`
+(crates/config/src/network.rs:572, default 1 MiB at :691). `Params`
+does not change. The five carriers are the command channel (the cap in
+`NetLimits`), the epoch votes cache (rows 46 and 48, 1024), the
+certificate tally (rows 45, 47 and 49; the cap `certTallyCap p` is
+`natMax (committeeSizeOf p) maxConsensusCerts`, with
+`maxConsensusCerts` 20 and 2 tallies for each signer and number), the
+rejected batch cache (rows 50 and 54, 1024) and the gossip prefetch
+pool (rows 51 and 53, 8). The bound premises are `CmdWithinCap`,
+`EpochVotesWithinCap`, `CertTalliesWithinCap`, `RejectedWithinCap` and
+`PrefetchWithinCap`.
+
+Laws of O1 for queues (in `test/law/net.lang`, Part 1, 47 laws):
+- Carrier 1.1, the command channel (8 laws). `cmdLawSendCap`: with
+  `CmdWithinCap`, the queue after one send is at or under the cap. A
+  send to a full queue does not queue the command (`cmdLawSendFull`).
+  `cmdLawPopCap`: a pop keeps the bound.
+- Carrier 1.2, the epoch votes cache (9 laws). `evLawRecordCap` and
+  `evLawRecordMaxCap`: after `record_epoch_vote` (row 46) the cache is
+  at or under its cap and at or under `maxEpochVotes`. `evLawEvictLen`:
+  an eviction removes one entry. A vote that the cache has seen does
+  not evict (`evLawRecordSeenNoEvict`).
+- Carrier 1.3, the certificate tally (13 laws). `certLawCapPositive`:
+  `certTallyCap p` is 1 or more. `certLawStepCap`: one tally step keeps
+  the bound. `certLawDupSigner`, `certLawEquivDrop`,
+  `certLawQuorumWipeExisting` and `certLawQuorumWipeNew`: a duplicate
+  signer, an equivocation and a quorum each give the tally of the
+  handler (primary handler.rs:445-550).
+- Carrier 1.4, the rejected batch cache (10 laws).
+  `rejectedLawRecordCap` and `rejectedLawRecordMaxCap`: after one
+  record step (row 54) the cache is at or under its cap and at or under
+  1024 (LRU eviction at the cap). `rejectedLawNonBodyUnchanged`,
+  `rejectedLawInvalidDigestUnchanged` and
+  `rejectedLawCanonicalUnchanged`: a failure that is not a body failure
+  does not change the cache.
+- Carrier 1.5, the gossip prefetch pool (7 laws).
+  `prefetchLawShedBeforeDup`: a full pool sheds the request before the
+  dedup check (row 53). `prefetchLawAdmitCap` and
+  `prefetchLawAdmitMaxCap`: an admit keeps the pool at or under its cap
+  and at or under 8. `prefetchLawReleaseCap` and
+  `prefetchLawReleaseNotHas`: a release keeps the bound and removes the
+  digest.
+
+Law D1 for codecs (rows 28 and 44; ruling Q-S10-3 (a)): a decode
+ledger that does not change the S8 defs. It uses the S8 `FrameHead`,
+the three length checks of `decode_message` (codec.rs:52, :63 and
+:95), the body read (codec.rs:76-81) and the output cap on the reader
+(codec.rs:91). The flag is `frameHeadBytes * work <= limit * bytes`
+for each frame, with a join over frames. Here `work` counts bytes
+returned by the capped reader, and `bytes` counts wire bytes read.
+The model stops at the output length check. Decoder errors and BCS
+deserialization are outside this verdict. The encode cap is at
+codec.rs:135 (row 44).
+
+Laws of D1 for codecs (Part 2, 27 laws):
+- `decodeLawWorkBound`: the returned output byte count is at or under
+  the limit. `decodeLawBombTake`: if the decoder can produce more than
+  `frameRawOf h` bytes, the capped count `decodeCapped h made` equals
+  `frameRawOf h`. `decodeLawBombLenOk`: the length predicate alone
+  (`decodeLenFlag`, codec.rs:95) passes for that capped count.
+  `decodeLawReadWireCap`: the wire read is at or under
+  the cap (`FrameInRange`). `decodeLawAdd`, `decodeLawJoin`,
+  `decodeLawFrameStep` and `decodeLawFrameStepRpc`: the flag holds for
+  a sum, for a join over frames and for each frame step.
+- `decodeLawTooLarge`, `decodeLawBadBodyCap` and `decodeLawShortBody`
+  (with their zero-work forms `decodeLawTooLargeWork`,
+  `decodeLawBadBodyWork` and `decodeLawShortBodyWork`),
+  `decodeLawLenMismatch` and `decodeLawOk`: the check order of the
+  five `DecodeVerdict` values.
+- `encodeLawRefuseOver`, `encodeLawAcceptBound`, `encodeLawSentBound`
+  and the RPC forms (`encodeLawRpcRefuseOver`,
+  `encodeLawRpcAcceptBound`, `encodeLawRpcSentBound`): the cap applies
+  to the serialized payload before Snappy compression and the wire
+  prefixes. Encoding refuses a payload above that cap. The RPC forms
+  use `NetLimits`.
+
+Law A2 (rows 33, 34 and 45; rulings Q-S10-4 (a), Q-S10-8 (a)): gossip
+lead. The law takes a delivery premise `g` and bounds the lead by `g`
+plus the handler steps of the TN checks. U1 found that no gossip
+verdict reads the peer that delivered the message (`verify_gossip`,
+the primary `process_gossip` and the worker `process_gossip`), so S10
+adds the one-step law of ruling Q-S10-4 (a).
+
+Laws of A2 (Part 3, 33 laws):
+- `gossipLawVerifyDeliverIndep`, `gossipLawPrimaryDeliverIndep` and
+  `gossipLawWorkerDeliverIndep`: the verdict of each handler does not
+  depend on the deliverer.
+- 26 verdict and check-order laws: `verify_gossip` (8 laws: the size
+  check before the publisher check), the primary `process_gossip` (12
+  laws: the decode and the topic first, then the checks before the
+  signature for certificates, consensus results and epoch votes) and
+  the worker `process_gossip` (6 laws: the decode and the topic first,
+  the epoch before the cache, the cache before the admit, the shed and
+  the prefetch).
+- `gossipLawGapSum`, `gossipLawHandlerBound`, `gossipLawLead` and
+  `gossipLawPathLead`: `gossipHandlerBound p` is `stepWindowOf p`
+  times `gossipCheckSteps` (2), saturating, and `gossipLeadBound p g`
+  is `g` plus `gossipHandlerBound p`. With `NetGapsWithin`,
+  `GossipPathWithin` and `GossipDeliveryWithin`, the handler steps
+  and total lead stay within these bounds (`gossipLawHandlerBound`,
+  `gossipLawLead` and `gossipLawPathLead` state `StepWindowPositive p`
+  as a scope premise and do not use it in their proofs, as in D3).
+
+Premises of O1 for queues, D1 for codecs and A2. The domain premises
+are the nine S10 premises `CapPositive`, `CmdWithinCap`,
+`EpochVotesWithinCap`, `CertTalliesWithinCap`, `RejectedWithinCap`,
+`PrefetchWithinCap`, `DecodeWithinBound`, `GossipDeliveryWithin` and
+`GossipPathWithin`, and the earlier premises `FlagElim`, `NatEqSelf`,
+`NatLeTrans`, `NatAddSatMono`, `FrameInRange` and
+`StepWindowPositive`. The 12 file premises are facts of saturating
+arithmetic or of `frameBodyCap` with no proof in the kit (def-level
+premise form, rulings Q-S7-10 and Q-S8-5 (a)): `NetNatLeSelf`,
+`NetNatZeroLe`, `NetNatLtSuccLe`, `NetNatLeAddOne`,
+`NetNatAddSatMonoRight`, `NetNatAddSatLeLeft`,
+`NetNatMulSatMonoRight`, `NetNatMulSatComm`, `NetNatMulSatSplit`,
+`NetNatMulSatMerge`, `NetNatMulSatStep` and `NetFrameBodyCapMono`.
+
+The law file `test/law/net.lang` has 287 defs: 12 file premises, the
+predicate `NetGapsWithin`, 10 top-level helpers, 47 O1 laws (Part 1),
+27 D1 laws (Part 2), 33 A2 laws (Part 3), 35 fixtures (`netCase*`)
+and 122 closed instances (`netSees*`, Part 4). It has no copies of
+`step.lang` defs and declares no family (ruling Q-S10-5 (a)). The rows
+16, 17 and 19 keep the S7 defs and laws in `test/law/guard.lang` with
+no change (ruling Q-S10-8 (a)). The eval rows are in
+`test/eval/net.lang` (126 defs, 206 rows in `test/eval/expect.txt`).
+
+Limits of O1 for queues, D1 for codecs and A2. (1) Each law holds for
+one step. The trace laws over many steps are owed by S11 (ruling
+Q-S10-6 (a)). (2) The cap of the command channel is the literal 100 in
+`NetLimits`, with no constant row (ruling Q-S10-7 (a)). (3) A2 does
+not model the gossip heartbeat: the delivery premise `g` takes its
+place (OI-11, OI-28).
+
 ## 7. Refusals
 
 Ten codes (Q-S0-24). `langc check --json` gives each with a fix hint.
@@ -1600,6 +1833,17 @@ minutes (436 s).
 With `RAMPART_TN` set, the pins row gives `pins: 43 SAME, 0 CHANGED`
 (S8: 40): the new section 13 rows 41 to 43. Both runs exit 0.
 
+S10 gate counts (serial run, clean build, `RAMPART_TN` unset).
+Check refusals 222 (S9: 222): S10 adds no refusal row. Evals 2224
+(2018): 206 new rows in `test/eval/expect.txt`. The new eval file is
+`test/eval/net.lang`. The law row gives `law files: 5 checked` (S9: 4):
+the new file `test/law/net.lang` (287 defs) has the laws O1 (queues),
+D1 (codecs) and A2 of section 6. The other counts do not change
+(`spine evals: 10 checked`, 32 pin tests). One run takes about 8
+minutes (476 s).
+With `RAMPART_TN` set, the pins row gives `pins: 54 SAME, 0 CHANGED`
+(S9: 43): the new section 13 rows 44 to 54. Both runs exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -1627,12 +1871,12 @@ layer. Six siblings name Telcoin Network for another reason:
 
 | Id | Example | Laws |
 |---|---|---|
-| E1 | `oom-bound`: queues, caches, pending maps, peer tables and kad records stay under a `Params` cap | O1; kad records, pending maps, caches and peer tables DONE in S9 (`test/law/record.lang`; eval rows in `test/eval/record.lang` and S7 eval files); queues stay for S10 |
-| E2 | `dos-amplify`: honest work (serve units) is at most `a * attacker bytes + b` (law D1 has the exact form `frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes`, section 6) | D1, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/amp.lang`) |
+| E1 | `oom-bound`: queues, caches, pending maps, peer tables and kad records stay under a `Params` cap | O1; kad records, pending maps, caches and peer tables DONE in S9 (`test/law/record.lang`; eval rows in `test/eval/record.lang` and S7 eval files); queues DONE in S10 (`test/law/net.lang`, Part 1; eval rows in `test/eval/net.lang`) |
+| E2 | `dos-amplify`: honest work (serve units) is at most `a * attacker bytes + b` (law D1 has the exact form `frameHeadBytes * work <= frameHeadBytes * b + ampUnitCap * bytes`, section 6) | D1, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/amp.lang`); codecs DONE in S10 (`test/law/net.lang`, Part 2; eval rows in `test/eval/net.lang`) |
 | E3 | `reserved-slots`: committee peers keep `k` slots or permits under a flood | D2, DONE in S8 (`test/law/admit.lang`; eval rows in `test/eval/reserve.lang`) |
 | E4 | `privesc-role`: no event at role `r` changes state above `r` | P1 |
 | E5 | `arbitrage-cycle`: no attacker cycle gains score, permits, slots or retention priority | A1, DONE in S7 (`test/law/guard.lang`) |
-| E6 | `gossip-lead`: a bound on the lead to a batch or a certificate | A2 |
+| E6 | `gossip-lead`: a bound on the lead to a batch or a certificate | A2, DONE in S10 (`test/law/net.lang`, Part 3; eval rows in `test/eval/net.lang`) |
 | E7 | `eclipse`: the attacker cannot fill all peer slots | E1, DONE in S7 (`test/law/guard.lang`) |
 | E8 | `ban-evasion`: a fresh PeerId after a ban gets the budget of a new peer | E2 |
 | E9 | `stale-record`: a stale or replayed record is a `reject` | E3, DONE in S9 (`test/law/record.lang`; eval rows in `test/eval/record.lang`) |
@@ -1642,7 +1886,9 @@ layer. Six siblings name Telcoin Network for another reason:
 
 CONFIRMED in S6 (OI-10): each of the 40 spans is the declaration line to
 its closing line at the pin, so no row changed. S9 adds the rows 41 to
-43 with a pin bump (Q-S9-7 (a), Q-S9-8 (a)), so the table has 43 rows.
+43 with a pin bump (Q-S9-7 (a), Q-S9-8 (a)). S10 adds the rows 44 to
+54 with a pin bump at the same pin (Q-S10-2 (a)), so the table has 54
+rows.
 Each row cites telcoin-network at `6167184c0`. S5 wrote the hash of
 each span to `pins/spans.tsv`. "Minimal" is relative to the examples
 of section 12.
@@ -1692,6 +1938,17 @@ of section 12.
 | 41 | `ConsensusNetwork::record_freshness` | method | crates/network-libp2p/src/consensus.rs:3459-3484 | E9 | freshness check before the put: same value is Identical; a different value that does not supersede the cached record is Older; Q-S9-7 (a), Q-S9-9 (a) |
 | 42 | `KadStore::retains` | method | crates/network-libp2p/src/kad.rs:460-462 | E1 | the store keeps a row only if an owner retains it; no retention means every key; Q-S9-8 (a) |
 | 43 | `RecordRetention::retains` | method | crates/network-libp2p/src/retention.rs:198-208 | E1 | owner gate (required, tracked or connected key) and the `max_records` bound; Q-S9-8 (a) |
+| 44 | `encode_message` | fn | crates/network-libp2p/src/codec.rs:113-155 | E2 | encode cap (codec.rs:135); Q-S10-3 (a) |
+| 45 | `RequestHandler::process_gossip` (primary) | method | crates/consensus/primary/src/network/handler.rs:340-634 | E1, E6 | topic and checks before the signature; certificate tally (handler.rs:445-550); Q-S10-1 (a), Q-S10-4 (a) |
+| 46 | `RequestHandler::record_epoch_vote` | method | crates/consensus/primary/src/network/handler.rs:322-333 | E1 | epoch votes cache, eviction at the cap |
+| 47 | `MAX_CONSENSUS_CERTS` | const | crates/consensus/primary/src/network/mod.rs:132-132 | E1 | 20 |
+| 48 | `MAX_EPOCH_VOTES` | const | crates/consensus/primary/src/network/mod.rs:142-142 | E1 | 1024 |
+| 49 | `MAX_TALLIES_PER_SIGNER_PER_NUMBER` | const | crates/consensus/primary/src/network/mod.rs:149-149 | E1 | 2 |
+| 50 | `REJECTED_BATCH_DIGESTS_CAPACITY` | const | crates/consensus/worker/src/network/handler.rs:57-58 | E1 | 1024 |
+| 51 | `MAX_CONCURRENT_GOSSIP_PREFETCHES` | const | crates/consensus/worker/src/network/mod.rs:114-114 | E1 | 8 |
+| 52 | `GOSSIP_READ_CHUNK` | const | crates/network-libp2p/src/gossip_config.rs:52-52 | E2, E6 | 8192; OI-27 |
+| 53 | `try_admit_prefetch` | fn | crates/consensus/worker/src/network/handler.rs:123-134 | E1 | prefetch pool: shed at the cap before the dedup check |
+| 54 | `RequestHandler::record_validation_failure` | method | crates/consensus/worker/src/network/handler.rs:204-209 | E1 | rejected batch cache insert on body faults only (`is_body_fault`), LRU at the cap |
 
 Part note (S8, Q-S8-2 (a)). The part "admission" is the rows 20, 21
 and 35. Row 21 has the model defs `HoldBudget`, `HoldUse`, `holdLeak`,
@@ -1701,7 +1958,7 @@ and 35. Row 21 has the model defs `HoldBudget`, `HoldUse`, `holdLeak`,
 Part note (S8 U3). The part "sync frame" is the rows 29 and 30. Row 29
 gives the work to `decode_message`
 (crates/network-libp2p/src/codec.rs:32-101), which has each length
-check; that span has no row and no pin. The model defs are
+check (row 28). The model defs are
 `FrameHead`, `frameBodyCap`, `frameRawFlag`, `frameBodyFlag`,
 `frameReadBytes` and `frameServeUnits` (S8 U3), with the laws of
 `test/law/admit.lang`.
@@ -1753,7 +2010,7 @@ list of the family `GapSteps` in `domain/domain.lang` (ruling
 Q-S8-26 (a)). The eval rows of E10 `bounded-response` are in
 `test/eval/bound.lang`. The laws are in `test/law/admit.lang`.
 
-Coverage notes. E6 has the fewest rows (4). The gossip heartbeat is an
+Coverage notes. E9 has the fewest rows (5); E4 and E6 have 6 each. The gossip heartbeat is an
 inline literal at `gossip_config.rs:215`, and no mesh constant is inside
 the three paths (OI-11). The ban duration and the excess-peer
 reconnection timeout come from config, not from constants in the three
@@ -1761,7 +2018,8 @@ paths (OI-12, Q-S6-1). `Params` carries each as a tick-count field that
 cites its config line: `ScoreConfig::banned_before_decay_secs`
 (`crates/config/src/network.rs:964`) and
 `PeerConfig::excess_peers_reconnection_timeout` (line 872). The longest
-span is 94 lines (row 24).
+span is 295 lines (row 45, S10); in the first 43 rows it is 94
+lines (row 24).
 
 ## 14. Slices
 
@@ -1777,8 +2035,8 @@ span is 94 lines (row 24).
 | S7 | Peers: score, penalty, bans, the peer table; laws A1, E1, E2, P1 | DONE |
 | S8 | Admission and permits: admission, source admission, serve permits, service class, sync admission; laws D1, D2, D3 | DONE |
 | S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | DONE |
-| S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | |
-| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)); the trace laws of E3 and O1 (records) (Q-S9-5 (a)) | |
+| S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | DONE |
+| S11 | Law discharge: trace induction, linear integer arithmetic with certificates (Q-S0-8); the netStep lift of the S7 laws A1 and E1 (Q-S7-20); the trace law of D3, with the premise `CommitteeBound p` (Q-S8-5 (a), Q-S8-25 (a)); the trace laws of E3 and O1 (records) (Q-S9-5 (a)); the trace laws of O1 (queues), D1 (codecs) and A2 (Q-S10-6 (a)) | |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -1832,6 +2090,9 @@ span is 94 lines (row 24).
 - OI-11 The gossip lead of law A2 depends on the gossipsub mesh
   parameters in the span. If they are not inside the three paths, A2 is a
   question for S10.
+  CLOSED (S10, Q-S10-4 (a)): the mesh parameters are outside the three
+  paths; law A2 takes a delivery premise `g` and bounds the lead by
+  `g` plus `stepWindowOf p * gossipCheckSteps` (see OI-28).
 - OI-12 CLOSED (S6, Q-S6-1 (a)). Ban durations and the excess-peer
   reconnection timeout come from config. `Params` has one `Nat` tick-count
   field for each, and each field cites its config line.
@@ -1930,8 +2191,16 @@ span is 94 lines (row 24).
 - OI-27 Row 32 is the sum of two constants: `GOSSIP_FRAME_BOUND` (16387)
   and `GOSSIP_READ_CHUNK` (8192). S10 decides if `GOSSIP_READ_CHUNK` gets
   its own row.
+  CLOSED (S10, Q-S10-2 (a)): `GOSSIP_READ_CHUNK` has its own row 52
+  (gossip_config.rs:52, 8192), with a pin bump at the same pin. Row 32
+  stays the sum.
 - OI-28 The gossip heartbeat of law A2 is an inline literal, and the span
   has no mesh constant (OI-11). S10.
+  CLOSED (S10, Q-S10-4 (a)): law A2 does not model the heartbeat. It
+  takes a delivery premise `g` (`GossipDeliveryWithin`,
+  `GossipPathWithin`) and bounds the lead by `g` plus the handler
+  steps (`gossipLawLead`, `gossipLawPathLead`). The heartbeat literal
+  needs no row.
 - OI-29 Design sec 4 gives one example program for each class, but E3
   serves both D2 and D3. S8 decides.
   CLOSED (S8, Q-S8-8 (a)): E3 serves law D2 only. S8 adds a new example
@@ -1940,6 +2209,10 @@ span is 94 lines (row 24).
   21, 34, 35). S7 states which slice owns each of these rows.
   S8 (Q-S8-3 (a)): S8 owns the rows 20, 21 and 35 and uses the S7 defs
   with no change. The rows 16, 17, 19 and 34 stay open for S10.
+  CLOSED (S10, Q-S10-8 (a)): S10 owns the rows 16, 17, 19 and 34. The
+  S7 defs and laws of the rows 16, 17 and 19 in `test/law/guard.lang`
+  stay with no change. Row 34 (`verify_gossip`) has the A2 laws of
+  Part 3 of `test/law/net.lang`.
 - OI-31 For S8: `HoldBudget` (row 21) works in nanoseconds. Its `leak` fn
   (`crates/network-libp2p/src/sync/admission.rs:257-259`) divides whole
   nanoseconds. The law of row 21 needs a premise on `ticksPerSecond` that

@@ -3091,3 +3091,428 @@ def KadWithinCap : (p : Params) -> (ret : RecordRetention) -> (xs : KadStore) ->
   fun (p : Params) (ret : RecordRetention) (xs : KadStore) => Path Flag (natLe (kadLen xs) (kadPutCap p ret)) flagYes
 def PendingWithinCap : (l : RecordLimits) -> (x : RecordExchange) -> Type 0 :=
   fun (l : RecordLimits) (x : RecordExchange) => Path Flag (natLe (peerIdsLen (rxPendingOf x)) (rlPendingOf l)) flagYes
+
+-- S10 (U2b, rows 44 to 54, Q-S10-1 (a), Q-S10-3 (a), Q-S10-4 (a), Q-S10-6 (a), Q-S10-7 (a)):
+-- primary and worker network handlers, bounded queues and caches (O1),
+-- codec decode ledger and encode cap (D1), and gossip verdict and lead
+-- bound (A2). Each cite is telcoin-network at 6167184c0 (PLAN section 13).
+-- Zero-shift: lines 1..3093 do not change (no Params, EventQueue,
+-- FrameHead, AmpLedger, NetInput or gossipAuthorized change).
+
+-- natMax a b: max(a, b) (paired with natMin at line 447).
+def natMax : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => flagIf (natLe a b) b a
+
+-- S10 constants (rows 47 to 52, in Rust units).
+-- Row 47, crates/consensus/primary/src/network/mod.rs:132 (tallies floor).
+def maxConsensusCerts : Nat := 20
+-- Row 48, crates/consensus/primary/src/network/mod.rs:142 (epoch votes).
+def maxEpochVotes : Nat := 1024
+-- Row 49, crates/consensus/primary/src/network/mod.rs:149 (tallies per signer and number).
+def maxTalliesPerSignerPerNumber : Nat := 2
+-- Row 50, crates/consensus/worker/src/network/handler.rs:57-58 (rejected batch digests).
+def rejectedBatchDigestsCapacity : Nat := 1024
+-- Row 51, crates/consensus/worker/src/network/mod.rs:114 (in-flight prefetches).
+def maxConcurrentGossipPrefetches : Nat := 8
+-- Row 52, crates/network-libp2p/src/gossip_config.rs:52 (bytes, 8 * 1024; closes OI-27).
+def gossipReadChunk : Nat := 8192
+
+-- NetLimits (Q-S10-7 (a), the RecordLimits form): the S10 caps with no
+-- constant row. Each law holds for each value.
+--   nlMaxRpcMessageSizeOf: LibP2pConfig::max_rpc_message_size
+--     (crates/config/src/network.rs:572, default 1024 * 1024 = 1048576 at :691).
+--   nlCommandChannelCapOf: command mpsc channel capacity
+--     (crates/network-libp2p/src/consensus.rs:989, literal 100).
+family NetLimits := netLimitsOf (nlMaxRpcMessageSizeOf : Nat) (nlCommandChannelCapOf : Nat)
+
+-- Digest: opaque hash carrier (ConsensusResultDigest at primary/handler.rs:112
+-- and B256 batch digest at worker/handler.rs:157, :173).
+family Digest := digestOf (digestKeyOf : Nat)
+def digestSame : Digest -> Digest -> Flag :=
+  fun (a : Digest) (b : Digest) => natEq (digestKeyOf a) (digestKeyOf b)
+-- BlsKeys helpers (reuses S7 BlsKeys at line 1183).
+def blsKeysLen : BlsKeys -> Nat :=
+  fun (xs : BlsKeys) => elim (fun (u : BlsKeys) => Nat) 0
+    (fun (h : BlsPublicKey) (rest : BlsKeys) (ih : Nat) => natAddSat ih 1) xs
+def blsKeysAdd : BlsPublicKey -> BlsKeys -> BlsKeys :=
+  fun (k : BlsPublicKey) (xs : BlsKeys) => flagIf (blsKeyMember k xs) xs (bkCons k xs)
+
+-- O1 (queues) carrier 1 (Q-S10-1 (a), Q-S10-7 (a)): command channel
+-- (crates/network-libp2p/src/consensus.rs:989, tokio::sync::mpsc::channel(100);
+-- cap nlCommandChannelCapOf l). FIFO queue; send refuses (backpressure)
+-- when full; pop drains the head.
+family CmdQueue := cqNil | cqCons (cqHeadOf : Nat) (cqTailOf : CmdQueue)
+family CmdSendVerdict := cmdQueued | cmdFull
+family CmdSendOut := cmdSendOutOf (csoQueueOf : CmdQueue) (csoVerdictOf : CmdSendVerdict)
+def cmdQueueLen : CmdQueue -> Nat :=
+  fun (q : CmdQueue) => elim (fun (u : CmdQueue) => Nat) 0
+    (fun (h : Nat) (rest : CmdQueue) (ih : Nat) => natAddSat ih 1) q
+def cmdQueuePush : Nat -> CmdQueue -> CmdQueue :=
+  fun (x : Nat) (q : CmdQueue) => elim (fun (u : CmdQueue) => CmdQueue) (cqCons x cqNil)
+    (fun (h : Nat) (rest : CmdQueue) (ih : CmdQueue) => cqCons h ih) q
+def cmdQueuePop : CmdQueue -> CmdQueue :=
+  fun (q : CmdQueue) => elim (fun (u : CmdQueue) => CmdQueue) cqNil
+    (fun (h : Nat) (rest : CmdQueue) (ih : CmdQueue) => rest) q
+def cmdQueueHead : CmdQueue -> Option Nat :=
+  fun (q : CmdQueue) => elim (fun (u : CmdQueue) => Option Nat) none
+    (fun (h : Nat) (rest : CmdQueue) (ih : Option Nat) => some h) q
+def cmdQueueSend : NetLimits -> Nat -> CmdQueue -> CmdSendOut :=
+  fun (l : NetLimits) (x : Nat) (q : CmdQueue) =>
+    flagIf (natLe (nlCommandChannelCapOf l) (cmdQueueLen q))
+      (cmdSendOutOf q cmdFull)
+      (cmdSendOutOf (cmdQueuePush x q) cmdQueued)
+
+-- O1 (queues) carrier 2 (Q-S10-1 (a)): epoch votes dedup cache
+-- (row 46 record_epoch_vote, crates/consensus/primary/src/network/handler.rs:322-333;
+-- row 48 MAX_EPOCH_VOTES = 1024 at primary/network/mod.rs:142).
+-- Key is (BlsPublicKey, Epoch) (:90). next_seq = max(seq) + 1 (:325);
+-- when len >= cap and key is new, evict an entry with minimum seq (:326-331),
+-- then insert/update (key, next_seq) (:332).
+family EpochVoteKey := epochVoteKeyOf (evkAuthorOf : BlsPublicKey) (evkEpochOf : Nat)
+def epochVoteKeySame : EpochVoteKey -> EpochVoteKey -> Flag :=
+  fun (a : EpochVoteKey) (b : EpochVoteKey) =>
+    flagIf (blsKeySame (evkAuthorOf a) (evkAuthorOf b)) (natEq (evkEpochOf a) (evkEpochOf b)) flagNo
+family EpochVotes := evNil | evCons (evKeyOf : EpochVoteKey) (evSeqOf : Nat) (evTailOf : EpochVotes)
+def epochVoteSeen : EpochVoteKey -> EpochVotes -> Flag :=
+  fun (k : EpochVoteKey) (xs : EpochVotes) => elim (fun (u : EpochVotes) => Flag) flagNo
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Flag) => flagIf (epochVoteKeySame k h) flagYes ih) xs
+def epochVotesGetSeq : EpochVoteKey -> EpochVotes -> Option Nat :=
+  fun (k : EpochVoteKey) (xs : EpochVotes) => elim (fun (u : EpochVotes) => Option Nat) none
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Option Nat) => flagIf (epochVoteKeySame k h) (some s) ih) xs
+def epochVotesLen : EpochVotes -> Nat :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => Nat) 0
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Nat) => natAddSat ih 1) xs
+def epochVotesEmpty : EpochVotes -> Flag :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => Flag) flagYes
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Flag) => flagNo) xs
+def epochVotesTail : EpochVotes -> EpochVotes :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => EpochVotes) evNil
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : EpochVotes) => rest) xs
+def epochVotesMaxSeq : EpochVotes -> Nat :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => Nat) 0
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Nat) => natMax s ih) xs
+def epochVotesMinSeq : EpochVotes -> Nat :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => Nat) natTop
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : Nat) => natMin s ih) xs
+def epochVotesEvictMin : EpochVotes -> EpochVotes :=
+  fun (xs : EpochVotes) => elim (fun (u : EpochVotes) => EpochVotes) evNil
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : EpochVotes) =>
+      flagIf (epochVotesEmpty rest) evNil
+        (flagIf (natLe s (epochVotesMinSeq rest)) rest (evCons h s ih))) xs
+def epochVotesReplace : EpochVoteKey -> Nat -> EpochVotes -> EpochVotes :=
+  fun (k : EpochVoteKey) (seq : Nat) (xs : EpochVotes) => elim (fun (u : EpochVotes) => EpochVotes) evNil
+    (fun (h : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : EpochVotes) =>
+      flagIf (epochVoteKeySame k h) (evCons h seq ih) (evCons h s ih)) xs
+def epochVotesInsertAt : Nat -> EpochVoteKey -> Nat -> EpochVotes -> EpochVotes :=
+  fun (cap : Nat) (k : EpochVoteKey) (seq : Nat) (xs : EpochVotes) =>
+    flagIf (epochVoteSeen k xs) (epochVotesReplace k seq xs)
+      (evCons k seq (flagIf (natLe cap (epochVotesLen xs)) (epochVotesEvictMin xs) xs))
+def epochVotesRecord : Nat -> EpochVoteKey -> EpochVotes -> EpochVotes :=
+  fun (cap : Nat) (k : EpochVoteKey) (xs : EpochVotes) =>
+    epochVotesInsertAt cap k (natAddSat (epochVotesMaxSeq xs) 1) xs
+
+-- O1 (queues) carrier 3 (Q-S10-1 (a)): consensus certificate tally
+-- (row 45 primary process_gossip, crates/consensus/primary/src/network/handler.rs:445-550;
+-- row 47 MAX_CONSENSUS_CERTS = 20 at mod.rs:132; row 49
+-- MAX_TALLIES_PER_SIGNER_PER_NUMBER = 2 at mod.rs:149).
+-- Effective cap (:477): natMax (committeeSizeOf p) maxConsensusCerts.
+-- Quorum threshold (:466): (committeeSizeOf p / 3) + 1.
+-- Order: dup signer (:446-455), equivocation gate on new digest (:501-512),
+-- min-seq eviction when full and new digest (:519-528), insert/update
+-- (:529-533), quorum wipe (:535-550).
+family CertTally := certTallyOf (ctSeqOf : Nat) (ctNumberOf : Nat) (ctSignersOf : BlsKeys)
+family CertTallies := ctNil | ctCons (ctDigestOf : Digest) (ctTallyOf : CertTally) (ctTailOf : CertTallies)
+family CertTallyVerdict := ctRecorded | ctQuorumCleared | ctDupSigner | ctEquivocationDrop
+family CertTallyOut := certTallyOutOf (ctoTalliesOf : CertTallies) (ctoVerdictOf : CertTallyVerdict)
+def certQuorum : Params -> Nat :=
+  fun (p : Params) => natAddSat (option 0 (fun (three : NonZero Nat) => natDiv (committeeSizeOf p) three) (nonZero 3)) 1
+def certTallyCap : Params -> Nat :=
+  fun (p : Params) => natMax (committeeSizeOf p) maxConsensusCerts
+def certTalliesLen : CertTallies -> Nat :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => Nat) 0
+    (fun (d : Digest) (t : CertTally) (rest : CertTallies) (ih : Nat) => natAddSat ih 1) xs
+def certTalliesEmpty : CertTallies -> Flag :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => Flag) flagYes
+    (fun (d : Digest) (t : CertTally) (rest : CertTallies) (ih : Flag) => flagNo) xs
+def certTalliesTail : CertTallies -> CertTallies :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => CertTallies) ctNil
+    (fun (d : Digest) (t : CertTally) (rest : CertTallies) (ih : CertTallies) => rest) xs
+def certTalliesGet : Digest -> CertTallies -> Option CertTally :=
+  fun (d : Digest) (xs : CertTallies) => elim (fun (u : CertTallies) => Option CertTally) none
+    (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : Option CertTally) =>
+      flagIf (digestSame d hd) (some ht) ih) xs
+def certTalliesHas : Digest -> CertTallies -> Flag :=
+  fun (d : Digest) (xs : CertTallies) => option flagNo (fun (t : CertTally) => flagYes) (certTalliesGet d xs)
+def certTalliesHasSigner : Digest -> BlsPublicKey -> CertTallies -> Flag :=
+  fun (d : Digest) (k : BlsPublicKey) (xs : CertTallies) =>
+    option flagNo (fun (t : CertTally) => blsKeyMember k (ctSignersOf t)) (certTalliesGet d xs)
+def certTalliesSignerCount : Nat -> BlsPublicKey -> CertTallies -> Nat :=
+  fun (num : Nat) (k : BlsPublicKey) (xs : CertTallies) => elim (fun (u : CertTallies) => Nat) 0
+    (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : Nat) =>
+      flagIf (natEq (ctNumberOf ht) num)
+        (flagIf (blsKeyMember k (ctSignersOf ht)) (natAddSat ih 1) ih)
+        ih) xs
+def certTalliesMaxSeq : CertTallies -> Nat :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => Nat) 0
+    (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : Nat) => natMax (ctSeqOf ht) ih) xs
+def certTalliesMinSeq : CertTallies -> Nat :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => Nat) natTop
+    (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : Nat) => natMin (ctSeqOf ht) ih) xs
+def certTalliesEvictMin : CertTallies -> CertTallies :=
+  fun (xs : CertTallies) => elim (fun (u : CertTallies) => CertTallies) ctNil
+    (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : CertTallies) =>
+      flagIf (certTalliesEmpty rest) ctNil
+        (flagIf (natLe (ctSeqOf ht) (certTalliesMinSeq rest)) rest (ctCons hd ht ih))) xs
+def certTalliesUpdate : Digest -> Nat -> Nat -> BlsPublicKey -> CertTallies -> CertTallies :=
+  fun (d : Digest) (seq : Nat) (num : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    elim (fun (u : CertTallies) => CertTallies) ctNil
+      (fun (hd : Digest) (ht : CertTally) (rest : CertTallies) (ih : CertTallies) =>
+        flagIf (digestSame d hd)
+          (ctCons hd (certTallyOf seq num (blsKeysAdd k (ctSignersOf ht))) ih)
+          (ctCons hd ht ih)) xs
+def certTalliesNewSigs : Digest -> BlsPublicKey -> CertTallies -> Nat :=
+  fun (d : Digest) (k : BlsPublicKey) (xs : CertTallies) =>
+    option 1 (fun (t : CertTally) => blsKeysLen (blsKeysAdd k (ctSignersOf t))) (certTalliesGet d xs)
+def certTallyInsertAt : Nat -> Nat -> Nat -> Digest -> Nat -> Nat -> BlsPublicKey -> CertTallies -> CertTallyOut :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (seq : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    flagIf (certTalliesHasSigner d k xs)
+      (certTallyOutOf xs ctDupSigner)
+      (flagIf (certTalliesHas d xs)
+        (flagIf (natLe quorum (certTalliesNewSigs d k xs))
+          (certTallyOutOf ctNil ctQuorumCleared)
+          (certTallyOutOf (certTalliesUpdate d seq num k xs) ctRecorded))
+        (flagIf (natLe eqCap (certTalliesSignerCount num k xs))
+          (certTallyOutOf xs ctEquivocationDrop)
+          (flagIf (natLe quorum 1)
+            (certTallyOutOf ctNil ctQuorumCleared)
+            (certTallyOutOf
+              (ctCons d (certTallyOf seq num (bkCons k bkNil))
+                (flagIf (natLe cap (certTalliesLen xs)) (certTalliesEvictMin xs) xs))
+              ctRecorded))))
+def certTallyStepAt : Nat -> Nat -> Nat -> Digest -> Nat -> BlsPublicKey -> CertTallies -> CertTallyOut :=
+  fun (cap : Nat) (eqCap : Nat) (quorum : Nat) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    certTallyInsertAt cap eqCap quorum d num (natAddSat (certTalliesMaxSeq xs) 1) k xs
+def certTallyStep : Params -> Digest -> Nat -> BlsPublicKey -> CertTallies -> CertTallyOut :=
+  fun (p : Params) (d : Digest) (num : Nat) (k : BlsPublicKey) (xs : CertTallies) =>
+    certTallyStepAt (certTallyCap p) maxTalliesPerSignerPerNumber (certQuorum p) d num k xs
+
+-- O1 (queues) carrier 4 (Q-S10-1 (a)): rejected batch cache
+-- (row 50 REJECTED_BATCH_DIGESTS_CAPACITY = 1024,
+-- crates/consensus/worker/src/network/handler.rs:57-58;
+-- row 54 record_validation_failure at :204-209; is_body_fault at :73-88).
+-- LRU order: head is least-recently-used, tail is most-recently-used.
+family BatchFault := faultInvalidDigest | faultCanonicalChain | faultBody
+def isBodyFault : BatchFault -> Flag :=
+  fun (e : BatchFault) => elim (fun (x : BatchFault) => Flag) flagNo flagNo flagYes e
+family RejectedBatches := rbNil | rbCons (rbDigestOf : Digest) (rbTailOf : RejectedBatches)
+def rejectedHas : Digest -> RejectedBatches -> Flag :=
+  fun (d : Digest) (xs : RejectedBatches) => elim (fun (u : RejectedBatches) => Flag) flagNo
+    (fun (h : Digest) (rest : RejectedBatches) (ih : Flag) => flagIf (digestSame d h) flagYes ih) xs
+def rejectedLen : RejectedBatches -> Nat :=
+  fun (xs : RejectedBatches) => elim (fun (u : RejectedBatches) => Nat) 0
+    (fun (h : Digest) (rest : RejectedBatches) (ih : Nat) => natAddSat ih 1) xs
+def rejectedRemove : Digest -> RejectedBatches -> RejectedBatches :=
+  fun (d : Digest) (xs : RejectedBatches) => elim (fun (u : RejectedBatches) => RejectedBatches) rbNil
+    (fun (h : Digest) (rest : RejectedBatches) (ih : RejectedBatches) => flagIf (digestSame d h) ih (rbCons h ih)) xs
+def rejectedPush : Digest -> RejectedBatches -> RejectedBatches :=
+  fun (d : Digest) (xs : RejectedBatches) => elim (fun (u : RejectedBatches) => RejectedBatches) (rbCons d rbNil)
+    (fun (h : Digest) (rest : RejectedBatches) (ih : RejectedBatches) => rbCons h ih) xs
+def rejectedTrim : Nat -> RejectedBatches -> RejectedBatches :=
+  fun (cap : Nat) (xs : RejectedBatches) => flagIf (natLe (rejectedLen xs) cap) xs
+    (elim (fun (u : RejectedBatches) => RejectedBatches) rbNil
+      (fun (h : Digest) (rest : RejectedBatches) (ih : RejectedBatches) => rest) xs)
+def rejectedPut : Nat -> Digest -> RejectedBatches -> RejectedBatches :=
+  fun (cap : Nat) (d : Digest) (xs : RejectedBatches) =>
+    flagIf (rejectedHas d xs)
+      (rejectedPush d (rejectedRemove d xs))
+      (rejectedTrim cap (rejectedPush d xs))
+def rejectedRecordFailure : Nat -> Digest -> BatchFault -> RejectedBatches -> RejectedBatches :=
+  fun (cap : Nat) (d : Digest) (err : BatchFault) (xs : RejectedBatches) =>
+    flagIf (isBodyFault err) (rejectedPut cap d xs) xs
+
+-- O1 (queues) carrier 5 (Q-S10-1 (a)): gossip prefetch pool
+-- (row 51 MAX_CONCURRENT_GOSSIP_PREFETCHES = 8,
+-- crates/consensus/worker/src/network/mod.rs:114; row 53 try_admit_prefetch,
+-- worker/handler.rs:123-134; Drop for PrefetchPermit at :106-110).
+-- Check order: concurrency cap (:129) before digest dedup (:132).
+family PrefetchPool := pfNil | pfCons (pfDigestOf : Digest) (pfTailOf : PrefetchPool)
+family PrefetchVerdict := pfAdmitted | pfShedFull | pfDupInFlight
+family PrefetchOut := prefetchOutOf (pfoPoolOf : PrefetchPool) (pfoVerdictOf : PrefetchVerdict)
+def prefetchHas : Digest -> PrefetchPool -> Flag :=
+  fun (d : Digest) (xs : PrefetchPool) => elim (fun (u : PrefetchPool) => Flag) flagNo
+    (fun (h : Digest) (rest : PrefetchPool) (ih : Flag) => flagIf (digestSame d h) flagYes ih) xs
+def prefetchLen : PrefetchPool -> Nat :=
+  fun (xs : PrefetchPool) => elim (fun (u : PrefetchPool) => Nat) 0
+    (fun (h : Digest) (rest : PrefetchPool) (ih : Nat) => natAddSat ih 1) xs
+def prefetchRelease : Digest -> PrefetchPool -> PrefetchPool :=
+  fun (d : Digest) (xs : PrefetchPool) => elim (fun (u : PrefetchPool) => PrefetchPool) pfNil
+    (fun (h : Digest) (rest : PrefetchPool) (ih : PrefetchPool) => flagIf (digestSame d h) ih (pfCons h ih)) xs
+def prefetchAdmittedFlag : PrefetchVerdict -> Flag :=
+  fun (v : PrefetchVerdict) => elim (fun (x : PrefetchVerdict) => Flag) flagYes flagNo flagNo v
+def prefetchAdmit : Nat -> Digest -> PrefetchPool -> PrefetchOut :=
+  fun (cap : Nat) (d : Digest) (xs : PrefetchPool) =>
+    flagIf (natLe cap (prefetchLen xs))
+      (prefetchOutOf xs pfShedFull)
+      (flagIf (prefetchHas d xs)
+        (prefetchOutOf xs pfDupInFlight)
+        (prefetchOutOf (pfCons d xs) pfAdmitted))
+
+-- D1 (codecs, Q-S10-3 (a)): decode ledger over S8 FrameHead (line 2653) and
+-- encode cap. Does not change S8 FrameHead or AmpLedger.
+-- Row 28 decode_message (crates/network-libp2p/src/codec.rs:32-101):
+--   1. Check 1 (:52): frameRawFlag limit h (uncompressed_len <= max_message_size).
+--   2. Check 2 (:63): frameBodyFlag h (compressed_len <= max_compress_len).
+--   3. Body read (:76-81): natLe (frameBodyOf h) sent.
+--   4. Decompress cap (:91): take(uncompressed_len) -> decodeCapped.
+--   5. Check 3 (:95): decodeLenFlag h produced (decode_buffer.len() == uncompressed_len).
+-- Flag: frameHeadBytes * work <= limit * bytes (natMulSat), with join over frames.
+family DecodeLedger := decodeLedgerOf (decWorkOf : Nat) (decBytesOf : Nat)
+def decodeLedgerNone : DecodeLedger := decodeLedgerOf 0 0
+def decodeLedgerAdd : DecodeLedger -> Nat -> Nat -> DecodeLedger :=
+  fun (l : DecodeLedger) (w : Nat) (n : Nat) =>
+    decodeLedgerOf (natAddSat (decWorkOf l) w) (natAddSat (decBytesOf l) n)
+def decodeJoin : DecodeLedger -> DecodeLedger -> DecodeLedger :=
+  fun (l : DecodeLedger) (m : DecodeLedger) =>
+    decodeLedgerOf (natAddSat (decWorkOf l) (decWorkOf m)) (natAddSat (decBytesOf l) (decBytesOf m))
+def decodeScaled : Nat -> Nat := fun (w : Nat) => natMulSat frameHeadBytes w
+def decodeBound : Nat -> Nat -> Nat := fun (limit : Nat) (n : Nat) => natMulSat limit n
+def decodeFlag : Nat -> DecodeLedger -> Flag :=
+  fun (limit : Nat) (l : DecodeLedger) => natLe (decodeScaled (decWorkOf l)) (decodeBound limit (decBytesOf l))
+def decodeStepFlag : Nat -> Nat -> Nat -> Flag :=
+  fun (limit : Nat) (w : Nat) (n : Nat) => natLe (decodeScaled w) (decodeBound limit n)
+def decodeCapped : FrameHead -> Nat -> Nat :=
+  fun (h : FrameHead) (produced : Nat) => natMin produced (frameRawOf h)
+def decodeLenFlag : FrameHead -> Nat -> Flag :=
+  fun (h : FrameHead) (produced : Nat) => natEq (decodeCapped h produced) (frameRawOf h)
+family DecodeVerdict := decOk | decTooLarge | decBadBodyCap | decShortBody | decLenMismatch
+def decodeVerdict : Nat -> FrameHead -> Nat -> Nat -> DecodeVerdict :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (produced : Nat) =>
+    flagIf (frameRawFlag limit h)
+      (flagIf (frameBodyFlag h)
+        (flagIf (natLe (frameBodyOf h) sent)
+          (flagIf (decodeLenFlag h produced) decOk decLenMismatch)
+          decShortBody)
+        decBadBodyCap)
+      decTooLarge
+def decodeWork : Nat -> FrameHead -> Nat -> Nat -> Nat :=
+  fun (limit : Nat) (h : FrameHead) (sent : Nat) (produced : Nat) =>
+    flagIf (frameRawFlag limit h)
+      (flagIf (frameBodyFlag h)
+        (flagIf (natLe (frameBodyOf h) sent) (decodeCapped h produced) 0)
+        0)
+      0
+def decodeFrameStep : Nat -> DecodeLedger -> FrameHead -> Nat -> Nat -> DecodeLedger :=
+  fun (limit : Nat) (l : DecodeLedger) (h : FrameHead) (sent : Nat) (produced : Nat) =>
+    decodeLedgerAdd l (decodeWork limit h sent produced) (frameReadBytes limit h sent)
+-- Row 44 encode_message (crates/network-libp2p/src/codec.rs:113-155):
+-- size cap check at :135 (encode_buffer.len() <= max_message_size).
+family EncodeVerdict := encOk | encTooLarge
+def encodeCapFlag : Nat -> Nat -> Flag := fun (limit : Nat) (rawLen : Nat) => natLe rawLen limit
+def encodeVerdict : Nat -> Nat -> EncodeVerdict :=
+  fun (limit : Nat) (rawLen : Nat) => flagIf (encodeCapFlag limit rawLen) encOk encTooLarge
+def encodeSentRaw : Nat -> Nat -> Nat :=
+  fun (limit : Nat) (rawLen : Nat) => flagIf (encodeCapFlag limit rawLen) rawLen 0
+
+-- A2 (gossip verdicts and lead bound, Q-S10-4 (a); rows 33, 34 and 45):
+-- None of the three gossip verdicts reads the deliverer PeerId.
+-- Row 34 verify_gossip (crates/network-libp2p/src/consensus.rs:2741-2766;
+-- caller process_gossip_event at :2001-2005; MAX_GOSSIP_MESSAGE_SIZE = 12000
+-- at crates/config/src/network.rs:562). Reuses S7 gossipAuthorized (line 1193).
+family GossipAcceptance := gossipAccept | gossipRejectTooLarge | gossipRejectUnauthorized
+def verifyGossip : Nat -> Nat -> GossipSource -> TopicAuth -> GossipAcceptance :=
+  fun (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth) =>
+    flagIf (natLe dataLen maxSize)
+      (flagIf (gossipAuthorized src auth) gossipAccept gossipRejectUnauthorized)
+      gossipRejectTooLarge
+def gossipDeliverVerify : PeerId -> Nat -> Nat -> GossipSource -> TopicAuth -> GossipAcceptance :=
+  fun (deliverer : PeerId) (maxSize : Nat) (dataLen : Nat) (src : GossipSource) (auth : TopicAuth) =>
+    verifyGossip maxSize dataLen src auth
+-- Row 45 primary RequestHandler::process_gossip
+-- (crates/consensus/primary/src/network/handler.rs:340-634; wrapper
+-- PrimaryNetwork::process_gossip at primary/network/mod.rs:3308-3340).
+family PrimaryGossipMsg :=
+    pgCert (pgcTopicOk : Flag) (pgcValidReceived : Flag) (pgcHasCommittee : Flag) (pgcCertSigOk : Flag)
+  | pgConsensus (pgkTopicOk : Flag) (pgkFresh : Flag) (pgkHasCommittee : Flag) (pgkInCommittee : Flag)
+      (pgkPastCert : Flag) (pgkDupSigner : Flag) (pgkSigOk : Flag)
+  | pgEpochVote (pgeTopicOk : Flag) (pgeHasRecord : Flag) (pgeDigestOk : Flag) (pgeInCommittee : Flag)
+      (pgeSeen : Flag) (pgeSigOk : Flag)
+family PrimaryGossipVerdict :=
+    pgAccept | pgIgnore | pgDecodeErr | pgInvalidTopic | pgInvalidCert
+  | pgNotInCommittee | pgBadSig | pgInvalidEpochVote
+def primaryGossipVerdict : Flag -> PrimaryGossipMsg -> PrimaryGossipVerdict :=
+  fun (decodeOk : Flag) (msg : PrimaryGossipMsg) =>
+    flagIf decodeOk
+      (elim (fun (m : PrimaryGossipMsg) => PrimaryGossipVerdict)
+        (fun (topicOk : Flag) (validRec : Flag) (hasComm : Flag) (sigOk : Flag) =>
+          flagIf topicOk
+            (flagIf validRec (flagIf hasComm (flagIf sigOk pgAccept pgIgnore) pgIgnore) pgInvalidCert)
+            pgInvalidTopic)
+        (fun (topicOk : Flag) (fresh : Flag) (hasComm : Flag) (inComm : Flag) (pastCert : Flag) (dupSig : Flag) (sigOk : Flag) =>
+          flagIf topicOk
+            (flagIf fresh
+              (flagIf hasComm
+                (flagIf inComm
+                  (flagIf pastCert pgIgnore (flagIf dupSig pgIgnore (flagIf sigOk pgAccept pgBadSig)))
+                  pgNotInCommittee)
+                pgIgnore)
+              pgIgnore)
+            pgInvalidTopic)
+        (fun (topicOk : Flag) (hasRec : Flag) (digestOk : Flag) (inComm : Flag) (seen : Flag) (sigOk : Flag) =>
+          flagIf topicOk
+            (flagIf hasRec
+              (flagIf digestOk
+                (flagIf inComm
+                  (flagIf seen pgIgnore (flagIf sigOk pgAccept pgBadSig))
+                  pgNotInCommittee)
+                pgInvalidEpochVote)
+              pgIgnore)
+            pgInvalidTopic)
+        msg)
+      pgDecodeErr
+def primaryGossipDeliver : PeerId -> Flag -> PrimaryGossipMsg -> PrimaryGossipVerdict :=
+  fun (relayer : PeerId) (decodeOk : Flag) (msg : PrimaryGossipMsg) =>
+    primaryGossipVerdict decodeOk msg
+-- Row 33 worker RequestHandler::process_gossip
+-- (crates/consensus/worker/src/network/handler.rs:218-290; wrapper
+-- WorkerNetwork::process_gossip at worker/network/mod.rs:1280-1309).
+family WorkerGossipVerdict := wgPrefetch | wgIgnore | wgDecodeErr | wgInvalidTopic | wgEpochMismatch
+def workerGossipVerdict : Flag -> Flag -> Flag -> Flag -> Flag -> WorkerGossipVerdict :=
+  fun (decodeOk : Flag) (topicOk : Flag) (epochOk : Flag) (inCache : Flag) (admitted : Flag) =>
+    flagIf decodeOk
+      (flagIf topicOk
+        (flagIf epochOk
+          (flagIf inCache wgIgnore (flagIf admitted wgPrefetch wgIgnore))
+          wgEpochMismatch)
+        wgInvalidTopic)
+      wgDecodeErr
+def workerGossipDeliver : PeerId -> Flag -> Flag -> Flag -> Flag -> Flag -> WorkerGossipVerdict :=
+  fun (relayer : PeerId) (decodeOk : Flag) (topicOk : Flag) (epochOk : Flag) (inCache : Flag) (admitted : Flag) =>
+    workerGossipVerdict decodeOk topicOk epochOk inCache admitted
+-- A2 lead bound over delivery premise g (Q-S10-4 (a)):
+-- 2 TN check steps on the gossip path: verify_gossip (row 34) and
+-- process_gossip (row 33 worker or row 45 primary). Reuses S8 D3 GapSteps
+-- (line 2880), gapCount, gapSum and stepWindowOf p.
+def gossipCheckSteps : Nat := 2
+def gossipLead : Nat -> Nat -> Nat := fun (g : Nat) (h : Nat) => natAddSat g h
+def gossipHandlerBound : Params -> Nat := fun (p : Params) => natMulSat (stepWindowOf p) gossipCheckSteps
+def gossipLeadBound : Params -> Nat -> Nat := fun (p : Params) (g : Nat) => natAddSat g (gossipHandlerBound p)
+def gossipPathLead : Nat -> (Nat -> Nat) -> GapSteps -> Nat :=
+  fun (deliv : Nat) (stepGap : Nat -> Nat) (ss : GapSteps) => natAddSat deliv (gapSum stepGap ss)
+
+-- Named premises of the S10 laws (U4, the def-level premise form, Q-S10-6 (a)).
+def CapPositive : (cap : Nat) -> Type 0 := fun (cap : Nat) => Path Flag (natLe 1 cap) flagYes
+def CmdWithinCap : (l : NetLimits) -> (q : CmdQueue) -> Type 0 :=
+  fun (l : NetLimits) (q : CmdQueue) => Path Flag (natLe (cmdQueueLen q) (nlCommandChannelCapOf l)) flagYes
+def EpochVotesWithinCap : (cap : Nat) -> (xs : EpochVotes) -> Type 0 :=
+  fun (cap : Nat) (xs : EpochVotes) => Path Flag (natLe (epochVotesLen xs) cap) flagYes
+def CertTalliesWithinCap : (cap : Nat) -> (xs : CertTallies) -> Type 0 :=
+  fun (cap : Nat) (xs : CertTallies) => Path Flag (natLe (certTalliesLen xs) cap) flagYes
+def RejectedWithinCap : (cap : Nat) -> (xs : RejectedBatches) -> Type 0 :=
+  fun (cap : Nat) (xs : RejectedBatches) => Path Flag (natLe (rejectedLen xs) cap) flagYes
+def PrefetchWithinCap : (cap : Nat) -> (xs : PrefetchPool) -> Type 0 :=
+  fun (cap : Nat) (xs : PrefetchPool) => Path Flag (natLe (prefetchLen xs) cap) flagYes
+def DecodeWithinBound : (limit : Nat) -> (l : DecodeLedger) -> Type 0 :=
+  fun (limit : Nat) (l : DecodeLedger) => Path Flag (decodeFlag limit l) flagYes
+def GossipDeliveryWithin : (g : Nat) -> (deliv : Nat) -> Type 0 :=
+  fun (g : Nat) (deliv : Nat) => Path Flag (natLe deliv g) flagYes
+def GossipPathWithin : (ss : GapSteps) -> Type 0 :=
+  fun (ss : GapSteps) => Path Flag (natLe (gapCount ss) gossipCheckSteps) flagYes

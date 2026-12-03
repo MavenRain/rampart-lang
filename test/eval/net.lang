@@ -1,0 +1,252 @@
+-- S10 U3 eval file (PLAN section 13 rows 44 to 54; Q-S10-1 (a), Q-S10-3 (a),
+-- Q-S10-4 (a), Q-S10-7 (a)): the bounded queues and caches of the primary
+-- and worker network handlers (O1), the codec decode ledger and encode cap
+-- (D1), and the gossip verdicts and lead bound (A2), at small caps (2 to 8).
+-- An eval file sees DOM only. Each cite is telcoin-network at 6167184c0:
+-- crates/network-libp2p/src/consensus.rs:989 and :2741-2766,
+-- crates/network-libp2p/src/codec.rs:32-155,
+-- crates/consensus/primary/src/network/handler.rs:322-634 and
+-- crates/consensus/worker/src/network/handler.rs:57-290.
+-- A flag argument is 1 for flagYes and 0 for flagNo.
+def netEvalFlag : Nat -> Flag := fun (n : Nat) => natLe 1 n
+-- n = the committee size, w = the step window. The other fields are the
+-- fields of the S9 eval params (test/eval/record.lang).
+def netEvalParamsAt : Nat -> Nat -> Params :=
+  fun (n : Nat) (w : Nat) =>
+    paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 n 1 w
+
+-- The S10 constants (rows 47 to 52), natMax and the NetLimits defaults
+-- (Q-S10-7 (a): 1048576 RPC bytes and the command channel cap 100).
+def netEvalConsensusCerts : Nat := maxConsensusCerts
+def netEvalEpochVotes : Nat := maxEpochVotes
+def netEvalTalliesPerSigner : Nat := maxTalliesPerSignerPerNumber
+def netEvalRejectedCap : Nat := rejectedBatchDigestsCapacity
+def netEvalPrefetchCap : Nat := maxConcurrentGossipPrefetches
+def netEvalReadChunk : Nat := gossipReadChunk
+def netEvalMax : Nat -> Nat -> Nat := fun (a : Nat) (b : Nat) => natMax a b
+def netEvalDefaultLimits : NetLimits := netLimitsOf 1048576 100
+def netEvalDefaultRpc : Nat := nlMaxRpcMessageSizeOf netEvalDefaultLimits
+def netEvalDefaultCmd : Nat := nlCommandChannelCapOf netEvalDefaultLimits
+
+-- O1 carrier 1, the command channel (consensus.rs:989). The queue holds 10
+-- then 20, and the send puts 30 at the cap cap.
+-- 0 = cmdQueued, 1 = cmdFull.
+def netEvalCmdVNat : CmdSendVerdict -> Nat :=
+  fun (v : CmdSendVerdict) => elim (fun (x : CmdSendVerdict) => Nat) 0 1 v
+def netEvalCmdQueue : CmdQueue := cqCons 10 (cqCons 20 cqNil)
+def netEvalCmdSend : Nat -> CmdSendOut := fun (cap : Nat) => cmdQueueSend (netLimitsOf 64 cap) 30 netEvalCmdQueue
+def netEvalCmdSendV : Nat -> Nat := fun (cap : Nat) => netEvalCmdVNat (csoVerdictOf (netEvalCmdSend cap))
+def netEvalCmdSendLen : Nat -> Nat := fun (cap : Nat) => cmdQueueLen (csoQueueOf (netEvalCmdSend cap))
+def netEvalCmdDefaultV : Nat := netEvalCmdVNat (csoVerdictOf (cmdQueueSend netEvalDefaultLimits 30 netEvalCmdQueue))
+-- FIFO: the pop removes the head. Two pops after the send leave 30.
+def netEvalCmdHead : Option Nat := cmdQueueHead netEvalCmdQueue
+def netEvalCmdPopHead : Option Nat := cmdQueueHead (cmdQueuePop netEvalCmdQueue)
+def netEvalCmdLast : Nat -> Option Nat :=
+  fun (cap : Nat) => cmdQueueHead (cmdQueuePop (cmdQueuePop (csoQueueOf (netEvalCmdSend cap))))
+def netEvalCmdRefill : Nat -> Nat :=
+  fun (cap : Nat) => netEvalCmdVNat (csoVerdictOf (cmdQueueSend (netLimitsOf 64 cap) 30 (cmdQueuePop netEvalCmdQueue)))
+def netEvalCmdPopNil : Nat := cmdQueueLen (cmdQueuePop cqNil)
+
+-- O1 carrier 2, the epoch votes cache (primary handler.rs:322-333). The key
+-- a is (BLS key a, epoch 1). The steps record a = 1, a = 2, a = 1 again (a
+-- refresh to the next seq), then a = 3 at the cap cap.
+def netEvalEvKey : Nat -> EpochVoteKey := fun (a : Nat) => epochVoteKeyOf (blsKeyOf a) 1
+def netEvalEv1 : Nat -> EpochVotes := fun (cap : Nat) => epochVotesRecord cap (netEvalEvKey 1) evNil
+def netEvalEv2 : Nat -> EpochVotes := fun (cap : Nat) => epochVotesRecord cap (netEvalEvKey 2) (netEvalEv1 cap)
+def netEvalEv3 : Nat -> EpochVotes := fun (cap : Nat) => epochVotesRecord cap (netEvalEvKey 1) (netEvalEv2 cap)
+def netEvalEv4 : Nat -> EpochVotes := fun (cap : Nat) => epochVotesRecord cap (netEvalEvKey 3) (netEvalEv3 cap)
+def netEvalEv2Seq : Nat -> Option Nat := fun (a : Nat) => epochVotesGetSeq (netEvalEvKey a) (netEvalEv2 2)
+def netEvalEv3Seq : Nat -> Option Nat := fun (a : Nat) => epochVotesGetSeq (netEvalEvKey a) (netEvalEv3 2)
+def netEvalEv3Len : Nat -> Nat := fun (cap : Nat) => epochVotesLen (netEvalEv3 cap)
+def netEvalEv4Seq : Nat -> Nat -> Option Nat :=
+  fun (cap : Nat) (a : Nat) => epochVotesGetSeq (netEvalEvKey a) (netEvalEv4 cap)
+def netEvalEv4Len : Nat -> Nat := fun (cap : Nat) => epochVotesLen (netEvalEv4 cap)
+def netEvalEv4Seen : Nat -> Nat -> Flag := fun (cap : Nat) (a : Nat) => epochVoteSeen (netEvalEvKey a) (netEvalEv4 cap)
+-- The epoch is part of the key: (BLS key 1, epoch e).
+def netEvalEvEpoch : Nat -> Flag := fun (e : Nat) => epochVoteSeen (epochVoteKeyOf (blsKeyOf 1) e) (netEvalEv2 2)
+-- The min-seq eviction removes exactly one entry.
+def netEvalEvMinSeq : Nat -> Nat := fun (cap : Nat) => epochVotesMinSeq (netEvalEv4 cap)
+def netEvalEvEvictLen : Nat -> Nat := fun (cap : Nat) => epochVotesLen (epochVotesEvictMin (netEvalEv4 cap))
+def netEvalEvEvictNil : Nat := epochVotesLen (epochVotesEvictMin evNil)
+
+-- O1 carrier 3, the consensus certificate tally (primary handler.rs:445-550).
+-- cap, eq and q are the tally cap, the per signer and number cap and the
+-- quorum. The steps at the number 10: (digest 1, signer 1), (1, 1) again,
+-- (2, 1), (3, 1), (3, 2), then (2, 2).
+-- 0 = ctRecorded, 1 = ctQuorumCleared, 2 = ctDupSigner, 3 = ctEquivocationDrop.
+def netEvalCtVNat : CertTallyVerdict -> Nat :=
+  fun (v : CertTallyVerdict) => elim (fun (x : CertTallyVerdict) => Nat) 0 1 2 3 v
+def netEvalCtCap : Nat -> Nat := fun (n : Nat) => certTallyCap (netEvalParamsAt n 1)
+def netEvalCtQuorum : Nat -> Nat := fun (n : Nat) => certQuorum (netEvalParamsAt n 1)
+def netEvalCtStepV : Nat -> Nat :=
+  fun (n : Nat) => netEvalCtVNat (ctoVerdictOf (certTallyStep (netEvalParamsAt n 1) (digestOf 1) 10 (blsKeyOf 1) ctNil))
+def netEvalCt1 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 1) 10 (blsKeyOf 1) ctNil
+def netEvalCt2 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 1) 10 (blsKeyOf 1) (ctoTalliesOf (netEvalCt1 cap eq q))
+def netEvalCt3 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 2) 10 (blsKeyOf 1) (ctoTalliesOf (netEvalCt2 cap eq q))
+def netEvalCt4 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 3) 10 (blsKeyOf 1) (ctoTalliesOf (netEvalCt3 cap eq q))
+def netEvalCt5 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 3) 10 (blsKeyOf 2) (ctoTalliesOf (netEvalCt4 cap eq q))
+def netEvalCt6 : Nat -> Nat -> Nat -> CertTallyOut :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) => certTallyStepAt cap eq q (digestOf 2) 10 (blsKeyOf 2) (ctoTalliesOf (netEvalCt5 cap eq q))
+def netEvalCt1V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt1 cap eq q))
+def netEvalCt2V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt2 cap eq q))
+def netEvalCt3V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt3 cap eq q))
+def netEvalCt4V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt4 cap eq q))
+def netEvalCt5V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt5 cap eq q))
+def netEvalCt6V : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => netEvalCtVNat (ctoVerdictOf (netEvalCt6 cap eq q))
+def netEvalCt5Len : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => certTalliesLen (ctoTalliesOf (netEvalCt5 cap eq q))
+def netEvalCt6Len : Nat -> Nat -> Nat -> Nat := fun (cap : Nat) (eq : Nat) (q : Nat) => certTalliesLen (ctoTalliesOf (netEvalCt6 cap eq q))
+def netEvalCt5Has : Nat -> Nat -> Nat -> Nat -> Flag :=
+  fun (cap : Nat) (eq : Nat) (q : Nat) (d : Nat) => certTalliesHas (digestOf d) (ctoTalliesOf (netEvalCt5 cap eq q))
+-- The equivocation gate counts one number: signer 1 at the number 11 passes.
+def netEvalCtOtherNum : Nat :=
+  netEvalCtVNat (ctoVerdictOf (certTallyStepAt 2 2 2 (digestOf 3) 11 (blsKeyOf 1) (ctoTalliesOf (netEvalCt3 2 2 2))))
+
+-- O1 carrier 4, the rejected batch cache (worker handler.rs:57-58, :73-88,
+-- :204-209). The head is the least recently used digest. The steps record
+-- body faults on digest 1, digest 2, digest 1 again (an LRU refresh), then
+-- digest 3 at the cap cap.
+def netEvalRb1 : Nat -> RejectedBatches := fun (cap : Nat) => rejectedRecordFailure cap (digestOf 1) faultBody rbNil
+def netEvalRb2 : Nat -> RejectedBatches := fun (cap : Nat) => rejectedRecordFailure cap (digestOf 2) faultBody (netEvalRb1 cap)
+def netEvalRb3 : Nat -> RejectedBatches := fun (cap : Nat) => rejectedRecordFailure cap (digestOf 1) faultBody (netEvalRb2 cap)
+def netEvalRb4 : Nat -> RejectedBatches := fun (cap : Nat) => rejectedRecordFailure cap (digestOf 3) faultBody (netEvalRb3 cap)
+def netEvalRb1Len : Nat -> Nat := fun (cap : Nat) => rejectedLen (netEvalRb1 cap)
+def netEvalRb3Len : Nat -> Nat := fun (cap : Nat) => rejectedLen (netEvalRb3 cap)
+def netEvalRb4Len : Nat -> Nat := fun (cap : Nat) => rejectedLen (netEvalRb4 cap)
+def netEvalRb4Has : Nat -> Nat -> Flag := fun (cap : Nat) (d : Nat) => rejectedHas (digestOf d) (netEvalRb4 cap)
+-- With no refresh, digest 3 evicts digest 1.
+def netEvalRbNoRefreshHas : Nat -> Nat -> Flag :=
+  fun (cap : Nat) (d : Nat) => rejectedHas (digestOf d) (rejectedRecordFailure cap (digestOf 3) faultBody (netEvalRb2 cap))
+-- Only a body fault goes in the cache (is_body_fault).
+def netEvalRbInvalidLen : Nat := rejectedLen (rejectedRecordFailure 2 (digestOf 5) faultInvalidDigest (netEvalRb2 2))
+def netEvalRbCanonicalHas : Flag := rejectedHas (digestOf 5) (rejectedRecordFailure 3 (digestOf 5) faultCanonicalChain (netEvalRb2 3))
+def netEvalRbBodyHas : Flag := rejectedHas (digestOf 5) (rejectedRecordFailure 3 (digestOf 5) faultBody (netEvalRb2 3))
+
+-- O1 carrier 5, the gossip prefetch pool (worker handler.rs:106-134). The
+-- steps admit digest 1, 1 again, 2, 3 and 1 at the cap cap, release digest
+-- 1, then admit digest 3.
+-- 0 = pfAdmitted, 1 = pfShedFull, 2 = pfDupInFlight.
+def netEvalPfVNat : PrefetchVerdict -> Nat :=
+  fun (v : PrefetchVerdict) => elim (fun (x : PrefetchVerdict) => Nat) 0 1 2 v
+def netEvalPf1 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 1) pfNil
+def netEvalPf2 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 1) (pfoPoolOf (netEvalPf1 cap))
+def netEvalPf3 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 2) (pfoPoolOf (netEvalPf2 cap))
+def netEvalPf4 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 3) (pfoPoolOf (netEvalPf3 cap))
+def netEvalPf5 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 1) (pfoPoolOf (netEvalPf4 cap))
+def netEvalPfRel : Nat -> PrefetchPool := fun (cap : Nat) => prefetchRelease (digestOf 1) (pfoPoolOf (netEvalPf5 cap))
+def netEvalPf6 : Nat -> PrefetchOut := fun (cap : Nat) => prefetchAdmit cap (digestOf 3) (netEvalPfRel cap)
+def netEvalPf1V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf1 cap))
+def netEvalPf2V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf2 cap))
+def netEvalPf3V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf3 cap))
+def netEvalPf4V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf4 cap))
+def netEvalPf5V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf5 cap))
+def netEvalPf6V : Nat -> Nat := fun (cap : Nat) => netEvalPfVNat (pfoVerdictOf (netEvalPf6 cap))
+def netEvalPf6Len : Nat -> Nat := fun (cap : Nat) => prefetchLen (pfoPoolOf (netEvalPf6 cap))
+def netEvalPfReleaseLen : Nat -> Nat := fun (cap : Nat) => prefetchLen (netEvalPfRel cap)
+def netEvalPfReleaseAbsent : Nat := prefetchLen (prefetchRelease (digestOf 9) (pfoPoolOf (netEvalPf3 2)))
+
+-- D1, the decode checks (codec.rs:32-101) on one frame: the limit, the
+-- raw length, the body length, the bytes sent and the bytes the decoder
+-- makes. The work is capped at the raw length (the snappy take cap, :91).
+-- 0 = decOk, 1 = decTooLarge, 2 = decBadBodyCap, 3 = decShortBody, 4 = decLenMismatch.
+def netEvalDecVNat : DecodeVerdict -> Nat :=
+  fun (v : DecodeVerdict) => elim (fun (x : DecodeVerdict) => Nat) 0 1 2 3 4 v
+def netEvalBodyCap : Nat -> Nat := fun (n : Nat) => frameBodyCap n
+def netEvalDecV : Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) (made : Nat) =>
+    netEvalDecVNat (decodeVerdict limit (frameHeadOf raw body) sent made)
+def netEvalDecW : Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) (made : Nat) =>
+    decodeWork limit (frameHeadOf raw body) sent made
+def netEvalDecRead : Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) => frameReadBytes limit (frameHeadOf raw body) sent
+def netEvalDecFlag : Nat -> Nat -> Nat -> Nat -> Nat -> Flag :=
+  fun (limit : Nat) (raw : Nat) (body : Nat) (sent : Nat) (made : Nat) =>
+    decodeFlag limit (decodeFrameStep limit decodeLedgerNone (frameHeadOf raw body) sent made)
+-- The join of two frames at the limit 64: a full frame and a snappy bomb.
+def netEvalDecJoined : DecodeLedger :=
+  decodeJoin (decodeFrameStep 64 decodeLedgerNone (frameHeadOf 64 40) 40 64)
+    (decodeFrameStep 64 decodeLedgerNone (frameHeadOf 64 10) 10 9999)
+def netEvalDecJoinWork : Nat := decWorkOf netEvalDecJoined
+def netEvalDecJoinBytes : Nat := decBytesOf netEvalDecJoined
+def netEvalDecJoinFlag : Flag := decodeFlag 64 netEvalDecJoined
+def netEvalDecAddWork : Nat := decWorkOf (decodeLedgerAdd (decodeLedgerOf 5 7) 3 4)
+def netEvalDecAddBytes : Nat := decBytesOf (decodeLedgerAdd (decodeLedgerOf 5 7) 3 4)
+-- D1, the encode cap (codec.rs:135). The RPC form uses the default limit.
+-- 0 = encOk, 1 = encTooLarge.
+def netEvalEncVNat : EncodeVerdict -> Nat :=
+  fun (v : EncodeVerdict) => elim (fun (x : EncodeVerdict) => Nat) 0 1 v
+def netEvalEncV : Nat -> Nat -> Nat := fun (limit : Nat) (raw : Nat) => netEvalEncVNat (encodeVerdict limit raw)
+def netEvalEncS : Nat -> Nat -> Nat := fun (limit : Nat) (raw : Nat) => encodeSentRaw limit raw
+def netEvalRpcEncV : Nat -> Nat :=
+  fun (raw : Nat) => netEvalEncVNat (encodeVerdict (nlMaxRpcMessageSizeOf netEvalDefaultLimits) raw)
+
+-- A2, verify_gossip (consensus.rs:2741-2766) at the size 12000 on a topic
+-- for BLS keys 1 and 2. The size check comes before the auth check.
+-- 0 = gossipAccept, 1 = gossipRejectTooLarge, 2 = gossipRejectUnauthorized.
+def netEvalGaNat : GossipAcceptance -> Nat :=
+  fun (v : GossipAcceptance) => elim (fun (x : GossipAcceptance) => Nat) 0 1 2 v
+def netEvalAuth : TopicAuth := topicRestricted (bkCons (blsKeyOf 1) (bkCons (blsKeyOf 2) bkNil))
+def netEvalGossip : Nat -> Nat -> Nat :=
+  fun (len : Nat) (signer : Nat) => netEvalGaNat (verifyGossip 12000 len (srcKey (blsKeyOf signer)) netEvalAuth)
+def netEvalGossipOpen : Nat -> Nat := fun (len : Nat) => netEvalGaNat (verifyGossip 12000 len srcUnresolved topicOpen)
+def netEvalGossipAbsent : Nat := netEvalGaNat (verifyGossip 12000 12000 (srcKey (blsKeyOf 1)) topicAbsent)
+-- The deliverer peer does not change the verdict (Q-S10-4 (a)).
+def netEvalGossipDeliver : Nat -> Nat -> Nat -> Nat :=
+  fun (peer : Nat) (len : Nat) (signer : Nat) =>
+    netEvalGaNat (gossipDeliverVerify (peerIdOf peer) 12000 len (srcKey (blsKeyOf signer)) netEvalAuth)
+
+-- A2, the primary process_gossip (primary handler.rs:340-634). The first
+-- argument is the decode flag; the others are the message flags in order.
+-- 0 = pgAccept, 1 = pgIgnore, 2 = pgDecodeErr, 3 = pgInvalidTopic,
+-- 4 = pgInvalidCert, 5 = pgNotInCommittee, 6 = pgBadSig, 7 = pgInvalidEpochVote.
+def netEvalPgNat : PrimaryGossipVerdict -> Nat :=
+  fun (v : PrimaryGossipVerdict) => elim (fun (x : PrimaryGossipVerdict) => Nat) 0 1 2 3 4 5 6 7 v
+def netEvalPgCert : Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (dec : Nat) (topic : Nat) (valid : Nat) (comm : Nat) (sig : Nat) =>
+    netEvalPgNat (primaryGossipVerdict (netEvalFlag dec)
+      (pgCert (netEvalFlag topic) (netEvalFlag valid) (netEvalFlag comm) (netEvalFlag sig)))
+def netEvalPgConsensus : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (dec : Nat) (topic : Nat) (fresh : Nat) (comm : Nat) (inComm : Nat) (past : Nat) (dup : Nat) (sig : Nat) =>
+    netEvalPgNat (primaryGossipVerdict (netEvalFlag dec)
+      (pgConsensus (netEvalFlag topic) (netEvalFlag fresh) (netEvalFlag comm) (netEvalFlag inComm)
+        (netEvalFlag past) (netEvalFlag dup) (netEvalFlag sig)))
+def netEvalPgVote : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> PrimaryGossipMsg :=
+  fun (topic : Nat) (hasRec : Nat) (dig : Nat) (inComm : Nat) (seen : Nat) (sig : Nat) =>
+    pgEpochVote (netEvalFlag topic) (netEvalFlag hasRec) (netEvalFlag dig) (netEvalFlag inComm) (netEvalFlag seen) (netEvalFlag sig)
+def netEvalPgEpochVote : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (dec : Nat) (topic : Nat) (hasRec : Nat) (dig : Nat) (inComm : Nat) (seen : Nat) (sig : Nat) =>
+    netEvalPgNat (primaryGossipVerdict (netEvalFlag dec) (netEvalPgVote topic hasRec dig inComm seen sig))
+def netEvalPgDeliver : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (peer : Nat) (dec : Nat) (topic : Nat) (hasRec : Nat) (dig : Nat) (inComm : Nat) (seen : Nat) (sig : Nat) =>
+    netEvalPgNat (primaryGossipDeliver (peerIdOf peer) (netEvalFlag dec) (netEvalPgVote topic hasRec dig inComm seen sig))
+
+-- A2, the worker process_gossip (worker handler.rs:218-290): the decode,
+-- topic, epoch, cache and prefetch admit flags.
+-- 0 = wgPrefetch, 1 = wgIgnore, 2 = wgDecodeErr, 3 = wgInvalidTopic, 4 = wgEpochMismatch.
+def netEvalWgNat : WorkerGossipVerdict -> Nat :=
+  fun (v : WorkerGossipVerdict) => elim (fun (x : WorkerGossipVerdict) => Nat) 0 1 2 3 4 v
+def netEvalWg : Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (dec : Nat) (topic : Nat) (epochOk : Nat) (cached : Nat) (admit : Nat) =>
+    netEvalWgNat (workerGossipVerdict (netEvalFlag dec) (netEvalFlag topic) (netEvalFlag epochOk) (netEvalFlag cached) (netEvalFlag admit))
+def netEvalWgDeliver : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat :=
+  fun (peer : Nat) (dec : Nat) (topic : Nat) (epochOk : Nat) (cached : Nat) (admit : Nat) =>
+    netEvalWgNat (workerGossipDeliver (peerIdOf peer) (netEvalFlag dec) (netEvalFlag topic) (netEvalFlag epochOk)
+      (netEvalFlag cached) (netEvalFlag admit))
+
+-- A2, the lead bound (Q-S10-4 (a)): the delivery bound g plus 2 check
+-- steps of the step window w. The path has two steps of the gap gap.
+def netEvalCheckSteps : Nat := gossipCheckSteps
+def netEvalLead : Nat -> Nat -> Nat := fun (g : Nat) (h : Nat) => gossipLead g h
+def netEvalHandlerBound : Nat -> Nat := fun (w : Nat) => gossipHandlerBound (netEvalParamsAt 4 w)
+def netEvalLeadBound : Nat -> Nat -> Nat := fun (w : Nat) (g : Nat) => gossipLeadBound (netEvalParamsAt 4 w) g
+def netEvalPath : GapSteps := gapCons 1 (gapCons 0 gapNil)
+def netEvalPathCount : Nat := gapCount netEvalPath
+def netEvalPathLead : Nat -> Nat -> Nat :=
+  fun (deliv : Nat) (gap : Nat) => gossipPathLead deliv (fun (i : Nat) => gap) netEvalPath
+def netEvalPathWithin : Nat -> Nat -> Nat -> Flag :=
+  fun (w : Nat) (deliv : Nat) (gap : Nat) => natLe (netEvalPathLead deliv gap) (netEvalLeadBound w deliv)
