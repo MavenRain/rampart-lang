@@ -92,7 +92,11 @@ typedef enum {
   VIS_INTERNAL,
   /* A cons-list name (rule R1): the kit and
      the trusted scope use it (the host ABI); a guest use gives REFUSE_CELL. */
-  VIS_CELL
+  VIS_CELL,
+  /* S11b (Q-S11b-4 (a)): a law base rule. Resolves in the trusted prelude
+     and in kit mode only; a guest use gives REFUSE_KIT, and law_uses marks
+     any def naming one as law_only. */
+  VIS_LAW
 } Vis;
 
 typedef enum {
@@ -144,6 +148,7 @@ typedef enum {
   RULE_GLUE,
   RULE_GLUE_ELEM,
   RULE_UNGLUE,
+  RULE_BASE_RULE,
 } Rule;
 
 typedef struct {
@@ -227,6 +232,16 @@ static const Builtin BUILTINS[] = {
   {"wideLe", 2, RULE_WIDE2, OP_WIDE_LE, OP_FLAG, 0, VIS_INTERNAL},
   {"wideNarrow", 1, RULE_WIDE_NARROW, OP_WIDE_NARROW, OP_OPTION, 0, VIS_INTERNAL},
   {"len", 2, RULE_LEN, OP_FM_LEN, OP_NAT, 0, VIS_GUEST},
+  {"natLeRefl", 1, RULE_BASE_RULE, OP_NAT_LE_REFL, OP_FLAG, 0, VIS_LAW},
+  {"natLeZero", 1, RULE_BASE_RULE, OP_NAT_LE_ZERO, OP_FLAG, 0, VIS_LAW},
+  {"natLeTrans", 5, RULE_BASE_RULE, OP_NAT_LE_TRANS, OP_FLAG, 0, VIS_LAW},
+  {"natLeTotal", 3, RULE_BASE_RULE, OP_NAT_LE_TOTAL, OP_FLAG, 0, VIS_LAW},
+  {"natAddLComm", 3, RULE_BASE_RULE, OP_NAT_ADD_LCOMM, OP_NAT, 0, VIS_LAW},
+  {"natAddSubMax", 2, RULE_BASE_RULE, OP_NAT_ADD_SUB_MAX, OP_NAT, 0, VIS_LAW},
+  {"natSubGalois", 3, RULE_BASE_RULE, OP_NAT_SUB_GALOIS, OP_FLAG, 0, VIS_LAW},
+  {"natDivTwo", 1, RULE_BASE_RULE, OP_NAT_DIV_TWO, OP_FLAG, 0, VIS_LAW},
+  {"natEqLe", 2, RULE_BASE_RULE, OP_NAT_EQ_LE, OP_FLAG, 0, VIS_LAW},
+  {"natEqPath", 3, RULE_BASE_RULE, OP_NAT_EQ_PATH, OP_NAT, 0, VIS_LAW},
 };
 
 #define BUILTIN_COUNT ((uint32_t)(sizeof BUILTINS / sizeof BUILTINS[0]))
@@ -866,17 +881,19 @@ static const Core *rule_option(Call *k) {
 }
 
 /* The type of case I of elim with the motive PV on a value of type ST:
-   (a : A) -> P (inl a), (b : B) -> P (inr b), or P unit. */
+   (a : A) -> P (inl a), (b : B) -> P (inr b), P unit, or P flagYes / P flagNo. */
 static const Value *elim_case(Checker *c, const Value *pv, const Value *st, uint32_t i) {
   const Value *x = val_var(c->m, c->level);
   if (val_is(st, OP_UNIT))
     return apply_value(c->m, pv, tyop(c, OP_UNIT_VAL, 0, NULL, NULL, NULL));
+  if (val_is(st, OP_FLAG))
+    return apply_value(c->m, pv, tyop(c, i == 0u ? OP_FLAG_YES : OP_FLAG_NO, 0, NULL, NULL, NULL));
   return here(c, core_bind(c, CORE_PI, i == 0u ? "a" : "b", quote_value(c->m, c->level, st->args[i]),
                            quote_value(c->m, c->level + 1u, apply_value(c->m, pv, tyop(c, i == 0u ? OP_INL : OP_INR, 1, x, NULL, NULL)))));
 }
 
 /* A printed motive has no binder annotation. Its domain can instead come
-   from the scrutinee at the Unit or Sum argument position. */
+   from the scrutinee at the Unit, Sum or Flag argument position. */
 static const Value *elim_domain(Checker *c, const Term *const *args, uint32_t argc) {
   const Value *dom = lam_domain(c, args[0]);
   uint32_t i;
@@ -889,7 +906,7 @@ static const Value *elim_domain(Checker *c, const Term *const *args, uint32_t ar
       return dom;
   }
   for (i = 2u; i < argc && i < 4u; i++) {
-    if (try_infer(c, args[i], &dom) != NULL && val_is(dom, i == 2u ? OP_UNIT : OP_SUM))
+    if (try_infer(c, args[i], &dom) != NULL && (i == 2u ? val_is(dom, OP_UNIT) : (val_is(dom, OP_SUM) || val_is(dom, OP_FLAG))))
       return dom;
   }
   return NULL;
@@ -985,9 +1002,9 @@ static const Core *rule_elim(Call *k) {
     return NULL;
   if (val_is(st, OP_FAMILY) && c->m->families[st->inst].block_count == 1u)
     return elim_on_family(k, cores[0], pt, st, d);
-  if (d != 0u || (!val_is(st, OP_SUM) && !val_is(st, OP_UNIT)))
-    return nul(FAIL(c, "TYPE_MISMATCH", "elim needs a motive on Sum A B, Unit or a domain family outside a block, found a motive of type %s", show(c, pt)));
-  want = val_is(st, OP_SUM) ? 2u : 1u;
+  if (d != 0u || (!val_is(st, OP_SUM) && !val_is(st, OP_UNIT) && !val_is(st, OP_FLAG)))
+    return nul(FAIL(c, "TYPE_MISMATCH", "elim needs a motive on Sum A B, Unit, Flag or a domain family outside a block, found a motive of type %s", show(c, pt)));
+  want = val_is(st, OP_UNIT) ? 1u : 2u;
   if (k->argc < want + 2u)
     return nul(FAIL(c, "TYPE_MISMATCH", "elim on %s needs a motive, %u cases and a scrutinee", show(c, st), want));
   s = check(c, k->args[want + 1u], st);
@@ -2346,6 +2363,101 @@ static const Core *kmap_access(Call *k, int set) {
   return core_op(c, k->b->op, 0, 0, args, set ? 4u : 3u);
 }
 
+static const Value *val_path(Checker *c, Op ty_op, const Core *e0, const Core *e1) {
+  const Core *t = op3(c, ty_op, 0, 0, NULL, NULL, NULL);
+  return e0 == NULL || e1 == NULL ? NULL : here(c, core_ends(c, CORE_PATHP, "_", NULL, t, e0, e1));
+}
+
+static const Core *core_sat_add(Checker *c, const Core *a, const Core *b) {
+  const Core *top = core_leaf(c, CORE_NAT, UINT64_MAX);
+  const Core *id = core_bind(c, CORE_LAM, "s", NULL, core_index(c, CORE_VAR, 0));
+  const Core *sum = op3(c, OP_NAT_ADD, 0, 2, a, b, NULL);
+  return op3(c, OP_OPTION_ELIM, 0, 3, top, id, sum);
+}
+
+static const Core *core_halve2(Checker *c, const Core *m) {
+  return op3(c, OP_NAT_DIV, 0, 2, m, core_leaf(c, CORE_NAT, 2u), NULL);
+}
+
+/* S11b (Q-S11-5 (a), Q-S11b-1 (a), Q-S11b-4 (a)): the 10 law-only Nat base
+   rules. Each checks its arguments and gives a Path Flag or Path Nat type
+   with no reduction (VAL_STUCK in eval.c). */
+static const Core *rule_base_rule(Call *k) {
+  Checker *c = k->c;
+  Op op = k->b->op;
+  const Value *nat = nat_type(c);
+  const Core *yes = op3(c, OP_FLAG_YES, 0, 0, NULL, NULL, NULL);
+  const Core *no = op3(c, OP_FLAG_NO, 0, 0, NULL, NULL, NULL);
+  const Core *zero = core_leaf(c, CORE_NAT, 0u);
+  const Core *one = core_leaf(c, CORE_NAT, 1u);
+  const Core *cores[5] = {NULL, NULL, NULL, NULL, NULL};
+  const Value *pt;
+  if (op == OP_NAT_LE_REFL) {
+    cores[0] = check(c, k->args[0], nat);
+    k->type = cores[0] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, cores[0], cores[0], NULL), yes);
+  } else if (op == OP_NAT_LE_ZERO) {
+    cores[0] = check(c, k->args[0], nat);
+    k->type = cores[0] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, zero, cores[0], NULL), yes);
+  } else if (op == OP_NAT_LE_TRANS) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    cores[2] = cores[1] == NULL ? NULL : check(c, k->args[2], nat);
+    pt = cores[2] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, cores[0], cores[1], NULL), yes);
+    cores[3] = pt == NULL ? NULL : check(c, k->args[3], pt);
+    pt = cores[3] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, cores[1], cores[2], NULL), yes);
+    cores[4] = pt == NULL ? NULL : check(c, k->args[4], pt);
+    k->type = cores[4] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, cores[0], cores[2], NULL), yes);
+  } else if (op == OP_NAT_LE_TOTAL) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    pt = cores[1] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, cores[1], cores[0], NULL), no);
+    cores[2] = pt == NULL ? NULL : check(c, k->args[2], pt);
+    k->type = cores[2] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, core_sat_add(c, cores[0], one), cores[1], NULL), yes);
+  } else if (op == OP_NAT_ADD_LCOMM) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    cores[2] = cores[1] == NULL ? NULL : check(c, k->args[2], nat);
+    k->type = cores[2] == NULL ? NULL : val_path(c, OP_NAT,
+      core_sat_add(c, cores[0], core_sat_add(c, cores[1], cores[2])),
+      core_sat_add(c, cores[1], core_sat_add(c, cores[0], cores[2])));
+  } else if (op == OP_NAT_ADD_SUB_MAX) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    k->type = cores[1] == NULL ? NULL : val_path(c, OP_NAT,
+      core_sat_add(c, cores[0], op3(c, OP_NAT_SUB, 0, 2, cores[1], cores[0], NULL)),
+      op3(c, OP_FLAG_IF, 0, 3, op3(c, OP_NAT_LE, 0, 2, cores[0], cores[1], NULL), cores[1], cores[0]));
+  } else if (op == OP_NAT_SUB_GALOIS) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    cores[2] = cores[1] == NULL ? NULL : check(c, k->args[2], nat);
+    k->type = cores[2] == NULL ? NULL : val_path(c, OP_FLAG,
+      op3(c, OP_NAT_LE, 0, 2, op3(c, OP_NAT_SUB, 0, 2, cores[0], cores[1], NULL), cores[2], NULL),
+      op3(c, OP_NAT_LE, 0, 2, cores[0], core_sat_add(c, cores[1], cores[2]), NULL));
+  } else if (op == OP_NAT_DIV_TWO) {
+    cores[0] = check(c, k->args[0], nat);
+    if (cores[0] != NULL) {
+      const Core *h = core_halve2(c, cores[0]);
+      k->type = val_path(c, OP_FLAG, op3(c, OP_NAT_LE, 0, 2, core_sat_add(c, h, h), cores[0], NULL), yes);
+    }
+  } else if (op == OP_NAT_EQ_LE) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    k->type = cores[1] == NULL ? NULL : val_path(c, OP_FLAG,
+      op3(c, OP_NAT_EQ, 0, 2, cores[0], cores[1], NULL),
+      op3(c, OP_FLAG_IF, 0, 3, op3(c, OP_NAT_LE, 0, 2, cores[0], cores[1], NULL),
+          op3(c, OP_NAT_LE, 0, 2, cores[1], cores[0], NULL), no));
+  } else if (op == OP_NAT_EQ_PATH) {
+    cores[0] = check(c, k->args[0], nat);
+    cores[1] = cores[0] == NULL ? NULL : check(c, k->args[1], nat);
+    pt = cores[1] == NULL ? NULL : val_path(c, OP_FLAG, op3(c, OP_NAT_EQ, 0, 2, cores[0], cores[1], NULL), yes);
+    cores[2] = pt == NULL ? NULL : check(c, k->args[2], pt);
+    k->type = cores[2] == NULL ? NULL : val_path(c, OP_NAT, cores[0], cores[1]);
+  } else {
+    return nul(FAIL(c, "INTERNAL", "unknown base rule"));
+  }
+  return k->type == NULL ? NULL : core_op(c, op, 0, 0, cores, k->b->arity);
+}
+
 static const Core *rule(Call *k) {
   switch (k->b->rule) {
   case RULE_TYPE0:
@@ -2447,6 +2559,8 @@ static const Core *rule(Call *k) {
     return kmap_access(k, 0);
   case RULE_KMAP_SET:
     return kmap_access(k, 1);
+  case RULE_BASE_RULE:
+    return rule_base_rule(k);
   }
   return NULL;
 }
@@ -2655,7 +2769,7 @@ static int kit_head(const Checker *c, const Head *h) {
   case HEAD_TERM:
     return 0;
   case HEAD_BUILTIN:
-    return h->builtin->vis == VIS_INTERNAL;
+    return h->builtin->vis == VIS_INTERNAL || h->builtin->vis == VIS_LAW;
   case HEAD_FAMILY:
     fam = h->index;
     break;
@@ -2835,7 +2949,7 @@ static const Core *apply_known(Checker *c, const Term *whole, const Head *h, con
     /* A bare motive can acquire its domain from the scrutinee after eta. */
     if (dom == NULL)
       return eta(c, whole, hint, type);
-    if (val_is(dom, OP_SUM))
+    if (val_is(dom, OP_SUM) || val_is(dom, OP_FLAG))
       arity = 4u;
     else if (val_is(dom, OP_FAMILY))
       arity = c->m->families[dom->inst].ctor_count + 2u;
@@ -4032,8 +4146,9 @@ static int law_uses(const Machine *m, uint32_t trunc, const Core *t) {
   }
   if (t->op == OP_FAMILY && t->inst == trunc)
     return 0;
-  /* OP_ELIM keeps the family + 1 in FIELD (0 for Sum and Unit). */
-  if ((t->op == OP_FOLD_FAMILY && m->families[t->inst].sealed) || (t->op == OP_ELIM && t->field != 0u && m->families[t->field - 1u].sealed) || (t->op == OP_PROJ && m->families[m->ctors[t->inst].family].sealed))
+  /* OP_ELIM keeps the family + 1 in FIELD (0 for Sum, Unit and Flag).
+     S11b (Q-S11b-4 (a)): the 10 Nat base rules are law-only. */
+  if ((t->op == OP_FOLD_FAMILY && m->families[t->inst].sealed) || (t->op == OP_ELIM && t->field != 0u && m->families[t->field - 1u].sealed) || (t->op == OP_PROJ && m->families[m->ctors[t->inst].family].sealed) || (t->op >= OP_NAT_LE_REFL && t->op <= OP_NAT_EQ_PATH))
     return 1;
   for (i = 0; i < t->argc; i++) {
     if (law_uses(m, trunc, t->args[i]))

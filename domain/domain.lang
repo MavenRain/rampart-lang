@@ -3624,3 +3624,1505 @@ def netOutPair : NetOut -> Prod NetState NetReply := fun (o : NetOut) => pair (o
 def netMealy : NetConfig -> Mealy NetState NetEvent NetReply :=
   fun (g : NetConfig) (s : NetState) (e : NetEvent) =>
     netOutPair (netStep g (first e) (first (second e)) (second (second e)) s)
+
+-- S11 (S11b U4, Q-S11-5 (a), Q-S11-6 (a), Q-S11-7 (a), Q-S11-8 (a),
+-- Q-S11b-1 (a) to Q-S11b-4 (a), UN-2 (a)): the proved premises.
+-- flagElim proves FlagElim with the kernel Flag eliminator. H0 (h0Absurd)
+-- to H13 (natEqSelf) are helper lemmas over the 10 base rules R1 to R10.
+-- A def that uses a base rule is law only (Q-S11b-4 (a)), so a guest
+-- program cannot name it.
+
+def flagElim : FlagElim :=
+  fun (P : Flag -> Type 0) (y : P flagYes) (n : P flagNo) (f : Flag) => elim P y n f
+
+def h0Absurd : (G : Type 0) -> Path Flag flagYes flagNo -> G :=
+  fun (G : Type 0) (e : Path Flag flagYes flagNo) =>
+    transp (fun (i : I) => elim (fun (g : Flag) => Type 0) Unit G (e @ i)) i0 unit
+
+def h1AntiSym : (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes -> Path Flag (natLe b a) flagYes -> Path Nat a b :=
+  fun (a : Nat) (b : Nat) (hab : Path Flag (natLe a b) flagYes) (hba : Path Flag (natLe b a) flagYes) =>
+    natEqPath a b
+      (trans Flag (natEq a b) (flagIf (natLe a b) (natLe b a) flagNo) flagYes
+        (natEqLe a b)
+        (trans Flag (flagIf (natLe a b) (natLe b a) flagNo) (natLe b a) flagYes
+          (cong (fun (c : Flag) => flagIf c (natLe b a) flagNo) hab)
+          hba))
+
+def h2SubZeroL : (a : Nat) -> Path Nat (natSub 0 a) 0 :=
+  fun (a : Nat) =>
+    h1AntiSym (natSub 0 a) 0
+      (trans Flag (natLe (natSub 0 a) 0) (natLe 0 (natAddSat a 0)) flagYes
+        (natSubGalois 0 a 0) (natLeZero (natAddSat a 0)))
+      (natLeZero (natSub 0 a))
+
+def h3AddZeroR : (a : Nat) -> Path Nat (natAddSat a 0) a :=
+  fun (a : Nat) =>
+    trans Nat (natAddSat a 0) (natAddSat a (natSub 0 a)) a
+      (cong (fun (z : Nat) => natAddSat a z) (sym (h2SubZeroL a)))
+      (trans Nat (natAddSat a (natSub 0 a)) (flagIf (natLe a 0) 0 a) a
+        (natAddSubMax a 0)
+        (elim (fun (c : Flag) => Path Flag (natLe a 0) c -> Path Nat (flagIf c 0 a) a)
+          (fun (e : Path Flag (natLe a 0) flagYes) => sym (h1AntiSym a 0 e (natLeZero a)))
+          (fun (e : Path Flag (natLe a 0) flagNo) => refl)
+          (natLe a 0) refl))
+
+def h4AddComm : (a : Nat) -> (b : Nat) -> Path Nat (natAddSat a b) (natAddSat b a) :=
+  fun (a : Nat) (b : Nat) =>
+    trans Nat (natAddSat a b) (natAddSat a (natAddSat b 0)) (natAddSat b a)
+      (cong (fun (z : Nat) => natAddSat a z) (sym (h3AddZeroR b)))
+      (trans Nat (natAddSat a (natAddSat b 0)) (natAddSat b (natAddSat a 0)) (natAddSat b a)
+        (natAddLComm a b 0)
+        (cong (fun (z : Nat) => natAddSat b z) (h3AddZeroR a)))
+
+def h5AddZeroL : (a : Nat) -> Path Nat (natAddSat 0 a) a :=
+  fun (a : Nat) => trans Nat (natAddSat 0 a) (natAddSat a 0) a (h4AddComm 0 a) (h3AddZeroR a)
+
+def h6AddAssoc : (a : Nat) -> (b : Nat) -> (c : Nat) ->
+    Path Nat (natAddSat (natAddSat a b) c) (natAddSat a (natAddSat b c)) :=
+  fun (a : Nat) (b : Nat) (c : Nat) =>
+    trans Nat (natAddSat (natAddSat a b) c) (natAddSat c (natAddSat a b)) (natAddSat a (natAddSat b c))
+      (h4AddComm (natAddSat a b) c)
+      (trans Nat (natAddSat c (natAddSat a b)) (natAddSat a (natAddSat c b)) (natAddSat a (natAddSat b c))
+        (natAddLComm c a b)
+        (cong (fun (z : Nat) => natAddSat a z) (h4AddComm c b)))
+
+def h7AddMonoR : (a : Nat) -> (d : Nat) -> (d2 : Nat) -> Path Flag (natLe d d2) flagYes ->
+    Path Flag (natLe (natAddSat a d) (natAddSat a d2)) flagYes :=
+  fun (a : Nat) (d : Nat) (d2 : Nat) (hd : Path Flag (natLe d d2) flagYes) =>
+    trans Flag (natLe (natAddSat a d) (natAddSat a d2)) (natLe (natSub (natAddSat a d) a) d2) flagYes
+      (sym (natSubGalois (natAddSat a d) a d2))
+      (natLeTrans (natSub (natAddSat a d) a) d d2
+        (trans Flag (natLe (natSub (natAddSat a d) a) d) (natLe (natAddSat a d) (natAddSat a d)) flagYes
+          (natSubGalois (natAddSat a d) a d) (natLeRefl (natAddSat a d)))
+        hd)
+
+def h8AddLeLeft : (a : Nat) -> (d : Nat) -> Path Flag (natLe a (natAddSat a d)) flagYes :=
+  fun (a : Nat) (d : Nat) =>
+    trans Flag (natLe a (natAddSat a d)) (natLe (natAddSat a 0) (natAddSat a d)) flagYes
+      (cong (fun (z : Nat) => natLe z (natAddSat a d)) (sym (h3AddZeroR a)))
+      (h7AddMonoR a 0 d (natLeZero d))
+
+def h9SubLeLeft : (a : Nat) -> (b : Nat) -> Path Flag (natLe (natSub a b) a) flagYes :=
+  fun (a : Nat) (b : Nat) =>
+    trans Flag (natLe (natSub a b) a) (natLe a (natAddSat b a)) flagYes
+      (natSubGalois a b a)
+      (trans Flag (natLe a (natAddSat b a)) (natLe a (natAddSat a b)) flagYes
+        (cong (fun (z : Nat) => natLe a z) (h4AddComm b a))
+        (h8AddLeLeft a b))
+
+def h10SubZeroR : (a : Nat) -> Path Nat (natSub a 0) a :=
+  fun (a : Nat) =>
+    h1AntiSym (natSub a 0) a
+      (h9SubLeLeft a 0)
+      (trans Flag (natLe a (natSub a 0)) (natLe a (natAddSat 0 (natSub a 0))) flagYes
+        (cong (fun (z : Nat) => natLe a z) (sym (h5AddZeroL (natSub a 0))))
+        (trans Flag (natLe a (natAddSat 0 (natSub a 0))) (natLe (natSub a 0) (natSub a 0)) flagYes
+          (sym (natSubGalois a 0 (natSub a 0)))
+          (natLeRefl (natSub a 0))))
+
+-- H11: left congruence of natAddSat under natLe (H4 + H7).
+def natAddSatMonoLeft : (a : Nat) -> (b : Nat) -> (d : Nat) -> Path Flag (natLe a b) flagYes -> Path Flag (natLe (natAddSat a d) (natAddSat b d)) flagYes :=
+  fun (a : Nat) => fun (b : Nat) => fun (d : Nat) => fun (hab : Path Flag (natLe a b) flagYes) =>
+    trans Flag (natLe (natAddSat a d) (natAddSat b d)) (natLe (natAddSat d a) (natAddSat d b)) flagYes
+      (trans Flag (natLe (natAddSat a d) (natAddSat b d)) (natLe (natAddSat d a) (natAddSat b d)) (natLe (natAddSat d a) (natAddSat d b))
+        (cong (fun (z : Nat) => natLe z (natAddSat b d)) (h4AddComm a d))
+        (cong (fun (z : Nat) => natLe (natAddSat d a) z) (h4AddComm b d)))
+      (h7AddMonoR d a b hab)
+
+-- H12: a + (b - a) <= b when a <= b (R6 + cong + R1).
+def natAddSubLe : (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes -> Path Flag (natLe (natAddSat a (natSub b a)) b) flagYes :=
+  fun (a : Nat) => fun (b : Nat) => fun (hab : Path Flag (natLe a b) flagYes) =>
+    trans Flag (natLe (natAddSat a (natSub b a)) b) (natLe b b) flagYes
+      (cong (fun (z : Nat) => natLe z b)
+        (trans Nat (natAddSat a (natSub b a)) (flagIf (natLe a b) b a) b
+          (natAddSubMax a b)
+          (cong (fun (c : Flag) => flagIf c b a) hab)))
+      (natLeRefl b)
+
+-- H13: natEq n n = flagYes (R9 + cong + R1).
+def natEqSelf : (n : Nat) -> Path Flag (natEq n n) flagYes :=
+  fun (n : Nat) =>
+    trans Flag (natEq n n) (natLe n n) flagYes
+      (trans Flag (natEq n n) (flagIf (natLe n n) (natLe n n) flagNo) (natLe n n)
+        (natEqLe n n)
+        (cong (fun (c : Flag) => flagIf c (natLe n n) flagNo) (natLeRefl n)))
+      (natLeRefl n)
+
+-- NatMulSatMerge is a residue premise (NLA, Q-S11-7 (a), Q-S11b-2 (a)).
+-- AmpBoundStepProof and AmpBoundJoinProof take it as an argument.
+def NatMulSatMerge : Type 0 := (k : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natAddSat (natMulSat k x) (natMulSat k y)) (natMulSat k (natAddSat x y))) flagYes
+
+-- Shared residue statements moved from test/law/{admit,guard,net}.lang
+-- (S11b U4 step 3, Q-S11-8 (a)). The text is unchanged (NetNatMulSatComm
+-- drops its Net prefix).
+def NatMulSatMonoRight : Type 0 :=
+  (k : Nat) -> (x : Nat) -> (y : Nat) -> Path Flag (natLe x y) flagYes ->
+    Path Flag (natLe (natMulSat k x) (natMulSat k y)) flagYes
+def NatMulSatSplit : Type 0 :=
+  (k : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natMulSat k (natAddSat x y)) (natAddSat (natMulSat k x) (natMulSat k y))) flagYes
+def NatMulSatStep : Type 0 :=
+  (k : Nat) -> (x : Nat) -> Path Flag (natLe (natAddSat k (natMulSat k x)) (natMulSat k (natAddSat 1 x))) flagYes
+def FrameBodyCapMono : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes -> FrameInRange b ->
+    Path Flag (natLe (frameBodyCap a) (frameBodyCap b)) flagYes
+def FoldFillLe : Type 0 := (f : ExFill -> ExFill) -> (mu : ExFill -> Nat) ->
+    ((s : ExFill) -> Path Flag (natLe (mu (f s)) (natAddSat (mu s) 1)) flagYes) ->
+    (n : Nat) -> (z : ExFill) -> Path Flag (natLe (mu (fold f z n)) (natAddSat (mu z) n)) flagYes
+def NatMulSatComm : Type 0 := (a : Nat) -> (b : Nat) -> Path Nat (natMulSat a b) (natMulSat b a)
+
+-- The statements of the 18 proved premises that were in test/law/guard.lang
+-- (11) and test/law/admit.lang (7). The text is unchanged.
+def NatHalveUpLe : Type 0 := (m : Nat) -> Path Flag (natLe (natHalveUp m) m) flagYes
+def NatHalveDownLe : Type 0 := (m : Nat) -> Path Flag (natLe (natHalveDown m) m) flagYes
+def NatLeSelf : Type 0 := (m : Nat) -> Path Flag (natLe m m) flagYes
+def SgnLeSub : Type 0 := (s : Signed) -> (x : Nat) -> Path Flag (sgnLe (sgnSub s x) s) flagYes
+def SgnLeTrans : Type 0 := (a : Signed) -> (b : Signed) -> (c : Signed) ->
+    Path Flag (sgnLe a b) flagYes -> Path Flag (sgnLe b c) flagYes -> Path Flag (sgnLe a c) flagYes
+def SgnLeTotal : Type 0 := (a : Signed) -> (b : Signed) -> Path Flag (sgnLe a b) flagNo -> Path Flag (sgnLe b a) flagYes
+def NatLtSuccLe : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe b a) flagNo ->
+    Path Flag (natLe (natAddSat a 1) b) flagYes
+def NatLeAddOne : Type 0 := (m : Nat) -> Path Flag (natLe m (natAddSat m 1)) flagYes
+def PeerIdSamePath : Type 0 := (j : PeerId) -> (k : PeerId) -> Path Flag (peerIdSame j k) flagYes -> Path PeerId j k
+def NatAddSubLe : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes ->
+    Path Flag (natLe (natAddSat a (natSub b a)) b) flagYes
+def NatSubSwapLe : Type 0 := (c : Nat) -> (m : Nat) -> (p : Nat) -> Path Flag (natLe (natSub c m) p) flagYes ->
+    Path Flag (natLe (natSub c p) m) flagYes
+def NatSubAddLe : Type 0 := (x : Nat) -> (h : Nat) -> (g : Nat) -> Path Flag (natLe 1 h) flagYes ->
+    Path Flag (natLe h (natSub g x)) flagYes -> Path Flag (natLe (natAddSat x h) g) flagYes
+def NatAddSatMonoRight : Type 0 := (a : Nat) -> (d : Nat) -> (d2 : Nat) -> Path Flag (natLe d d2) flagYes ->
+    Path Flag (natLe (natAddSat a d) (natAddSat a d2)) flagYes
+def NatSubAntiRight : Type 0 := (a : Nat) -> (c : Nat) -> (c2 : Nat) -> Path Flag (natLe c c2) flagYes ->
+    Path Flag (natLe (natSub a c2) (natSub a c)) flagYes
+def NatSubMonoLeft : Type 0 := (a : Nat) -> (a2 : Nat) -> (c : Nat) -> Path Flag (natLe a a2) flagYes ->
+    Path Flag (natLe (natSub a c) (natSub a2 c)) flagYes
+def NatAddSatLeLeft : Type 0 :=
+  (a : Nat) -> (d : Nat) -> Path Flag (natLe a (natAddSat a d)) flagYes
+def AmpBoundStep : Type 0 :=
+  (b : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natAddSat (ampBound b x) (natMulSat ampUnitCap y)) (ampBound b (natAddSat x y))) flagYes
+def AmpBoundJoin : Type 0 :=
+  (b : Nat) -> (b2 : Nat) -> (x : Nat) -> (y : Nat) ->
+    Path Flag (natLe (natAddSat (ampBound b x) (ampBound b2 y)) (ampBound (natAddSat b b2) (natAddSat x y))) flagYes
+
+-- The 24 proofs. Each NAMEProof is the output of
+-- `langc lia domain/domain.lang NAME`. test/gate.sh compares it with
+-- test/lia/NAME.lean.txt and with this block.
+
+def NatLeSelfProof : NatLeSelf :=
+  fun (m : Nat) =>
+    natLeRefl m
+
+def DomNatZeroLeProof : DomNatZeroLe :=
+  fun (n : Nat) =>
+    natLeZero n
+
+def NatLeTransProof : NatLeTrans :=
+  fun (a : Nat) (b : Nat) (c : Nat) (h1 : Path Flag (natLe a b) flagYes) (h2 : Path Flag (natLe b c) flagYes) =>
+    natLeTrans a b c h1 h2
+
+def NatLtSuccLeProof : NatLtSuccLe :=
+  fun (a : Nat) (b : Nat) (h1 : Path Flag (natLe b a) flagNo) =>
+    natLeTotal a b h1
+
+def NatAddSatMonoRightProof : NatAddSatMonoRight :=
+  fun (a : Nat) (d : Nat) (d2 : Nat) (h1 : Path Flag (natLe d d2) flagYes) =>
+    h7AddMonoR a d d2 h1
+
+def NatAddSatLeLeftProof : NatAddSatLeLeft :=
+  fun (a : Nat) (d : Nat) =>
+    h8AddLeLeft a d
+
+def NatLeAddOneProof : NatLeAddOne :=
+  fun (m : Nat) =>
+    h8AddLeLeft m 1
+
+def NatHalveUpLeProof : NatHalveUpLe :=
+  fun (m : Nat) =>
+    h9SubLeLeft m
+      (natHalveDown m)
+
+def NatHalveDownLeProof : NatHalveDownLe :=
+  fun (m : Nat) =>
+    natLeTrans
+      (natHalveDown m)
+      (natAddSat
+        (natHalveDown m)
+        (natHalveDown m))
+      m
+      (h8AddLeLeft
+        (natHalveDown m)
+        (natHalveDown m))
+      (natDivTwo m)
+
+def NatAddSatMonoProof : NatAddSatMono :=
+  fun (a : Nat) (b : Nat) (d : Nat) (h1 : Path Flag (natLe a b) flagYes) =>
+    natAddSatMonoLeft a b d h1
+
+def NatAddSubLeProof : NatAddSubLe :=
+  fun (a : Nat) (b : Nat) (h1 : Path Flag (natLe a b) flagYes) =>
+    natAddSubLe a b h1
+
+def NatSubMonoLeftProof : NatSubMonoLeft :=
+  fun (a : Nat) (a2 : Nat) (c : Nat) (h1 : Path Flag (natLe a a2) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub a c)
+        (natSub a2 c))
+      (natLe a
+        (natAddSat c
+          (natSub a2 c)))
+      flagYes
+      (natSubGalois a c
+        (natSub a2 c))
+      (natLeTrans a a2
+        (natAddSat c
+          (natSub a2 c))
+        h1
+        (trans Flag
+          (natLe a2
+            (natAddSat c
+              (natSub a2 c)))
+          (natLe
+            (natSub a2 c)
+            (natSub a2 c))
+          flagYes
+          (sym
+            (natSubGalois a2 c
+              (natSub a2 c)))
+          (natLeRefl
+            (natSub a2 c))))
+
+def NatSubAntiRightProof : NatSubAntiRight :=
+  fun (a : Nat) (c : Nat) (c2 : Nat) (h1 : Path Flag (natLe c c2) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub a c2)
+        (natSub a c))
+      (natLe a
+        (natAddSat c2
+          (natSub a c)))
+      flagYes
+      (natSubGalois a c2
+        (natSub a c))
+      (natLeTrans a
+        (natAddSat c
+          (natSub a c))
+        (natAddSat c2
+          (natSub a c))
+        (trans Flag
+          (natLe a
+            (natAddSat c
+              (natSub a c)))
+          (natLe
+            (natSub a c)
+            (natSub a c))
+          flagYes
+          (sym
+            (natSubGalois a c
+              (natSub a c)))
+          (natLeRefl
+            (natSub a c)))
+        (natAddSatMonoLeft c c2
+          (natSub a c)
+          h1))
+
+def NatSubSwapLeProof : NatSubSwapLe :=
+  fun (c : Nat) (m : Nat) (p : Nat) (h1 : Path Flag (natLe (natSub c m) p) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub c p)
+        m)
+      (natLe c
+        (natAddSat p m))
+      flagYes
+      (natSubGalois c p m)
+      (trans Flag
+        (natLe c
+          (natAddSat p m))
+        (natLe c
+          (natAddSat m p))
+        flagYes
+        (cong
+          (fun (z : Nat) =>
+            natLe c z)
+          (h4AddComm p m))
+        (trans Flag
+          (natLe c
+            (natAddSat m p))
+          (natLe
+            (natSub c m)
+            p)
+          flagYes
+          (sym
+            (natSubGalois c m p))
+          h1))
+
+def NatSubAddLeProof : NatSubAddLe :=
+  fun (x : Nat) (h : Nat) (g : Nat) (h1 : Path Flag (natLe 1 h) flagYes) (h2 : Path Flag (natLe h (natSub g x)) flagYes) =>
+    elim
+      (fun (c1 : Flag) =>
+        (Path Flag (natLe x g) c1) -> Path Flag (natLe (natAddSat x h) g) flagYes)
+      (fun (e1 : Path Flag (natLe x g) flagYes) =>
+        natLeTrans
+          (natAddSat x h)
+          (natAddSat x
+            (natSub g x))
+          g
+          (h7AddMonoR x h
+            (natSub g x)
+            h2)
+          (natAddSubLe x g e1))
+      (fun (e2 : Path Flag (natLe x g) flagNo) =>
+        h0Absurd
+          (Path Flag
+            (natLe
+              (natAddSat x h)
+              g)
+            flagYes)
+          (sym
+            (natLeTrans 1 h 0 h1
+              (natLeTrans h
+                (natSub g x)
+                0
+                h2
+                (trans Flag
+                  (natLe
+                    (natSub g x)
+                    0)
+                  (natLe g
+                    (natAddSat x 0))
+                  flagYes
+                  (natSubGalois g x 0)
+                  (trans Flag
+                    (natLe g
+                      (natAddSat x 0))
+                    (natLe g x)
+                    flagYes
+                    (cong
+                      (fun (z : Nat) =>
+                        natLe g z)
+                      (h3AddZeroR x))
+                    (natLeTrans g
+                      (natAddSat g 1)
+                      x
+                      (h8AddLeLeft g 1)
+                      (natLeTotal g x e2))))))))
+      (natLe x g)
+      refl
+
+def NatPositiveProof : NatPositive :=
+  fun (n : Nat) (h1 : Path Flag (natEq n 0) flagNo) =>
+    elim
+      (fun (c1 : Flag) =>
+        (Path Flag (natLe n 0) c1) -> Path Flag (natLe 1 n) flagYes)
+      (fun (e1 : Path Flag (natLe n 0) flagYes) =>
+        h0Absurd
+          (Path Flag
+            (natLe 1 n)
+            flagYes)
+          (trans Flag flagYes
+            (natEq n 0)
+            flagNo
+            (sym
+              (trans Flag
+                (natEq n 0)
+                (natEq n n)
+                flagYes
+                (sym
+                  (cong
+                    (fun (z : Nat) =>
+                      natEq n z)
+                    (h1AntiSym n 0 e1
+                      (natLeZero n))))
+                (natEqSelf n)))
+            h1))
+      (fun (e2 : Path Flag (natLe n 0) flagNo) =>
+        natLeTotal 0 n e2)
+      (natLe n 0)
+      refl
+
+def NatEqSelfProof : NatEqSelf :=
+  fun (n : Nat) =>
+    natEqSelf n
+
+def NatEqChainProof : NatEqChain :=
+  fun (a : Nat) (b : Nat) (c : Nat) (h1 : Path Flag (natEq a c) flagYes) (h2 : Path Flag (natEq b c) flagYes) =>
+    trans Flag
+      (natEq a b)
+      (natEq a a)
+      flagYes
+      (sym
+        (cong
+          (fun (z : Nat) =>
+            natEq a z)
+          (trans Nat a c b
+            (natEqPath a c h1)
+            (sym
+              (natEqPath b c h2)))))
+      (natEqSelf a)
+
+def PeerIdSamePathProof : PeerIdSamePath :=
+  fun (j : PeerId) (k : PeerId) (h1 : Path Flag (peerIdSame j k) flagYes) =>
+    elim
+      (fun (c1 : PeerId) =>
+        (Path Flag (peerIdSame c1 k) flagYes) -> Path PeerId c1 k)
+      (fun (f1 : Nat) (e1 : Path Flag (peerIdSame (peerIdOf f1) k) flagYes) =>
+        elim
+          (fun (c2 : PeerId) =>
+            (Path Flag (peerIdSame (peerIdOf f1) c2) flagYes) -> Path PeerId (peerIdOf f1) c2)
+          (fun (f2 : Nat) (e2 : Path Flag (peerIdSame (peerIdOf f1) (peerIdOf f2)) flagYes) =>
+            cong
+              (fun (z : Nat) =>
+                peerIdOf z)
+              (natEqPath f1 f2 e2))
+          k
+          e1)
+      j
+      h1
+
+def SgnLeSubProof : SgnLeSub :=
+  fun (s : Signed) (x : Nat) =>
+    elim
+      (fun (c1 : Signed) =>
+        Path Flag
+          (sgnLe
+            (sgnSub c1 x)
+            c1)
+          flagYes)
+      (fun (f1 : Nat) =>
+        elim
+          (fun (c2 : Flag) =>
+            (Path Flag (natLe x f1) c2) -> Path Flag (elim (fun (t : Signed) => Flag) (fun (m : Nat) => natLe m f1) (fun (m : Nat) => flagYes) (flagIf c2 (sgnPlus (natSub f1 x)) (sgnMinus (natSub x f1)))) flagYes)
+          (fun (e1 : Path Flag (natLe x f1) flagYes) =>
+            h9SubLeLeft f1 x)
+          (fun (e2 : Path Flag (natLe x f1) flagNo) =>
+            refl)
+          (natLe x f1)
+          refl)
+      (fun (f2 : Nat) =>
+        elim
+          (fun (c3 : Flag) =>
+            (Path Flag (natEq (natAddSat f2 x) 0) c3) -> Path Flag (elim (fun (t : Signed) => Flag) (fun (m : Nat) => flagIf (natEq m 0) (natEq f2 0) flagNo) (fun (m : Nat) => natLe f2 m) (flagIf c3 (sgnPlus 0) (sgnMinus (natAddSat f2 x)))) flagYes)
+          (fun (e3 : Path Flag (natEq (natAddSat f2 x) 0) flagYes) =>
+            trans Flag
+              (natEq f2 0)
+              (natEq f2 f2)
+              flagYes
+              (sym
+                (cong
+                  (fun (z : Nat) =>
+                    natEq f2 z)
+                  (h1AntiSym f2 0
+                    (natLeTrans f2
+                      (natAddSat f2 x)
+                      0
+                      (h8AddLeLeft f2 x)
+                      (trans Flag
+                        (natLe
+                          (natAddSat f2 x)
+                          0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath
+                            (natAddSat f2 x)
+                            0
+                            e3))
+                        (natLeRefl 0)))
+                    (natLeZero f2))))
+              (natEqSelf f2))
+          (fun (e4 : Path Flag (natEq (natAddSat f2 x) 0) flagNo) =>
+            h8AddLeLeft f2 x)
+          (natEq
+            (natAddSat f2 x)
+            0)
+          refl)
+      s
+
+def SgnLeTransProof : SgnLeTrans :=
+  fun (a : Signed) (b : Signed) (c : Signed) (h1 : Path Flag (sgnLe a b) flagYes) (h2 : Path Flag (sgnLe b c) flagYes) =>
+    elim
+      (fun (c1 : Signed) =>
+        (Path Flag (sgnLe c1 b) flagYes) -> Path Flag (sgnLe c1 c) flagYes)
+      (fun (f1 : Nat) (e1 : Path Flag (sgnLe (sgnPlus f1) b) flagYes) =>
+        elim
+          (fun (c2 : Signed) =>
+            (Path Flag (sgnLe b c2) flagYes) -> Path Flag (sgnLe (sgnPlus f1) c2) flagYes)
+          (fun (f2 : Nat) (e2 : Path Flag (sgnLe b (sgnPlus f2)) flagYes) =>
+            elim
+              (fun (c3 : Signed) =>
+                (Path Flag (sgnLe (sgnPlus f1) c3) flagYes) -> (Path Flag (sgnLe c3 (sgnPlus f2)) flagYes) -> Path Flag (sgnLe (sgnPlus f1) (sgnPlus f2)) flagYes)
+              (fun (f3 : Nat) (e3 : Path Flag (sgnLe (sgnPlus f1) (sgnPlus f3)) flagYes) (e4 : Path Flag (sgnLe (sgnPlus f3) (sgnPlus f2)) flagYes) =>
+                natLeTrans f1 f3 f2 e3 e4)
+              (fun (f4 : Nat) (e5 : Path Flag (sgnLe (sgnPlus f1) (sgnMinus f4)) flagYes) (e6 : Path Flag (sgnLe (sgnMinus f4) (sgnPlus f2)) flagYes) =>
+                elim
+                  (fun (c4 : Flag) =>
+                    (Path Flag (natEq f1 0) c4) -> Path Flag (natLe f1 f2) flagYes)
+                  (fun (e7 : Path Flag (natEq f1 0) flagYes) =>
+                    natLeTrans f1 0 f2
+                      (trans Flag
+                        (natLe f1 0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath f1 0 e7))
+                        (natLeRefl 0))
+                      (natLeZero f2))
+                  (fun (e8 : Path Flag (natEq f1 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag
+                        (natLe f1 f2)
+                        flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f1 0)
+                            (natEq f4 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f4 0)
+                                  flagNo)
+                              e8))
+                          e5)))
+                  (natEq f1 0)
+                  refl)
+              b
+              e1
+              e2)
+          (fun (f5 : Nat) (e9 : Path Flag (sgnLe b (sgnMinus f5)) flagYes) =>
+            elim
+              (fun (c5 : Signed) =>
+                (Path Flag (sgnLe (sgnPlus f1) c5) flagYes) -> (Path Flag (sgnLe c5 (sgnMinus f5)) flagYes) -> Path Flag (sgnLe (sgnPlus f1) (sgnMinus f5)) flagYes)
+              (fun (f6 : Nat) (e10 : Path Flag (sgnLe (sgnPlus f1) (sgnPlus f6)) flagYes) (e11 : Path Flag (sgnLe (sgnPlus f6) (sgnMinus f5)) flagYes) =>
+                elim
+                  (fun (c6 : Flag) =>
+                    (Path Flag (natEq f1 0) c6) -> Path Flag (flagIf c6 (natEq f5 0) flagNo) flagYes)
+                  (fun (e12 : Path Flag (natEq f1 0) flagYes) =>
+                    elim
+                      (fun (c7 : Flag) =>
+                        (Path Flag (natEq f6 0) c7) -> Path Flag (natEq f5 0) flagYes)
+                      (fun (e13 : Path Flag (natEq f6 0) flagYes) =>
+                        trans Flag
+                          (natEq f5 0)
+                          (flagIf
+                            (natEq f6 0)
+                            (natEq f5 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f5 0)
+                                  flagNo)
+                              e13))
+                          e11)
+                      (fun (e14 : Path Flag (natEq f6 0) flagNo) =>
+                        h0Absurd
+                          (Path Flag
+                            (natEq f5 0)
+                            flagYes)
+                          (sym
+                            (trans Flag flagNo
+                              (flagIf
+                                (natEq f6 0)
+                                (natEq f5 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f5 0)
+                                      flagNo)
+                                  e14))
+                              e11)))
+                      (natEq f6 0)
+                      refl)
+                  (fun (e15 : Path Flag (natEq f1 0) flagNo) =>
+                    elim
+                      (fun (c8 : Flag) =>
+                        (Path Flag (natEq f6 0) c8) -> Path Flag flagNo flagYes)
+                      (fun (e16 : Path Flag (natEq f6 0) flagYes) =>
+                        h0Absurd
+                          (Path Flag flagNo flagYes)
+                          (trans Flag flagYes
+                            (natEq f1 0)
+                            flagNo
+                            (sym
+                              (trans Flag
+                                (natEq f1 0)
+                                (natEq f1 f1)
+                                flagYes
+                                (sym
+                                  (cong
+                                    (fun (z : Nat) =>
+                                      natEq f1 z)
+                                    (h1AntiSym f1 0
+                                      (natLeTrans f1 f6 0 e10
+                                        (trans Flag
+                                          (natLe f6 0)
+                                          (natLe 0 0)
+                                          flagYes
+                                          (cong
+                                            (fun (z : Nat) =>
+                                              natLe z 0)
+                                            (natEqPath f6 0 e16))
+                                          (natLeRefl 0)))
+                                      (natLeZero f1))))
+                                (natEqSelf f1)))
+                            e15))
+                      (fun (e17 : Path Flag (natEq f6 0) flagNo) =>
+                        h0Absurd
+                          (Path Flag flagNo flagYes)
+                          (sym
+                            (trans Flag flagNo
+                              (flagIf
+                                (natEq f6 0)
+                                (natEq f5 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f5 0)
+                                      flagNo)
+                                  e17))
+                              e11)))
+                      (natEq f6 0)
+                      refl)
+                  (natEq f1 0)
+                  refl)
+              (fun (f7 : Nat) (e18 : Path Flag (sgnLe (sgnPlus f1) (sgnMinus f7)) flagYes) (e19 : Path Flag (sgnLe (sgnMinus f7) (sgnMinus f5)) flagYes) =>
+                elim
+                  (fun (c9 : Flag) =>
+                    (Path Flag (natEq f1 0) c9) -> Path Flag (flagIf c9 (natEq f5 0) flagNo) flagYes)
+                  (fun (e20 : Path Flag (natEq f1 0) flagYes) =>
+                    trans Flag
+                      (natEq f5 0)
+                      (natEq f5 f5)
+                      flagYes
+                      (sym
+                        (cong
+                          (fun (z : Nat) =>
+                            natEq f5 z)
+                          (h1AntiSym f5 0
+                            (natLeTrans f5 f7 0 e19
+                              (trans Flag
+                                (natLe f7 0)
+                                (natLe 0 0)
+                                flagYes
+                                (cong
+                                  (fun (z : Nat) =>
+                                    natLe z 0)
+                                  (natEqPath f7 0
+                                    (trans Flag
+                                      (natEq f7 0)
+                                      (flagIf
+                                        (natEq f1 0)
+                                        (natEq f7 0)
+                                        flagNo)
+                                      flagYes
+                                      (sym
+                                        (cong
+                                          (fun (z : Flag) =>
+                                            flagIf z
+                                              (natEq f7 0)
+                                              flagNo)
+                                          e20))
+                                      e18)))
+                                (natLeRefl 0)))
+                            (natLeZero f5))))
+                      (natEqSelf f5))
+                  (fun (e21 : Path Flag (natEq f1 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag flagNo flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f1 0)
+                            (natEq f7 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f7 0)
+                                  flagNo)
+                              e21))
+                          e18)))
+                  (natEq f1 0)
+                  refl)
+              b
+              e1
+              e9)
+          c
+          h2)
+      (fun (f8 : Nat) (e22 : Path Flag (sgnLe (sgnMinus f8) b) flagYes) =>
+        elim
+          (fun (c10 : Signed) =>
+            (Path Flag (sgnLe b c10) flagYes) -> Path Flag (sgnLe (sgnMinus f8) c10) flagYes)
+          (fun (f9 : Nat) (e23 : Path Flag (sgnLe b (sgnPlus f9)) flagYes) =>
+            refl)
+          (fun (f10 : Nat) (e24 : Path Flag (sgnLe b (sgnMinus f10)) flagYes) =>
+            elim
+              (fun (c11 : Signed) =>
+                (Path Flag (sgnLe (sgnMinus f8) c11) flagYes) -> (Path Flag (sgnLe c11 (sgnMinus f10)) flagYes) -> Path Flag (sgnLe (sgnMinus f8) (sgnMinus f10)) flagYes)
+              (fun (f11 : Nat) (e25 : Path Flag (sgnLe (sgnMinus f8) (sgnPlus f11)) flagYes) (e26 : Path Flag (sgnLe (sgnPlus f11) (sgnMinus f10)) flagYes) =>
+                elim
+                  (fun (c12 : Flag) =>
+                    (Path Flag (natEq f11 0) c12) -> Path Flag (natLe f10 f8) flagYes)
+                  (fun (e27 : Path Flag (natEq f11 0) flagYes) =>
+                    natLeTrans f10 0 f8
+                      (trans Flag
+                        (natLe f10 0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath f10 0
+                            (trans Flag
+                              (natEq f10 0)
+                              (flagIf
+                                (natEq f11 0)
+                                (natEq f10 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f10 0)
+                                      flagNo)
+                                  e27))
+                              e26)))
+                        (natLeRefl 0))
+                      (natLeZero f8))
+                  (fun (e28 : Path Flag (natEq f11 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag
+                        (natLe f10 f8)
+                        flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f11 0)
+                            (natEq f10 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f10 0)
+                                  flagNo)
+                              e28))
+                          e26)))
+                  (natEq f11 0)
+                  refl)
+              (fun (f12 : Nat) (e29 : Path Flag (sgnLe (sgnMinus f8) (sgnMinus f12)) flagYes) (e30 : Path Flag (sgnLe (sgnMinus f12) (sgnMinus f10)) flagYes) =>
+                natLeTrans f10 f12 f8 e30 e29)
+              b
+              e22
+              e24)
+          c
+          h2)
+      a
+      h1
+
+def SgnLeTotalProof : SgnLeTotal :=
+  fun (a : Signed) (b : Signed) (h1 : Path Flag (sgnLe a b) flagNo) =>
+    elim
+      (fun (c1 : Signed) =>
+        (Path Flag (sgnLe a c1) flagNo) -> Path Flag (sgnLe c1 a) flagYes)
+      (fun (f1 : Nat) (e1 : Path Flag (sgnLe a (sgnPlus f1)) flagNo) =>
+        elim
+          (fun (c2 : Signed) =>
+            (Path Flag (sgnLe c2 (sgnPlus f1)) flagNo) -> Path Flag (sgnLe (sgnPlus f1) c2) flagYes)
+          (fun (f2 : Nat) (e2 : Path Flag (sgnLe (sgnPlus f2) (sgnPlus f1)) flagNo) =>
+            natLeTrans f1
+              (natAddSat f1 1)
+              f2
+              (h8AddLeLeft f1 1)
+              (natLeTotal f1 f2 e2))
+          (fun (f3 : Nat) (e3 : Path Flag (sgnLe (sgnMinus f3) (sgnPlus f1)) flagNo) =>
+            h0Absurd
+              (Path Flag
+                (flagIf
+                  (natEq f1 0)
+                  (natEq f3 0)
+                  flagNo)
+                flagYes)
+              e3)
+          a
+          e1)
+      (fun (f4 : Nat) (e4 : Path Flag (sgnLe a (sgnMinus f4)) flagNo) =>
+        elim
+          (fun (c3 : Signed) =>
+            (Path Flag (sgnLe c3 (sgnMinus f4)) flagNo) -> Path Flag (sgnLe (sgnMinus f4) c3) flagYes)
+          (fun (f5 : Nat) (e5 : Path Flag (sgnLe (sgnPlus f5) (sgnMinus f4)) flagNo) =>
+            refl)
+          (fun (f6 : Nat) (e6 : Path Flag (sgnLe (sgnMinus f6) (sgnMinus f4)) flagNo) =>
+            natLeTrans f6
+              (natAddSat f6 1)
+              f4
+              (h8AddLeLeft f6 1)
+              (natLeTotal f6 f4 e6))
+          a
+          e4)
+      b
+      h1
+
+def AmpBoundStepProof : NatMulSatMerge -> AmpBoundStep :=
+  fun (natMulSatMerge : NatMulSatMerge) (b : Nat) (x : Nat) (y : Nat) =>
+    trans Flag
+      (natLe
+        (natAddSat
+          (natAddSat
+            (natMulSat 8 b)
+            (natMulSat 3 x))
+          (natMulSat 3 y))
+        (natAddSat
+          (natMulSat 8 b)
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLe
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natMulSat 3 y))
+          (natMulSat 8 b))
+        (natMulSat 3
+          (natAddSat x y)))
+      flagYes
+      (sym
+        (natSubGalois
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natMulSat 3 y))
+          (natMulSat 8 b)
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLeTrans
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natMulSat 3 y))
+          (natMulSat 8 b))
+        (natAddSat
+          (natMulSat 3 x)
+          (natMulSat 3 y))
+        (natMulSat 3
+          (natAddSat x y))
+        (trans Flag
+          (natLe
+            (natSub
+              (natAddSat
+                (natAddSat
+                  (natMulSat 8 b)
+                  (natMulSat 3 x))
+                (natMulSat 3 y))
+              (natMulSat 8 b))
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (natLe
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natMulSat 3 y))
+            (natAddSat
+              (natMulSat 8 b)
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y))))
+          flagYes
+          (natSubGalois
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natMulSat 3 y))
+            (natMulSat 8 b)
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (trans Flag
+            (natLe
+              (natAddSat
+                (natAddSat
+                  (natMulSat 8 b)
+                  (natMulSat 3 x))
+                (natMulSat 3 y))
+              (natAddSat
+                (natMulSat 8 b)
+                (natAddSat
+                  (natMulSat 3 x)
+                  (natMulSat 3 y))))
+            (natLe
+              (natAddSat
+                (natMulSat 8 b)
+                (natAddSat
+                  (natMulSat 3 x)
+                  (natMulSat 3 y)))
+              (natAddSat
+                (natMulSat 8 b)
+                (natAddSat
+                  (natMulSat 3 x)
+                  (natMulSat 3 y))))
+            flagYes
+            (cong
+              (fun (z : Nat) =>
+                natLe z
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natMulSat 3 y))))
+              (trans Nat
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 3 x))
+                  (natMulSat 3 y))
+                (natAddSat
+                  (natMulSat 3 x)
+                  (natAddSat
+                    (natMulSat 3 y)
+                    (natMulSat 8 b)))
+                (natAddSat
+                  (natMulSat 8 b)
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y)))
+                (trans Nat
+                  (natAddSat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natMulSat 3 x))
+                    (natMulSat 3 y))
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natMulSat 3 y)))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natAddSat
+                      (natMulSat 3 y)
+                      (natMulSat 8 b)))
+                  (h6AddAssoc
+                    (natMulSat 8 b)
+                    (natMulSat 3 x)
+                    (natMulSat 3 y))
+                  (trans Nat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 3 y)
+                        (natMulSat 8 b)))
+                    (natAddLComm
+                      (natMulSat 8 b)
+                      (natMulSat 3 x)
+                      (natMulSat 3 y))
+                    (cong
+                      (fun (z : Nat) =>
+                        natAddSat
+                          (natMulSat 3 x)
+                          z)
+                      (h4AddComm
+                        (natMulSat 8 b)
+                        (natMulSat 3 y)))))
+                (sym
+                  (trans Nat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 3 y)
+                        (natMulSat 8 b)))
+                    (natAddLComm
+                      (natMulSat 8 b)
+                      (natMulSat 3 x)
+                      (natMulSat 3 y))
+                    (cong
+                      (fun (z : Nat) =>
+                        natAddSat
+                          (natMulSat 3 x)
+                          z)
+                      (h4AddComm
+                        (natMulSat 8 b)
+                        (natMulSat 3 y)))))))
+            (natLeRefl
+              (natAddSat
+                (natMulSat 8 b)
+                (natAddSat
+                  (natMulSat 3 x)
+                  (natMulSat 3 y))))))
+        (natMulSatMerge 3 x y))
+
+def AmpBoundJoinProof : NatMulSatMerge -> AmpBoundJoin :=
+  fun (natMulSatMerge : NatMulSatMerge) (b : Nat) (b2 : Nat) (x : Nat) (y : Nat) =>
+    trans Flag
+      (natLe
+        (natAddSat
+          (natAddSat
+            (natMulSat 8 b)
+            (natMulSat 3 x))
+          (natAddSat
+            (natMulSat 8 b2)
+            (natMulSat 3 y)))
+        (natAddSat
+          (natMulSat 8
+            (natAddSat b b2))
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLe
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2)))
+        (natMulSat 3
+          (natAddSat x y)))
+      flagYes
+      (sym
+        (natSubGalois
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2))
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLeTrans
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2)))
+        (natAddSat
+          (natMulSat 3 x)
+          (natMulSat 3 y))
+        (natMulSat 3
+          (natAddSat x y))
+        (trans Flag
+          (natLe
+            (natSub
+              (natAddSat
+                (natAddSat
+                  (natMulSat 8 b)
+                  (natMulSat 3 x))
+                (natAddSat
+                  (natMulSat 8 b2)
+                  (natMulSat 3 y)))
+              (natMulSat 8
+                (natAddSat b b2)))
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (natLe
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y))))
+          flagYes
+          (natSubGalois
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natMulSat 8
+              (natAddSat b b2))
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (natLeTrans
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 8 b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y)))
+            (trans Flag
+              (natLe
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 3 x))
+                  (natAddSat
+                    (natMulSat 8 b2)
+                    (natMulSat 3 y)))
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y))))
+              (natLe
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y)))
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y))))
+              flagYes
+              (cong
+                (fun (z : Nat) =>
+                  natLe z
+                    (natAddSat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natMulSat 3 y))))
+                (trans Nat
+                  (natAddSat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natMulSat 3 x))
+                    (natAddSat
+                      (natMulSat 8 b2)
+                      (natMulSat 3 y)))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natAddSat
+                      (natMulSat 3 y)
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2))))
+                  (natAddSat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natMulSat 8 b2))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natMulSat 3 y)))
+                  (trans Nat
+                    (natAddSat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 3 x))
+                      (natAddSat
+                        (natMulSat 8 b2)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 8 b2)
+                          (natMulSat 3 y))))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 3 y)
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natMulSat 8 b2))))
+                    (h6AddAssoc
+                      (natMulSat 8 b)
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 8 b2)
+                        (natMulSat 3 y)))
+                    (trans Nat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 8 b2)
+                            (natMulSat 3 y))))
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2))))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 3 y)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natMulSat 8 b2))))
+                      (cong
+                        (fun (z : Nat) =>
+                          natAddSat
+                            (natMulSat 8 b)
+                            z)
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 3 x)
+                              z)
+                          (h4AddComm
+                            (natMulSat 8 b2)
+                            (natMulSat 3 y))))
+                      (trans Nat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natMulSat 8 b2))))
+                        (natAddLComm
+                          (natMulSat 8 b)
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2)))
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 3 x)
+                              z)
+                          (natAddLComm
+                            (natMulSat 8 b)
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2))))))
+                  (sym
+                    (trans Nat
+                      (natAddSat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natMulSat 8 b2))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natMulSat 3 y)))
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 8 b2)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natMulSat 3 y))))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 3 y)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natMulSat 8 b2))))
+                      (h6AddAssoc
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natMulSat 3 y)))
+                      (trans Nat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 8 b2)
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natMulSat 3 y))))
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natMulSat 8 b2))))
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 8 b)
+                              z)
+                          (trans Nat
+                            (natAddSat
+                              (natMulSat 8 b2)
+                              (natAddSat
+                                (natMulSat 3 x)
+                                (natMulSat 3 y)))
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 8 b2)
+                                (natMulSat 3 y)))
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2)))
+                            (natAddLComm
+                              (natMulSat 8 b2)
+                              (natMulSat 3 x)
+                              (natMulSat 3 y))
+                            (cong
+                              (fun (z : Nat) =>
+                                natAddSat
+                                  (natMulSat 3 x)
+                                  z)
+                              (h4AddComm
+                                (natMulSat 8 b2)
+                                (natMulSat 3 y)))))
+                        (trans Nat
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2))))
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2))))
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natAddSat
+                                (natMulSat 8 b)
+                                (natMulSat 8 b2))))
+                          (natAddLComm
+                            (natMulSat 8 b)
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2)))
+                          (cong
+                            (fun (z : Nat) =>
+                              natAddSat
+                                (natMulSat 3 x)
+                                z)
+                            (natAddLComm
+                              (natMulSat 8 b)
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2)))))))))
+              (natLeRefl
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y)))))
+            (natAddSatMonoLeft
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 8 b2))
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y))
+              (natMulSatMerge 8 b b2))))
+        (natMulSatMerge 3 x y))

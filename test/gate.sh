@@ -60,6 +60,19 @@ while read -r file code; do
 done <test/check/expect.txt
 echo "kit-only refusals: $kit_only checked"
 
+# Positive kit check rows (S11b U2: Flag dependent elim and R1..R10 base rules).
+kit_ok=0
+for okfile in flag-elim-ok.lang base-rule-law-ok.lang; do
+  status=0
+  out=$(build/langc --kit check "test/check/$okfile" 2>&1) || status=$?
+  kit_ok=$((kit_ok + 1))
+  if [ "$status:$out" != "0:ok" ]; then
+    echo "FAIL $okfile: want ok under --kit, got exit $status: $out"
+    fail=$((fail + 1))
+  fi
+done
+echo "kit-ok checks: $kit_ok checked"
+
 # A refl refusal shows both normal forms.
 build/langc $(kit test/check/kit.txt bad-refl.lang) check test/check/bad-refl.lang 2>"$tmp/err" >/dev/null || true
 if ! rg -q -F 'the path at i1 is some 1201, but the type needs some 1200' "$tmp/err"; then
@@ -116,6 +129,61 @@ for law in retain guard admit record net; do
   fi
 done
 echo "law files: $laws checked"
+
+# S11b U3 and U4: the LIA proof emitter (`langc lia`, D1..D4). The helper
+# lemmas, the statements and the 24 NAMEProof defs are in the -- S11 block of
+# domain/domain.lang, which each langc run checks. For each premise in
+# test/lia/premises.txt: reproduce the golden, compare the committed NAMEProof
+# block with the golden, and kit-check a use of NAMEProof at its type.
+lia_extract_def() {
+  awk -v pat="^def $2 " '
+    !on && $0 ~ pat { on = 1; print; next }
+    on && ($0 == "" || $0 ~ /^(def |law def |family |axiom |-- )/) { exit }
+    on { print }
+  ' "$1"
+}
+lias=0
+while IFS= read -r line; do
+  case "$line" in
+    ""|"#"*) continue ;;
+  esac
+  set -- $line
+  lfile=$1
+  lname=$2
+  shift 2
+  status=0
+  build/langc lia "$lfile" "$lname" >"$tmp/lia-$lname.txt" 2>"$tmp/err" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "FAIL lia $lfile $lname: want exit 0, got exit $status: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  if ! cmp -s "$tmp/lia-$lname.txt" "test/lia/$lname.lean.txt"; then
+    echo "FAIL lia $lname: golden mismatch"
+    fail=$((fail + 1))
+    continue
+  fi
+  lia_extract_def "$lfile" "${lname}Proof" >"$tmp/lia-$lname.blk"
+  if ! cmp -s "$tmp/lia-$lname.blk" "test/lia/$lname.lean.txt"; then
+    echo "FAIL lia $lname: the committed ${lname}Proof block of $lfile differs from the golden"
+    fail=$((fail + 1))
+    continue
+  fi
+  lchk="$tmp/lia-$lname.lang"
+  case "$lname" in
+    AmpBound*) printf 'def liaUse%s : NatMulSatMerge -> %s := %sProof\n' "$lname" "$lname" "$lname" >"$lchk" ;;
+    *) printf 'def liaUse%s : %s := %sProof\n' "$lname" "$lname" "$lname" >"$lchk" ;;
+  esac
+  status=0
+  out=$(build/langc --kit check "$lchk" 2>&1) || status=$?
+  if [ "$status:$out" = "0:ok" ]; then
+    lias=$((lias + 1))
+  else
+    echo "FAIL lia $lname kit check: want ok, got exit $status: $out"
+    fail=$((fail + 1))
+  fi
+done <test/lia/premises.txt
+echo "lia: $lias reproduced"
 
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval examples/entries.lang
 # NAME ARGS` must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
@@ -192,6 +260,7 @@ ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
+ir_refused flag-elim.lang "REFUSE_LOWER: flagElimBad: the Wasm host does not lower an elim, KMap"
 echo "ir refusals: $irrefusals checked"
 
 # The IR lowerings (S3): `langc
@@ -361,6 +430,35 @@ build/langc --kit 2>/dev/null || status=$?
 status=0
 build/langc check "$tmp/missing.lang" 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL missing file: want exit 2, got $status"; fail=$((fail + 1)); }
+
+# S11b U3: lia exit-1 rows (outside the fragment + D5 diagnostic) and exit-2 usage rows.
+lia_outside() {
+  status=0
+  build/langc lia "$1" "$2" >/dev/null 2>"$tmp/err" || status=$?
+  case "$status:$(head -n 1 "$tmp/err")" in
+    "1:langc: lia: $2: no proof in the fragment for goal "*) ;;
+    *) echo "FAIL lia outside $1 $2: want exit 1 + D5, got exit $status: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+  esac
+}
+lia_outside test/law/admit.lang WideLeEqRight
+lia_outside test/law/admit.lang HoldLeakMono
+lia_outside domain/domain.lang FrameBodyCapMono
+lia_outside domain/domain.lang NatMulSatSplit
+lia_outside test/law/guard.lang FoldNatLe
+lia_outside test/lia/false.lang LiaFalseLe
+
+status=0
+build/langc lia >/dev/null 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL lia usage: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc lia "$tmp/missing.lang" Foo >/dev/null 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL lia missing file: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc lia test/lia/false.lang NoSuchDef >/dev/null 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL lia unknown name: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc lia test/lia/false.lang NatLeSelf >/dev/null 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL lia name only in prelude: want exit 2, got $status"; fail=$((fail + 1)); }
 
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is

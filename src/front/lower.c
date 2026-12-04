@@ -670,6 +670,17 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
     return refuse(l, "an elim, KMap, Fin or Glue operation");
+  case OP_NAT_LE_REFL:
+  case OP_NAT_LE_ZERO:
+  case OP_NAT_LE_TRANS:
+  case OP_NAT_LE_TOTAL:
+  case OP_NAT_ADD_LCOMM:
+  case OP_NAT_ADD_SUB_MAX:
+  case OP_NAT_SUB_GALOIS:
+  case OP_NAT_DIV_TWO:
+  case OP_NAT_EQ_LE:
+  case OP_NAT_EQ_PATH:
+    return refuse(l, "a law base rule");
   }
   return internal(l, "an unknown operation");
 }
@@ -1352,6 +1363,17 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
     return refuse(l, "an elim, KMap, Fin or Glue operation");
+  case OP_NAT_LE_REFL:
+  case OP_NAT_LE_ZERO:
+  case OP_NAT_LE_TRANS:
+  case OP_NAT_LE_TOTAL:
+  case OP_NAT_ADD_LCOMM:
+  case OP_NAT_ADD_SUB_MAX:
+  case OP_NAT_SUB_GALOIS:
+  case OP_NAT_DIV_TWO:
+  case OP_NAT_EQ_LE:
+  case OP_NAT_EQ_PATH:
+    return refuse(l, "a law base rule");
   }
   return internal(l, "an unknown operation");
 }

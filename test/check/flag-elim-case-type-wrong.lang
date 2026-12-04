@@ -1,0 +1,2 @@
+-- elim on Flag checks case 0 at P flagYes and case 1 at P flagNo.
+def bad : (f : Flag) -> Path Flag f f := fun (f : Flag) => elim (fun (g : Flag) => Path Flag g g) (natLe 0 0) refl f

@@ -62,4 +62,30 @@ esac
 # The sample domain is gone (S2, R21): its names are free for a program.
 printf 'def red : Nat := 1\ndef Color : Nat := 2\ndef lineTotal : Option Nat := natAdd red Color\n' >"$tmp/free.lang"
 test "$(build/langc --kit eval "$tmp/free.lang" lineTotal)" = 3
+
+# S11b U2: Flag dependent elim neutral roundtrip.
+cat >"$tmp/flag-elim.lang" <<'EOF'
+def value : Unit -> Flag -> Nat := fun (u : Unit) (f : Flag) => elim (fun (g : Flag) => Nat) 11 22 f
+EOF
+normal=$(build/langc --kit eval "$tmp/flag-elim.lang" value)
+printf 'def value : Unit -> Flag -> Nat := %s\ndef y : Nat := value unit flagYes\ndef n : Nat := value unit flagNo\n' "$normal" >"$tmp/flag-roundtrip.lang"
+test "$(build/langc --kit eval "$tmp/flag-roundtrip.lang" y)" = 11
+test "$(build/langc --kit eval "$tmp/flag-roundtrip.lang" n)" = 22
+
+# S11b U2 review row: R1..R10 base rules against src/front/eval.c semantics cites
+# (nat_add, nat_sub, nat_divmod, nonzero_of, nat_test, reduce_flag_if).
+rg -q -F 'return x + y < x ? constant(m, OP_NONE)' src/front/eval.c
+rg -q -F 'return val_nat(m, x < y ? 0 : x - y);' src/front/eval.c
+rg -q -F 'return val_nat(m, op == OP_NAT_DIV ? x / y : x % y);' src/front/eval.c
+rg -q -F 'return flag(m, op == OP_NAT_EQ ? x == y : x <= y);' src/front/eval.c
+rg -q -F 'if (val_is(a[0], OP_FLAG_YES))' src/front/eval.c
+test "$(build/langc --kit check test/check/flag-elim-ok.lang)" = ok
+test "$(build/langc --kit check test/check/base-rule-law-ok.lang)" = ok
+
+# Emitted proofs keep kernel and prelude references free under local binders.
+cp test/lia/scope.lang "$tmp/lia-scope.lang"
+for name in LiaScopedRule LiaScopedHelper LiaScopedAlias; do
+  build/langc lia test/lia/scope.lang "$name" >>"$tmp/lia-scope.lang"
+done
+test "$(build/langc --kit check "$tmp/lia-scope.lang")" = ok
 echo 'review regressions: passed'

@@ -1,0 +1,30 @@
+def NatSubSwapLeProof : NatSubSwapLe :=
+  fun (c : Nat) (m : Nat) (p : Nat) (h1 : Path Flag (natLe (natSub c m) p) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub c p)
+        m)
+      (natLe c
+        (natAddSat p m))
+      flagYes
+      (natSubGalois c p m)
+      (trans Flag
+        (natLe c
+          (natAddSat p m))
+        (natLe c
+          (natAddSat m p))
+        flagYes
+        (cong
+          (fun (z : Nat) =>
+            natLe c z)
+          (h4AddComm p m))
+        (trans Flag
+          (natLe c
+            (natAddSat m p))
+          (natLe
+            (natSub c m)
+            p)
+          flagYes
+          (sym
+            (natSubGalois c m p))
+          h1))

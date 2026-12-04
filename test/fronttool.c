@@ -80,6 +80,26 @@ static int guest(const char *text, const char *want) {
   return checked(text, ORIGIN_PROGRAM, CHECK_GUEST, want);
 }
 
+static int kit_law_only(const char *text, int want_law) {
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  arena_init(&arena, (size_t)1 << 24);
+  diag_init(&diag);
+  int ok = lex_source(&arena, "test-law-only", text, strlen(text), &tokens, &diag)
+    && parse_source(&arena, "test-law-only", ORIGIN_PROGRAM, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_KIT);
+  int got = ok && machine.def_count > 0u ? machine.defs[machine.def_count - 1u].law_only : -1;
+  int passed = ok && got == want_law;
+  if (!passed)
+    fprintf(stderr, "FAIL law_only: wanted %d, got %d (%s): %s\n", want_law, got,
+            ok ? "ok" : diag.code == NULL ? "no diagnostic" : diag.code, text);
+  arena_release(&arena);
+  return passed;
+}
+
 static int normal_roundtrip_in(const char *domain_text, const char *type, const char *body) {
   char source[4096];
   char normal[2048];
@@ -508,6 +528,33 @@ int main(void) {
      is wrong. */
   ok &= guest("def keep : Sum Unit Unit -> Sum Unit Unit := fun c => c", NULL);
   ok &= guest("def three : Nat := 3", "REFUSE_KIT");
+  /* S11b U2 (Q-S11-6 (a), Q-S11b-4 (a)): Flag elim (small, large, roundtrip)
+     and VIS_LAW base rules R1..R10 (guest = REFUSE_KIT, kit marks law_only). */
+  ok &= normal_roundtrip("Flag -> Nat", "fun (f : Flag) => elim (fun (g : Flag) => Nat) 1 2 f");
+  ok &= domain("def flagAbs : (G : Type 0) -> Path Flag flagYes flagNo -> G :=\n"
+               "  fun (G : Type 0) (e : Path Flag flagYes flagNo) =>\n"
+               "    transp (fun (i : I) => elim (fun (g : Flag) => Type 0) Unit G (e @ i)) i0 unit", NULL);
+  ok &= guest("def r1 : (a : Nat) -> Path Flag (natLe a a) flagYes := natLeRefl", "REFUSE_KIT");
+  ok &= guest("def r2 : (a : Nat) -> Path Flag (natLe 0 a) flagYes := natLeZero", "REFUSE_KIT");
+  ok &= guest("def r3 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Flag (natLe a b) flagYes -> Path Flag (natLe b c) flagYes -> Path Flag (natLe a c) flagYes := natLeTrans", "REFUSE_KIT");
+  ok &= guest("def r4 : (a : Nat) -> (b : Nat) -> Path Flag (natLe b a) flagNo -> Path Flag (natLe (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a 1)) b) flagYes := natLeTotal", "REFUSE_KIT");
+  ok &= guest("def r5 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Nat (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b c)))) (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a c)))) := natAddLComm", "REFUSE_KIT");
+  ok &= guest("def r6 : (a : Nat) -> (b : Nat) -> Path Nat (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a (natSub b a))) (flagIf (natLe a b) b a) := natAddSubMax", "REFUSE_KIT");
+  ok &= guest("def r7 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Flag (natLe (natSub a b) c) (natLe a (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b c))) := natSubGalois", "REFUSE_KIT");
+  ok &= guest("def r8 : (m : Nat) -> Path Flag (natLe (option 18446744073709551615 (fun (s : Nat) => s) (natAdd (option 0 (fun (two : NonZero Nat) => natDiv m two) (nonZero 2)) (option 0 (fun (two : NonZero Nat) => natDiv m two) (nonZero 2)))) m) flagYes := natDivTwo", "REFUSE_KIT");
+  ok &= guest("def r9 : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) (flagIf (natLe a b) (natLe b a) flagNo) := natEqLe", "REFUSE_KIT");
+  ok &= guest("def r10 : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Nat a b := natEqPath", "REFUSE_KIT");
+  ok &= kit_law_only("def plain : (a : Nat) -> Path Flag (natLe a a) (natLe a a) := fun (a : Nat) => refl", 0);
+  ok &= kit_law_only("def l1 : (a : Nat) -> Path Flag (natLe a a) flagYes := natLeRefl", 1);
+  ok &= kit_law_only("def l2 : (a : Nat) -> Path Flag (natLe 0 a) flagYes := natLeZero", 1);
+  ok &= kit_law_only("def l3 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Flag (natLe a b) flagYes -> Path Flag (natLe b c) flagYes -> Path Flag (natLe a c) flagYes := natLeTrans", 1);
+  ok &= kit_law_only("def l4 : (a : Nat) -> (b : Nat) -> Path Flag (natLe b a) flagNo -> Path Flag (natLe (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a 1)) b) flagYes := natLeTotal", 1);
+  ok &= kit_law_only("def l5 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Nat (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b c)))) (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a c)))) := natAddLComm", 1);
+  ok &= kit_law_only("def l6 : (a : Nat) -> (b : Nat) -> Path Nat (option 18446744073709551615 (fun (s : Nat) => s) (natAdd a (natSub b a))) (flagIf (natLe a b) b a) := natAddSubMax", 1);
+  ok &= kit_law_only("def l7 : (a : Nat) -> (b : Nat) -> (c : Nat) -> Path Flag (natLe (natSub a b) c) (natLe a (option 18446744073709551615 (fun (s : Nat) => s) (natAdd b c))) := natSubGalois", 1);
+  ok &= kit_law_only("def l8 : (m : Nat) -> Path Flag (natLe (option 18446744073709551615 (fun (s : Nat) => s) (natAdd (option 0 (fun (two : NonZero Nat) => natDiv m two) (nonZero 2)) (option 0 (fun (two : NonZero Nat) => natDiv m two) (nonZero 2)))) m) flagYes := natDivTwo", 1);
+  ok &= kit_law_only("def l9 : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) (flagIf (natLe a b) (natLe b a) flagNo) := natEqLe", 1);
+  ok &= kit_law_only("def l10 : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Nat a b := natEqPath", 1);
   if (ok) puts("domain regressions: passed");
   return ok ? 0 : 1;
 }

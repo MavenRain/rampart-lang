@@ -1,0 +1,30 @@
+def NatPositiveProof : NatPositive :=
+  fun (n : Nat) (h1 : Path Flag (natEq n 0) flagNo) =>
+    elim
+      (fun (c1 : Flag) =>
+        (Path Flag (natLe n 0) c1) -> Path Flag (natLe 1 n) flagYes)
+      (fun (e1 : Path Flag (natLe n 0) flagYes) =>
+        h0Absurd
+          (Path Flag
+            (natLe 1 n)
+            flagYes)
+          (trans Flag flagYes
+            (natEq n 0)
+            flagNo
+            (sym
+              (trans Flag
+                (natEq n 0)
+                (natEq n n)
+                flagYes
+                (sym
+                  (cong
+                    (fun (z : Nat) =>
+                      natEq n z)
+                    (h1AntiSym n 0 e1
+                      (natLeZero n))))
+                (natEqSelf n)))
+            h1))
+      (fun (e2 : Path Flag (natLe n 0) flagNo) =>
+        natLeTotal 0 n e2)
+      (natLe n 0)
+      refl

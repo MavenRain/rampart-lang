@@ -5,24 +5,8 @@
 -- test/eval/step.lang in front, and this file has no copies of step.lang
 -- defs.
 
--- Premises (premise form, Q-S7-10). Each is a fact of the Nat, Wide or
--- holdLeak defs that a law takes as an argument. Nat has no eliminator,
--- and natLe and wideLe are stuck on a variable. The laws also take the
--- domain premises NatLeTrans and NatAddSatMono.
--- NatSubAddLe: 1 <= h and h <= g - x give x + h <= g (natSub stops at 0;
--- saturating add). The sum does not saturate: g - x >= 1 gives x < g.
-def NatSubAddLe : Type 0 := (x : Nat) -> (h : Nat) -> (g : Nat) -> Path Flag (natLe 1 h) flagYes ->
-    Path Flag (natLe h (natSub g x)) flagYes -> Path Flag (natLe (natAddSat x h) g) flagYes
--- NatAddSatMonoRight: d <= d2 gives a + d <= a + d2 (saturating add).
--- NatAddSatMono of the domain is the same fact for the left argument.
-def NatAddSatMonoRight : Type 0 := (a : Nat) -> (d : Nat) -> (d2 : Nat) -> Path Flag (natLe d d2) flagYes ->
-    Path Flag (natLe (natAddSat a d) (natAddSat a d2)) flagYes
--- NatSubAntiRight: c <= c2 gives a - c2 <= a - c. NatSubMonoLeft: a <= a2
--- gives a - c <= a2 - c (natSub stops at 0).
-def NatSubAntiRight : Type 0 := (a : Nat) -> (c : Nat) -> (c2 : Nat) -> Path Flag (natLe c c2) flagYes ->
-    Path Flag (natLe (natSub a c2) (natSub a c)) flagYes
-def NatSubMonoLeft : Type 0 := (a : Nat) -> (a2 : Nat) -> (c : Nat) -> Path Flag (natLe a a2) flagYes ->
-    Path Flag (natLe (natSub a c) (natSub a2 c)) flagYes
+-- Residue premises (Q-S7-10, S11b U4). Proved arithmetic premises and the
+-- shared residue premises moved to the -- S11 block of domain/domain.lang.
 -- HoldLeakMono: more ticks do not leak less (a fact of natDiv, natMod,
 -- natMulSat and natAddSat in holdLeak).
 def HoldLeakMono : Type 0 := (b : HoldBudget) -> (e : Nat) -> (e2 : Nat) -> Path Flag (natLe e e2) flagYes ->
@@ -37,42 +21,40 @@ def WideLeEqRight : Type 0 := (x : Wide) -> (y : Wide) -> (z : Wide) -> Path Fla
 -- holdLawGrantRoom: a grant leaves room for one full hold. When the hold
 -- is 1 tick or more and the lease step at the tick t is a grant, the
 -- charge left plus the hold is at most the budget.
-def holdLawGrantRoom : (sa : NatSubAddLe) -> (b : HoldBudget) -> (u : HoldUse) -> (t : Nat) -> HoldPositive b ->
+def holdLawGrantRoom : (b : HoldBudget) -> (u : HoldUse) -> (t : Nat) -> HoldPositive b ->
     Path Flag (holdLeaseFlag b u t) flagYes ->
     Path Flag (natLe (natAddSat (holdLeft b u t) (hbHoldOf b)) (hbBudgetOf b)) flagYes :=
-  fun (sa : NatSubAddLe) (b : HoldBudget) (u : HoldUse) (t : Nat) (hp : HoldPositive b)
+  fun (b : HoldBudget) (u : HoldUse) (t : Nat) (hp : HoldPositive b)
       (gr : Path Flag (holdLeaseFlag b u t) flagYes) =>
-    sa (holdLeft b u t) (hbHoldOf b) (hbBudgetOf b) hp gr
+    NatSubAddLeProof (holdLeft b u t) (hbHoldOf b) (hbBudgetOf b) hp gr
 
 -- holdLawLeftMono: the charge left does not grow with time.
-def holdLawLeftMono : (sr : NatSubAntiRight) -> (sl : NatSubMonoLeft) -> (lm : HoldLeakMono) -> (b : HoldBudget) ->
+def holdLawLeftMono : (lm : HoldLeakMono) -> (b : HoldBudget) ->
     (u : HoldUse) -> (t : Nat) -> (t2 : Nat) -> Path Flag (natLe t t2) flagYes ->
     Path Flag (natLe (holdLeft b u t2) (holdLeft b u t)) flagYes :=
-  fun (sr : NatSubAntiRight) (sl : NatSubMonoLeft) (lm : HoldLeakMono) (b : HoldBudget) (u : HoldUse) (t : Nat)
+  fun (lm : HoldLeakMono) (b : HoldBudget) (u : HoldUse) (t : Nat)
       (t2 : Nat) (hl : Path Flag (natLe t t2) flagYes) =>
-    sr (huUsedOf u) (holdLeak b (natSub t (huAtOf u))) (holdLeak b (natSub t2 (huAtOf u)))
-      (lm b (natSub t (huAtOf u)) (natSub t2 (huAtOf u)) (sl t t2 (huAtOf u) hl))
+    NatSubAntiRightProof (huUsedOf u) (holdLeak b (natSub t (huAtOf u))) (holdLeak b (natSub t2 (huAtOf u)))
+      (lm b (natSub t (huAtOf u)) (natSub t2 (huAtOf u)) (NatSubMonoLeftProof t t2 (huAtOf u) hl))
 
 -- holdLawDropInBudget (the step lemma of row 21): a lease does not put
 -- the charge above the budget. The lease gets its grant at the tick since
 -- and drops at the tick t, with since <= t and at most one hold of ticks
 -- between them. The entry u is the same at the grant and at the drop: the
 -- key has one lease at a time.
-def holdLawDropInBudget : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (sr : NatSubAntiRight) -> (sl : NatSubMonoLeft) -> (lm : HoldLeakMono) -> (b : HoldBudget) -> (u : HoldUse) ->
+def holdLawDropInBudget : (lm : HoldLeakMono) -> (b : HoldBudget) -> (u : HoldUse) ->
     (since : Nat) -> (t : Nat) -> HoldPositive b -> Path Flag (holdLeaseFlag b u since) flagYes ->
     Path Flag (natLe since t) flagYes -> Path Flag (natLe (natSub t since) (hbHoldOf b)) flagYes ->
     Path Flag (natLe (huUsedOf (holdDrop b u since t)) (hbBudgetOf b)) flagYes :=
-  fun (tr : NatLeTrans) (sa : NatSubAddLe) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sr : NatSubAntiRight)
-      (sl : NatSubMonoLeft) (lm : HoldLeakMono) (b : HoldBudget) (u : HoldUse) (since : Nat) (t : Nat)
+  fun (lm : HoldLeakMono) (b : HoldBudget) (u : HoldUse) (since : Nat) (t : Nat)
       (hp : HoldPositive b) (gr : Path Flag (holdLeaseFlag b u since) flagYes)
       (hl : Path Flag (natLe since t) flagYes) (hh : Path Flag (natLe (natSub t since) (hbHoldOf b)) flagYes) =>
-    tr (natAddSat (holdLeft b u t) (natSub t since)) (natAddSat (holdLeft b u since) (hbHoldOf b)) (hbBudgetOf b)
-      (tr (natAddSat (holdLeft b u t) (natSub t since)) (natAddSat (holdLeft b u since) (natSub t since))
+    NatLeTransProof (natAddSat (holdLeft b u t) (natSub t since)) (natAddSat (holdLeft b u since) (hbHoldOf b)) (hbBudgetOf b)
+      (NatLeTransProof (natAddSat (holdLeft b u t) (natSub t since)) (natAddSat (holdLeft b u since) (natSub t since))
         (natAddSat (holdLeft b u since) (hbHoldOf b))
-        (am (holdLeft b u t) (holdLeft b u since) (natSub t since) (holdLawLeftMono sr sl lm b u since t hl))
-        (ar (holdLeft b u since) (natSub t since) (hbHoldOf b) hh))
-      (holdLawGrantRoom sa b u since hp gr)
+        (NatAddSatMonoProof (holdLeft b u t) (holdLeft b u since) (natSub t since) (holdLawLeftMono lm b u since t hl))
+        (NatAddSatMonoRightProof (holdLeft b u since) (natSub t since) (hbHoldOf b) hh))
+      (holdLawGrantRoom b u since hp gr)
 
 -- holdLawDropInBudgetNanos (the law of row 21, Q-S8-7 (a)): each duration
 -- of the budget is a whole count of ticks (WholeTicks; hn, gn and wn are
@@ -80,16 +62,14 @@ def holdLawDropInBudget : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : NatAd
 -- the charge after the drop, in nanoseconds, is at most gn. The proof
 -- uses the budget premise. The hold premise and the window premise give
 -- the scope of the law.
-def holdLawDropInBudgetNanos : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : NatAddSatMono) ->
-    (ar : NatAddSatMonoRight) -> (sr : NatSubAntiRight) -> (sl : NatSubMonoLeft) -> (lm : HoldLeakMono) ->
+def holdLawDropInBudgetNanos : (lm : HoldLeakMono) ->
     (wm : WideMulMonoLeft) -> (we : WideLeEqRight) -> (p : Params) -> (hn : Nat) -> (gn : Nat) -> (wn : Nat) ->
     (b : HoldBudget) -> (u : HoldUse) -> (since : Nat) -> (t : Nat) -> WholeTicks p hn (hbHoldOf b) ->
     WholeTicks p gn (hbBudgetOf b) -> WholeTicks p wn (hbWindowOf b) -> HoldPositive b ->
     Path Flag (holdLeaseFlag b u since) flagYes -> Path Flag (natLe since t) flagYes ->
     Path Flag (natLe (natSub t since) (hbHoldOf b)) flagYes ->
     Path Flag (wideLe (wideMul (huUsedOf (holdDrop b u since t)) nanosPerSecond) (wideMul gn (ticksPerSecondOf p))) flagYes :=
-  fun (tr : NatLeTrans) (sa : NatSubAddLe) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sr : NatSubAntiRight)
-      (sl : NatSubMonoLeft) (lm : HoldLeakMono) (wm : WideMulMonoLeft) (we : WideLeEqRight) (p : Params) (hn : Nat)
+  fun (lm : HoldLeakMono) (wm : WideMulMonoLeft) (we : WideLeEqRight) (p : Params) (hn : Nat)
       (gn : Nat) (wn : Nat) (b : HoldBudget) (u : HoldUse) (since : Nat) (t : Nat)
       (th : WholeTicks p hn (hbHoldOf b)) (tg : WholeTicks p gn (hbBudgetOf b))
       (tw : WholeTicks p wn (hbWindowOf b)) (hp : HoldPositive b)
@@ -98,7 +78,7 @@ def holdLawDropInBudgetNanos : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : 
     we (wideMul (huUsedOf (holdDrop b u since t)) nanosPerSecond) (wideMul (hbBudgetOf b) nanosPerSecond)
       (wideMul gn (ticksPerSecondOf p))
       (wm (huUsedOf (holdDrop b u since t)) (hbBudgetOf b) nanosPerSecond
-        (holdLawDropInBudget tr sa am ar sr sl lm b u since t hp gr hl hh))
+        (holdLawDropInBudget lm b u since t hp gr hl hh))
       tg
 
 -- Closed instances at the budget of the opening read: hold 1 s, budget
@@ -115,21 +95,17 @@ def admitOpenWholeBudget : Path Flag (wholeTicksFlag admitParams 10000000000 (hb
 def admitOpenWholeWindow : Path Flag (wholeTicksFlag admitParams 300000000000 (hbWindowOf admitOpen)) flagYes := refl
 -- The entry (9, 0) at the tick 0: 1 tick of budget is left, so the lease
 -- step is a grant. A drop at the tick 1 gives the charge 10.
-def admitGrantRoomUse : (sa : NatSubAddLe) -> Path Flag (natLe (natAddSat (holdLeft admitOpen (holdUseOf 9 0) 0) 1) 10) flagYes :=
-  fun (sa : NatSubAddLe) => holdLawGrantRoom sa admitOpen (holdUseOf 9 0) 0 admitOpenPositive refl
-def admitDropUse : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (sr : NatSubAntiRight) -> (sl : NatSubMonoLeft) -> (lm : HoldLeakMono) ->
+def admitGrantRoomUse : Path Flag (natLe (natAddSat (holdLeft admitOpen (holdUseOf 9 0) 0) 1) 10) flagYes :=
+  holdLawGrantRoom admitOpen (holdUseOf 9 0) 0 admitOpenPositive refl
+def admitDropUse : (lm : HoldLeakMono) ->
     Path Flag (natLe (huUsedOf (holdDrop admitOpen (holdUseOf 9 0) 0 1)) 10) flagYes :=
-  fun (tr : NatLeTrans) (sa : NatSubAddLe) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sr : NatSubAntiRight)
-      (sl : NatSubMonoLeft) (lm : HoldLeakMono) =>
-    holdLawDropInBudget tr sa am ar sr sl lm admitOpen (holdUseOf 9 0) 0 1 admitOpenPositive refl refl refl
-def admitDropNanosUse : (tr : NatLeTrans) -> (sa : NatSubAddLe) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (sr : NatSubAntiRight) -> (sl : NatSubMonoLeft) -> (lm : HoldLeakMono) -> (wm : WideMulMonoLeft) ->
+  fun (lm : HoldLeakMono) =>
+    holdLawDropInBudget lm admitOpen (holdUseOf 9 0) 0 1 admitOpenPositive refl refl refl
+def admitDropNanosUse : (lm : HoldLeakMono) -> (wm : WideMulMonoLeft) ->
     (we : WideLeEqRight) ->
     Path Flag (wideLe (wideMul (huUsedOf (holdDrop admitOpen (holdUseOf 9 0) 0 1)) nanosPerSecond) (wideMul 10000000000 (ticksPerSecondOf admitParams))) flagYes :=
-  fun (tr : NatLeTrans) (sa : NatSubAddLe) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sr : NatSubAntiRight)
-      (sl : NatSubMonoLeft) (lm : HoldLeakMono) (wm : WideMulMonoLeft) (we : WideLeEqRight) =>
-    holdLawDropInBudgetNanos tr sa am ar sr sl lm wm we admitParams 1000000000 10000000000 300000000000 admitOpen
+  fun (lm : HoldLeakMono) (wm : WideMulMonoLeft) (we : WideLeEqRight) =>
+    holdLawDropInBudgetNanos lm wm we admitParams 1000000000 10000000000 300000000000 admitOpen
       (holdUseOf 9 0) 0 1 admitOpenWholeHold admitOpenWholeBudget admitOpenWholeWindow admitOpenPositive refl refl refl
 -- The same facts by computation, and the two other lease cases: a refusal
 -- at the budget, and a grant after 30 ticks of leak.
@@ -138,45 +114,39 @@ def admitRefuseAt : Path Flag (holdLeaseFlag admitOpen (holdUseOf 10 0) 0) flagN
 def admitLeakAt : Path Flag (holdLeaseFlag admitOpen (holdUseOf 10 0) 30) flagYes := refl
 
 -- S8 U3 (rows 29 and 30): the frame read laws.
--- FrameBodyCapMono: a <= b and b in the snap range give
--- frameBodyCap a <= frameBodyCap b (a fact of the Nat defs in
--- frameBodySum). The range premise is necessary: frameBodyCap is 0 past
--- the range.
-def FrameBodyCapMono : Type 0 := (a : Nat) -> (b : Nat) -> Path Flag (natLe a b) flagYes -> FrameInRange b ->
-    Path Flag (natLe (frameBodyCap a) (frameBodyCap b)) flagYes
+-- FrameBodyCapMono is in the -- S11 block of domain/domain.lang.
 
 -- frameLawBodyCap: a head that passes the two checks has a body of at
 -- most frameBodyCap limit.
-def frameLawBodyCap : (tr : NatLeTrans) -> (cm : FrameBodyCapMono) -> (limit : Nat) -> (h : FrameHead) ->
+def frameLawBodyCap : (cm : FrameBodyCapMono) -> (limit : Nat) -> (h : FrameHead) ->
     FrameInRange limit -> Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
     Path Flag (natLe (frameBodyOf h) (frameBodyCap limit)) flagYes :=
-  fun (tr : NatLeTrans) (cm : FrameBodyCapMono) (limit : Nat) (h : FrameHead) (ir : FrameInRange limit)
+  fun (cm : FrameBodyCapMono) (limit : Nat) (h : FrameHead) (ir : FrameInRange limit)
       (rk : Path Flag (frameRawFlag limit h) flagYes) (bk : Path Flag (frameBodyFlag h) flagYes) =>
-    tr (frameBodyOf h) (frameBodyCap (frameRawOf h)) (frameBodyCap limit) bk (cm (frameRawOf h) limit rk ir)
+    NatLeTransProof (frameBodyOf h) (frameBodyCap (frameRawOf h)) (frameBodyCap limit) bk (cm (frameRawOf h) limit rk ir)
 
 -- frameLawWireCap (the step lemma of row 29): the wire bytes of one frame
 -- that passes the two checks are at most frameWireCap limit.
-def frameLawWireCap : (tr : NatLeTrans) -> (ar : NatAddSatMonoRight) -> (cm : FrameBodyCapMono) -> (limit : Nat) ->
+def frameLawWireCap : (cm : FrameBodyCapMono) -> (limit : Nat) ->
     (h : FrameHead) -> FrameInRange limit -> Path Flag (frameRawFlag limit h) flagYes ->
     Path Flag (frameBodyFlag h) flagYes -> Path Flag (natLe (frameWireBytes h) (frameWireCap limit)) flagYes :=
-  fun (tr : NatLeTrans) (ar : NatAddSatMonoRight) (cm : FrameBodyCapMono) (limit : Nat) (h : FrameHead)
+  fun (cm : FrameBodyCapMono) (limit : Nat) (h : FrameHead)
       (ir : FrameInRange limit) (rk : Path Flag (frameRawFlag limit h) flagYes)
       (bk : Path Flag (frameBodyFlag h) flagYes) =>
-    ar frameHeadBytes (frameBodyOf h) (frameBodyCap limit) (frameLawBodyCap tr cm limit h ir rk bk)
+    NatAddSatMonoRightProof frameHeadBytes (frameBodyOf h) (frameBodyCap limit) (frameLawBodyCap cm limit h ir rk bk)
 
 -- frameLawHeldCap: the two buffers of one read hold at most
 -- frameHeldCap limit bytes.
-def frameLawHeldCap : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (cm : FrameBodyCapMono) -> (limit : Nat) -> (h : FrameHead) -> FrameInRange limit ->
+def frameLawHeldCap : (cm : FrameBodyCapMono) -> (limit : Nat) -> (h : FrameHead) -> FrameInRange limit ->
     Path Flag (frameRawFlag limit h) flagYes -> Path Flag (frameBodyFlag h) flagYes ->
     Path Flag (natLe (frameHeldBytes h) (frameHeldCap limit)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (cm : FrameBodyCapMono) (limit : Nat)
+  fun (cm : FrameBodyCapMono) (limit : Nat)
       (h : FrameHead) (ir : FrameInRange limit) (rk : Path Flag (frameRawFlag limit h) flagYes)
       (bk : Path Flag (frameBodyFlag h) flagYes) =>
-    tr (natAddSat (frameBodyOf h) (frameRawOf h)) (natAddSat (frameBodyCap limit) (frameRawOf h))
+    NatLeTransProof (natAddSat (frameBodyOf h) (frameRawOf h)) (natAddSat (frameBodyCap limit) (frameRawOf h))
       (natAddSat (frameBodyCap limit) limit)
-      (am (frameBodyOf h) (frameBodyCap limit) (frameRawOf h) (frameLawBodyCap tr cm limit h ir rk bk))
-      (ar (frameBodyCap limit) (frameRawOf h) limit rk)
+      (NatAddSatMonoProof (frameBodyOf h) (frameBodyCap limit) (frameRawOf h) (frameLawBodyCap cm limit h ir rk bk))
+      (NatAddSatMonoRightProof (frameBodyCap limit) (frameRawOf h) limit rk)
 
 -- Closed instances at the limit of the opening read (row 30:
 -- syncFrameOf admitParams is 4194304). The body cap is 4893386, the
@@ -184,15 +154,14 @@ def frameLawHeldCap : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddS
 def admitFrameInRange : Path Flag (natLe (frameBodySum (syncFrameOf admitParams)) snapInputMax) flagYes := refl
 def admitFrameWireCapIs : Path Flag (natEq (syncFrameReadCap admitParams) 4893394) flagYes := refl
 def admitFrameHeldCapIs : Path Flag (natEq (frameHeldCap (syncFrameOf admitParams)) 9087690) flagYes := refl
-def admitFrameWireUse : (tr : NatLeTrans) -> (ar : NatAddSatMonoRight) -> (cm : FrameBodyCapMono) ->
+def admitFrameWireUse : (cm : FrameBodyCapMono) ->
     Path Flag (natLe (frameWireBytes (frameHeadOf 4194304 4893386)) (frameWireCap (syncFrameOf admitParams))) flagYes :=
-  fun (tr : NatLeTrans) (ar : NatAddSatMonoRight) (cm : FrameBodyCapMono) =>
-    frameLawWireCap tr ar cm (syncFrameOf admitParams) (frameHeadOf 4194304 4893386) admitFrameInRange refl refl
-def admitFrameHeldUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (cm : FrameBodyCapMono) ->
+  fun (cm : FrameBodyCapMono) =>
+    frameLawWireCap cm (syncFrameOf admitParams) (frameHeadOf 4194304 4893386) admitFrameInRange refl refl
+def admitFrameHeldUse : (cm : FrameBodyCapMono) ->
     Path Flag (natLe (frameHeldBytes (frameHeadOf 4194304 4893386)) (frameHeldCap (syncFrameOf admitParams))) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (cm : FrameBodyCapMono) =>
-    frameLawHeldCap tr am ar cm (syncFrameOf admitParams) (frameHeadOf 4194304 4893386) admitFrameInRange refl refl
+  fun (cm : FrameBodyCapMono) =>
+    frameLawHeldCap cm (syncFrameOf admitParams) (frameHeadOf 4194304 4893386) admitFrameInRange refl refl
 -- The checks by computation: a raw length at the limit passes and one
 -- byte more does not; a body of one byte above the cap does not pass;
 -- the cap is 0 past the snap range.
@@ -215,14 +184,14 @@ def classLawPoolCap : (pool : ClassPermits) -> (u : ClassUse) -> ClassEnforcing 
     Path Flag (natLe (cuHeldOf (classTake u)) (cpCapacityOf pool)) flagYes :=
   fun (pool : ClassPermits) (u : ClassUse) (en : ClassEnforcing pool)
       (ck : Path Flag (classPoolFlag pool u) flagYes) => ck
-def classLawRoom : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (pool : ClassPermits) -> (u : ClassUse) ->
+def classLawRoom : (pool : ClassPermits) -> (u : ClassUse) ->
     (bound : Nat) -> Path Flag (natLe (cuHeldOf u) bound) flagYes ->
     Path Flag (natLe (natAddSat bound 1) (cpCapacityOf pool)) flagYes ->
     Path Flag (classPoolFlag pool u) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (pool : ClassPermits) (u : ClassUse) (bound : Nat)
+  fun (pool : ClassPermits) (u : ClassUse) (bound : Nat)
       (hb : Path Flag (natLe (cuHeldOf u) bound) flagYes)
       (hc : Path Flag (natLe (natAddSat bound 1) (cpCapacityOf pool)) flagYes) =>
-    tr (natAddSat (cuHeldOf u) 1) (natAddSat bound 1) (cpCapacityOf pool) (am (cuHeldOf u) bound 1 hb) hc
+    NatLeTransProof (natAddSat (cuHeldOf u) 1) (natAddSat bound 1) (cpCapacityOf pool) (NatAddSatMonoProof (cuHeldOf u) bound 1 hb) hc
 def classLawFirst : (pool : ClassPermits) -> ClassEnforcing pool ->
     Path Flag (classPoolFlag pool classUseNone) flagYes :=
   fun (pool : ClassPermits) (en : ClassEnforcing pool) => en
@@ -295,111 +264,96 @@ def syncSeesStallOver : Path Nat (syncAdmitIndex (syncAdmitPublic 1 0 syncBudget
 def syncSeesPublicFull : Path Nat (syncAdmitIndex (syncAdmitPublic 1 0 syncBudgetEpoch holdUseNone 0 (blsKeyOf 9) (reservedPoolOf 0 1 rsvNil))) 2 := refl
 def syncSeesOpeningCap : Path Nat (syncChargeCap 2 admitOpen) 11 := refl
 
--- S8 unit U6: law D1 (amplification). File premises: facts of saturating
--- arithmetic with no proof in the kit (Nat has no eliminator).
-def NatAddSatLeLeft : Type 0 :=
-  (a : Nat) -> (d : Nat) -> Path Flag (natLe a (natAddSat a d)) flagYes
-def NatMulSatMonoRight : Type 0 :=
-  (k : Nat) -> (x : Nat) -> (y : Nat) -> Path Flag (natLe x y) flagYes ->
-    Path Flag (natLe (natMulSat k x) (natMulSat k y)) flagYes
-def NatMulSatSplit : Type 0 :=
-  (k : Nat) -> (x : Nat) -> (y : Nat) ->
-    Path Flag (natLe (natMulSat k (natAddSat x y)) (natAddSat (natMulSat k x) (natMulSat k y))) flagYes
-def AmpBoundStep : Type 0 :=
-  (b : Nat) -> (x : Nat) -> (y : Nat) ->
-    Path Flag (natLe (natAddSat (ampBound b x) (natMulSat ampUnitCap y)) (ampBound b (natAddSat x y))) flagYes
-def AmpBoundJoin : Type 0 :=
-  (b : Nat) -> (b2 : Nat) -> (x : Nat) -> (y : Nat) ->
-    Path Flag (natLe (natAddSat (ampBound b x) (ampBound b2 y)) (ampBound (natAddSat b b2) (natAddSat x y))) flagYes
+-- S8 unit U6: law D1 (amplification). Residue premises NatMulSatMonoRight,
+-- NatMulSatSplit and NatMulSatMerge are in domain/domain.lang.
 -- The step law: the D1 flag stays after a step with the step premise.
-def ampLawStep : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bs : AmpBoundStep) -> (b : Nat) -> (l : AmpLedger) -> (w : Nat) -> (n : Nat) ->
+def ampLawStep : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> (b : Nat) -> (l : AmpLedger) -> (w : Nat) -> (n : Nat) ->
     Path Flag (ampFlag b l) flagYes -> Path Flag (ampStepFlag w n) flagYes ->
     Path Flag (ampFlag b (ampStep l w n)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bs : AmpBoundStep)
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge)
       (b : Nat) (l : AmpLedger) (w : Nat) (n : Nat)
       (hi : Path Flag (ampFlag b l) flagYes) (hs : Path Flag (ampStepFlag w n) flagYes) =>
-    tr (ampScaled (natAddSat (ampWorkOf l) w))
+    NatLeTransProof (ampScaled (natAddSat (ampWorkOf l) w))
        (natAddSat (ampScaled (ampWorkOf l)) (ampScaled w))
        (ampBound b (natAddSat (ampBytesOf l) n))
        (sp frameHeadBytes (ampWorkOf l) w)
-       (tr (natAddSat (ampScaled (ampWorkOf l)) (ampScaled w))
+       (NatLeTransProof (natAddSat (ampScaled (ampWorkOf l)) (ampScaled w))
            (natAddSat (ampBound b (ampBytesOf l)) (ampScaled w))
            (ampBound b (natAddSat (ampBytesOf l) n))
-           (am (ampScaled (ampWorkOf l)) (ampBound b (ampBytesOf l)) (ampScaled w) hi)
-           (tr (natAddSat (ampBound b (ampBytesOf l)) (ampScaled w))
+           (NatAddSatMonoProof (ampScaled (ampWorkOf l)) (ampBound b (ampBytesOf l)) (ampScaled w) hi)
+           (NatLeTransProof (natAddSat (ampBound b (ampBytesOf l)) (ampScaled w))
                (natAddSat (ampBound b (ampBytesOf l)) (natMulSat ampUnitCap n))
                (ampBound b (natAddSat (ampBytesOf l) n))
-               (ar (ampBound b (ampBytesOf l)) (ampScaled w) (natMulSat ampUnitCap n) hs)
-               (bs b (ampBytesOf l) n)))
+               (NatAddSatMonoRightProof (ampBound b (ampBytesOf l)) (ampScaled w) (natMulSat ampUnitCap n) hs)
+               (AmpBoundStepProof nmm b (ampBytesOf l) n)))
 -- The join law (the total): two ledgers with b and b2 give b + b2.
-def ampLawJoin : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bj : AmpBoundJoin) -> (b : Nat) -> (b2 : Nat) -> (l : AmpLedger) -> (m : AmpLedger) ->
+def ampLawJoin : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> (b : Nat) -> (b2 : Nat) -> (l : AmpLedger) -> (m : AmpLedger) ->
     Path Flag (ampFlag b l) flagYes -> Path Flag (ampFlag b2 m) flagYes ->
     Path Flag (ampFlag (natAddSat b b2) (ampJoin l m)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bj : AmpBoundJoin)
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge)
       (b : Nat) (b2 : Nat) (l : AmpLedger) (m : AmpLedger)
       (hl : Path Flag (ampFlag b l) flagYes) (hm : Path Flag (ampFlag b2 m) flagYes) =>
-    tr (ampScaled (natAddSat (ampWorkOf l) (ampWorkOf m)))
+    NatLeTransProof (ampScaled (natAddSat (ampWorkOf l) (ampWorkOf m)))
        (natAddSat (ampScaled (ampWorkOf l)) (ampScaled (ampWorkOf m)))
        (ampBound (natAddSat b b2) (natAddSat (ampBytesOf l) (ampBytesOf m)))
        (sp frameHeadBytes (ampWorkOf l) (ampWorkOf m))
-       (tr (natAddSat (ampScaled (ampWorkOf l)) (ampScaled (ampWorkOf m)))
+       (NatLeTransProof (natAddSat (ampScaled (ampWorkOf l)) (ampScaled (ampWorkOf m)))
            (natAddSat (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)))
            (ampBound (natAddSat b b2) (natAddSat (ampBytesOf l) (ampBytesOf m)))
-           (am (ampScaled (ampWorkOf l)) (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)) hl)
-           (tr (natAddSat (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)))
+           (NatAddSatMonoProof (ampScaled (ampWorkOf l)) (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)) hl)
+           (NatLeTransProof (natAddSat (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)))
                (natAddSat (ampBound b (ampBytesOf l)) (ampBound b2 (ampBytesOf m)))
                (ampBound (natAddSat b b2) (natAddSat (ampBytesOf l) (ampBytesOf m)))
-               (ar (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)) (ampBound b2 (ampBytesOf m)) hm)
-               (bj b b2 (ampBytesOf l) (ampBytesOf m))))
+               (NatAddSatMonoRightProof (ampBound b (ampBytesOf l)) (ampScaled (ampWorkOf m)) (ampBound b2 (ampBytesOf m)) hm)
+               (AmpBoundJoinProof nmm b b2 (ampBytesOf l) (ampBytesOf m))))
 -- A request with w units (the cap at most) and n bytes (the frame head
 -- at least) has the step premise.
-def ampLawRequest : (tr : NatLeTrans) -> (mr : NatMulSatMonoRight) -> (w : Nat) -> (n : Nat) ->
+def ampLawRequest : (mr : NatMulSatMonoRight) -> (w : Nat) -> (n : Nat) ->
     Path Flag (natLe w ampUnitCap) flagYes -> Path Flag (natLe frameHeadBytes n) flagYes ->
     Path Flag (ampStepFlag w n) flagYes :=
-  fun (tr : NatLeTrans) (mr : NatMulSatMonoRight) (w : Nat) (n : Nat)
+  fun (mr : NatMulSatMonoRight) (w : Nat) (n : Nat)
       (hw : Path Flag (natLe w ampUnitCap) flagYes) (hn : Path Flag (natLe frameHeadBytes n) flagYes) =>
-    tr (ampScaled w) (natMulSat ampUnitCap frameHeadBytes) (natMulSat ampUnitCap n)
+    NatLeTransProof (ampScaled w) (natMulSat ampUnitCap frameHeadBytes) (natMulSat ampUnitCap n)
        (mr frameHeadBytes w ampUnitCap hw)
        (mr ampUnitCap frameHeadBytes n hn)
 -- Three units of 1 at most give the cap of one request.
-def ampLawUnitCap : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (ua : Nat) -> (ub : Nat) -> (uc : Nat) -> Path Flag (natLe ua 1) flagYes -> Path Flag (natLe ub 1) flagYes ->
+def ampLawUnitCap : (ua : Nat) -> (ub : Nat) -> (uc : Nat) -> Path Flag (natLe ua 1) flagYes -> Path Flag (natLe ub 1) flagYes ->
     Path Flag (natLe uc 1) flagYes -> Path Flag (natLe (ampRequestUnits ua ub uc) ampUnitCap) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (ua : Nat) (ub : Nat) (uc : Nat)
+  fun (ua : Nat) (ub : Nat) (uc : Nat)
       (ha : Path Flag (natLe ua 1) flagYes) (hb : Path Flag (natLe ub 1) flagYes)
       (hc : Path Flag (natLe uc 1) flagYes) =>
-    tr (natAddSat ua (natAddSat ub uc)) (natAddSat 1 (natAddSat ub uc)) ampUnitCap
-       (am ua 1 (natAddSat ub uc) ha)
-       (ar 1 (natAddSat ub uc) 2
-           (tr (natAddSat ub uc) (natAddSat 1 uc) 2 (am ub 1 uc hb) (ar 1 uc 1 hc)))
+    NatLeTransProof (natAddSat ua (natAddSat ub uc)) (natAddSat 1 (natAddSat ub uc)) ampUnitCap
+       (NatAddSatMonoProof ua 1 (natAddSat ub uc) ha)
+       (NatAddSatMonoRightProof 1 (natAddSat ub uc) 2
+           (NatLeTransProof (natAddSat ub uc) (natAddSat 1 uc) 2 (NatAddSatMonoProof ub 1 uc hb) (NatAddSatMonoRightProof 1 uc 1 hc)))
 -- The wire bytes of a frame are the frame head at least.
-def frameLawWireHead : (al : NatAddSatLeLeft) -> (h : FrameHead) ->
+def frameLawWireHead : (h : FrameHead) ->
     Path Flag (natLe frameHeadBytes (frameWireBytes h)) flagYes :=
-  fun (al : NatAddSatLeLeft) (h : FrameHead) => al frameHeadBytes (frameBodyOf h)
+  fun (h : FrameHead) => NatAddSatLeLeftProof frameHeadBytes (frameBodyOf h)
 -- The start of the count: a ledger with b units at most has the flag.
-def ampLawStart : (tr : NatLeTrans) -> (mr : NatMulSatMonoRight) -> (al : NatAddSatLeLeft) -> (b : Nat) ->
+def ampLawStart : (mr : NatMulSatMonoRight) -> (b : Nat) ->
     (w : Nat) -> (n : Nat) -> Path Flag (natLe w b) flagYes -> Path Flag (ampFlag b (ampLedgerOf w n)) flagYes :=
-  fun (tr : NatLeTrans) (mr : NatMulSatMonoRight) (al : NatAddSatLeLeft) (b : Nat) (w : Nat) (n : Nat)
+  fun (mr : NatMulSatMonoRight) (b : Nat) (w : Nat) (n : Nat)
       (hw : Path Flag (natLe w b) flagYes) =>
-    tr (ampScaled w) (natMulSat frameHeadBytes b) (ampBound b n)
+    NatLeTransProof (ampScaled w) (natMulSat frameHeadBytes b) (ampBound b n)
        (mr frameHeadBytes w b hw)
-       (al (natMulSat frameHeadBytes b) (natMulSat ampUnitCap n))
+       (NatAddSatLeLeftProof (natMulSat frameHeadBytes b) (natMulSat ampUnitCap n))
 -- Law D1 for one peer: the flag stays after one request with three
 -- units of 1 at most and the wire bytes of its frame.
-def ampLawServe : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bs : AmpBoundStep) -> (mr : NatMulSatMonoRight) -> (al : NatAddSatLeLeft) -> (b : Nat) -> (l : AmpLedger) ->
+def ampLawServe : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> (mr : NatMulSatMonoRight) -> (b : Nat) -> (l : AmpLedger) ->
     (ua : Nat) -> (ub : Nat) -> (uc : Nat) -> (h : FrameHead) -> Path Flag (ampFlag b l) flagYes ->
     Path Flag (natLe ua 1) flagYes -> Path Flag (natLe ub 1) flagYes -> Path Flag (natLe uc 1) flagYes ->
     Path Flag (ampFlag b (ampStep l (ampRequestUnits ua ub uc) (frameWireBytes h))) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bs : AmpBoundStep)
-      (mr : NatMulSatMonoRight) (al : NatAddSatLeLeft) (b : Nat) (l : AmpLedger) (ua : Nat) (ub : Nat) (uc : Nat)
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge)
+      (mr : NatMulSatMonoRight) (b : Nat) (l : AmpLedger) (ua : Nat) (ub : Nat) (uc : Nat)
       (h : FrameHead) (hi : Path Flag (ampFlag b l) flagYes) (ha : Path Flag (natLe ua 1) flagYes)
       (hb : Path Flag (natLe ub 1) flagYes) (hc : Path Flag (natLe uc 1) flagYes) =>
-    ampLawStep tr am ar sp bs b l (ampRequestUnits ua ub uc) (frameWireBytes h) hi
-      (ampLawRequest tr mr (ampRequestUnits ua ub uc) (frameWireBytes h)
-        (ampLawUnitCap tr am ar ua ub uc ha hb hc) (frameLawWireHead al h))
+    ampLawStep sp nmm b l (ampRequestUnits ua ub uc) (frameWireBytes h) hi
+      (ampLawRequest mr (ampRequestUnits ua ub uc) (frameWireBytes h)
+        (ampLawUnitCap ua ub uc ha hb hc) (frameLawWireHead h))
 -- Closed instances (a case list at the def level).
 def ampSeesNone : Path Flag (ampFlag 0 ampLedgerNone) flagYes := refl
 def ampSeesBase : Path Nat (ampBase admitParams) 2 := refl
@@ -412,16 +366,15 @@ def ampSeesLeaseUnit : Path Flag (natLe (holdLeaseUnits admitOpen holdUseNone 0)
 def ampSeesPermitUnit : Path Flag (natLe (classServeUnits (permitsPerPeerOf admitParams) classPoolVote classUseNone) 1) flagYes := refl
 def ampSeesFrameUnit : Path Flag (natLe (frameServeUnits (syncFrameOf admitParams) (frameHeadOf 16 16) 16 flagYes) 1) flagYes := refl
 def ampSeesRequestFull : Path Nat (ampRequestUnits (holdLeaseUnits admitOpen holdUseNone 0) (classServeUnits (permitsPerPeerOf admitParams) classPoolVote classUseNone) (frameServeUnits (syncFrameOf admitParams) (frameHeadOf 16 16) 16 flagYes)) 3 := refl
-def ampServeUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bs : AmpBoundStep) -> (mr : NatMulSatMonoRight) -> (al : NatAddSatLeLeft) ->
-    Path Flag (ampFlag (ampBase admitParams) (ampStep (ampLedgerOf 2 0) (ampRequestUnits 1 1 1) (frameWireBytes (frameHeadOf 16 16)))) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bs : AmpBoundStep)
-      (mr : NatMulSatMonoRight) (al : NatAddSatLeLeft) =>
-    ampLawServe tr am ar sp bs mr al (ampBase admitParams) (ampLedgerOf 2 0) 1 1 1 (frameHeadOf 16 16) refl refl refl refl
-def ampJoinUse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bj : AmpBoundJoin) -> Path Flag (ampFlag (natAddSat 2 2) (ampJoin (ampLedgerOf 2 0) (ampLedgerOf 5 8))) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bj : AmpBoundJoin) =>
-    ampLawJoin tr am ar sp bj 2 2 (ampLedgerOf 2 0) (ampLedgerOf 5 8) refl refl
+def ampServeUse : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> (mr : NatMulSatMonoRight) -> Path Flag (ampFlag (ampBase admitParams) (ampStep (ampLedgerOf 2 0) (ampRequestUnits 1 1 1) (frameWireBytes (frameHeadOf 16 16)))) flagYes :=
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge)
+      (mr : NatMulSatMonoRight) =>
+    ampLawServe sp nmm mr (ampBase admitParams) (ampLedgerOf 2 0) 1 1 1 (frameHeadOf 16 16) refl refl refl refl
+def ampJoinUse : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> Path Flag (ampFlag (natAddSat 2 2) (ampJoin (ampLedgerOf 2 0) (ampLedgerOf 5 8))) flagYes :=
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge) =>
+    ampLawJoin sp nmm 2 2 (ampLedgerOf 2 0) (ampLedgerOf 5 8) refl refl
 
 -- S8 U7 (law D2, rows 20 and 26; Q-S8-19 to Q-S8-21): a public flood
 -- does not take the committee reserve. The laws hold for each
@@ -440,15 +393,15 @@ def poolPublicRun : BlsKeys -> ReservedPool -> ReservedPool :=
     (fun (k : BlsPublicKey) (rest : BlsKeys) (ih : ReservedPool) => poolStateOf (poolTryAcquire k tierPublic ih)) ks
 -- Law 1: a public step (grant or refuse) keeps the reserve list and the
 -- free reserve of each key.
-def poolLawPublicKeeps : (fe : FlagElim) -> (k : BlsPublicKey) -> (s : ReservedPool) ->
+def poolLawPublicKeeps : (k : BlsPublicKey) -> (s : ReservedPool) ->
     Path Reserves (poolReservesOf (poolStateOf (poolTryAcquire k tierPublic s))) (poolReservesOf s) :=
-  fun (fe : FlagElim) (k : BlsPublicKey) (s : ReservedPool) =>
-    fe (fun (c : Flag) => Path Reserves (poolReservesOf (poolStateOf (flagIf c (syncPublicRefuse s) (syncPublicGrant s)))) (poolReservesOf s))
+  fun (k : BlsPublicKey) (s : ReservedPool) =>
+    flagElim (fun (c : Flag) => Path Reserves (poolReservesOf (poolStateOf (flagIf c (syncPublicRefuse s) (syncPublicGrant s)))) (poolReservesOf s))
       refl refl (natEq (poolPublicFreeOf s) 0)
-def poolLawPublicView : (fe : FlagElim) -> (k : BlsPublicKey) -> (key : BlsPublicKey) -> (s : ReservedPool) ->
+def poolLawPublicView : (k : BlsPublicKey) -> (key : BlsPublicKey) -> (s : ReservedPool) ->
     Path Nat (poolKeyFree (poolStateOf (poolTryAcquire k tierPublic s)) key) (poolKeyFree s key) :=
-  fun (fe : FlagElim) (k : BlsPublicKey) (key : BlsPublicKey) (s : ReservedPool) =>
-    fe (fun (c : Flag) => Path Nat (poolKeyFree (poolStateOf (flagIf c (syncPublicRefuse s) (syncPublicGrant s))) key) (poolKeyFree s key))
+  fun (k : BlsPublicKey) (key : BlsPublicKey) (s : ReservedPool) =>
+    flagElim (fun (c : Flag) => Path Nat (poolKeyFree (poolStateOf (flagIf c (syncPublicRefuse s) (syncPublicGrant s))) key) (poolKeyFree s key))
       refl refl (natEq (poolPublicFreeOf s) 0)
 -- Law 2: a committee step with free reserve gives a reserve permit, does
 -- not touch the public share, lowers the free reserve of that key by 1
@@ -461,51 +414,51 @@ def poolLawCommitteePublicSame : (key : BlsPublicKey) -> (s : ReservedPool) -> P
     Path Nat (poolPublicFreeOf (poolStateOf (poolTryAcquire key tierCommittee s))) (poolPublicFreeOf s) :=
   fun (key : BlsPublicKey) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
     cong (fun (c : Flag) => poolPublicFreeOf (poolStateOf (flagIf c (poolTakePublic (poolTouch key s)) (poolReserveGrant key s)))) e
-def poolLawSetFree : (fe : FlagElim) -> (nq : NatEqSelf) -> (full : Nat) -> (k : BlsPublicKey) -> (v : Nat) -> (xs : Reserves) ->
+def poolLawSetFree : (full : Nat) -> (k : BlsPublicKey) -> (v : Nat) -> (xs : Reserves) ->
     Path Nat (reserveFree full k (reserveSet k v xs)) v :=
-  fun (fe : FlagElim) (nq : NatEqSelf) (full : Nat) (k : BlsPublicKey) (v : Nat) (xs : Reserves) =>
+  fun (full : Nat) (k : BlsPublicKey) (v : Nat) (xs : Reserves) =>
     elim (fun (t : Reserves) => Path Nat (reserveFree full k (reserveSet k v t)) v)
-      (cong (fun (c : Flag) => flagIf c v full) (nq (blsKeyKey k)))
+      (cong (fun (c : Flag) => flagIf c v full) (NatEqSelfProof (blsKeyKey k)))
       (fun (h : BlsPublicKey) (n : Nat) (rest : Reserves) (ih : Path Nat (reserveFree full k (reserveSet k v rest)) v) =>
-        fe (fun (c : Flag) => Path Flag (blsKeySame k h) c ->
+        flagElim (fun (c : Flag) => Path Flag (blsKeySame k h) c ->
             Path Nat (reserveFree full k (flagIf c (rsvCons h v rest) (rsvCons h n (reserveSet k v rest)))) v)
           (fun (e : Path Flag (blsKeySame k h) flagYes) => cong (fun (c : Flag) => flagIf c v (reserveFree full k rest)) e)
           (fun (e : Path Flag (blsKeySame k h) flagNo) =>
             trans Nat (flagIf (blsKeySame k h) n (reserveFree full k (reserveSet k v rest))) (reserveFree full k (reserveSet k v rest)) v
               (cong (fun (c : Flag) => flagIf c n (reserveFree full k (reserveSet k v rest))) e) ih)
           (blsKeySame k h) refl) xs
-def poolLawCommitteeCount : (fe : FlagElim) -> (nq : NatEqSelf) -> (key : BlsPublicKey) -> (s : ReservedPool) ->
+def poolLawCommitteeCount : (key : BlsPublicKey) -> (s : ReservedPool) ->
     Path Flag (natEq (poolKeyFree s key) 0) flagNo ->
     Path Nat (poolKeyFree (poolStateOf (poolTryAcquire key tierCommittee s)) key) (natSub (poolKeyFree s key) 1) :=
-  fun (fe : FlagElim) (nq : NatEqSelf) (key : BlsPublicKey) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
+  fun (key : BlsPublicKey) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
     trans Nat (poolKeyFree (poolStateOf (poolTryAcquire key tierCommittee s)) key)
       (reserveFree (poolPerKeyOf s) key (reserveSet key (natSub (poolKeyFree s key) 1) (poolReservesOf s)))
       (natSub (poolKeyFree s key) 1)
       (cong (fun (c : Flag) => poolKeyFree (poolStateOf (flagIf c (poolTakePublic (poolTouch key s)) (poolReserveGrant key s))) key) e)
-      (poolLawSetFree fe nq (poolPerKeyOf s) key (natSub (poolKeyFree s key) 1) (poolReservesOf s))
-def poolLawSetOther : (fe : FlagElim) -> (nc : NatEqChain) -> (full : Nat) -> (j : BlsPublicKey) -> (k : BlsPublicKey) ->
+      (poolLawSetFree (poolPerKeyOf s) key (natSub (poolKeyFree s key) 1) (poolReservesOf s))
+def poolLawSetOther : (full : Nat) -> (j : BlsPublicKey) -> (k : BlsPublicKey) ->
     (v : Nat) -> (xs : Reserves) -> Path Flag (blsKeySame j k) flagNo ->
     Path Nat (reserveFree full j (reserveSet k v xs)) (reserveFree full j xs) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (full : Nat) (j : BlsPublicKey) (k : BlsPublicKey) (v : Nat) (xs : Reserves)
+  fun (full : Nat) (j : BlsPublicKey) (k : BlsPublicKey) (v : Nat) (xs : Reserves)
       (ne : Path Flag (blsKeySame j k) flagNo) =>
     elim (fun (t : Reserves) => Path Nat (reserveFree full j (reserveSet k v t)) (reserveFree full j t))
       (cong (fun (c : Flag) => flagIf c v full) ne)
       (fun (h : BlsPublicKey) (n : Nat) (rest : Reserves) (ih : Path Nat (reserveFree full j (reserveSet k v rest)) (reserveFree full j rest)) =>
-        fe (fun (c : Flag) => Path Flag (blsKeySame k h) c ->
+        flagElim (fun (c : Flag) => Path Flag (blsKeySame k h) c ->
             Path Nat (reserveFree full j (flagIf c (rsvCons h v rest) (rsvCons h n (reserveSet k v rest))))
               (flagIf (blsKeySame j h) n (reserveFree full j rest)))
           (fun (e : Path Flag (blsKeySame k h) flagYes) =>
-            fe (fun (d : Flag) => Path Flag (blsKeySame j h) d ->
+            flagElim (fun (d : Flag) => Path Flag (blsKeySame j h) d ->
                 Path Nat (flagIf (blsKeySame j h) v (reserveFree full j rest)) (flagIf (blsKeySame j h) n (reserveFree full j rest)))
               (fun (q : Path Flag (blsKeySame j h) flagYes) =>
                 trans Nat (flagIf (blsKeySame j h) v (reserveFree full j rest)) (flagIf flagNo v (reserveFree full j rest))
                   (flagIf (blsKeySame j h) n (reserveFree full j rest))
                   (cong (fun (x : Flag) => flagIf x v (reserveFree full j rest))
                     (trans Flag (blsKeySame j h) flagYes flagNo q
-                      (trans Flag flagYes (blsKeySame j k) flagNo (sym (nc (blsKeyKey j) (blsKeyKey k) (blsKeyKey h) q e)) ne)))
+                      (trans Flag flagYes (blsKeySame j k) flagNo (sym (NatEqChainProof (blsKeyKey j) (blsKeyKey k) (blsKeyKey h) q e)) ne)))
                   (sym (cong (fun (x : Flag) => flagIf x n (reserveFree full j rest))
                     (trans Flag (blsKeySame j h) flagYes flagNo q
-                      (trans Flag flagYes (blsKeySame j k) flagNo (sym (nc (blsKeyKey j) (blsKeyKey k) (blsKeyKey h) q e)) ne)))))
+                      (trans Flag flagYes (blsKeySame j k) flagNo (sym (NatEqChainProof (blsKeyKey j) (blsKeyKey k) (blsKeyKey h) q e)) ne)))))
               (fun (q : Path Flag (blsKeySame j h) flagNo) =>
                 trans Nat (flagIf (blsKeySame j h) v (reserveFree full j rest)) (reserveFree full j rest)
                   (flagIf (blsKeySame j h) n (reserveFree full j rest))
@@ -515,119 +468,112 @@ def poolLawSetOther : (fe : FlagElim) -> (nc : NatEqChain) -> (full : Nat) -> (j
           (fun (e : Path Flag (blsKeySame k h) flagNo) =>
             cong (fun (x : Nat) => flagIf (blsKeySame j h) n x) ih)
           (blsKeySame k h) refl) xs
-def poolLawCommitteeOther : (fe : FlagElim) -> (nc : NatEqChain) -> (key : BlsPublicKey) -> (j : BlsPublicKey) -> (s : ReservedPool) ->
+def poolLawCommitteeOther : (key : BlsPublicKey) -> (j : BlsPublicKey) -> (s : ReservedPool) ->
     Path Flag (natEq (poolKeyFree s key) 0) flagNo -> Path Flag (blsKeySame j key) flagNo ->
     Path Nat (poolKeyFree (poolStateOf (poolTryAcquire key tierCommittee s)) j) (poolKeyFree s j) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (key : BlsPublicKey) (j : BlsPublicKey) (s : ReservedPool)
+  fun (key : BlsPublicKey) (j : BlsPublicKey) (s : ReservedPool)
       (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) (ne : Path Flag (blsKeySame j key) flagNo) =>
     trans Nat (poolKeyFree (poolStateOf (poolTryAcquire key tierCommittee s)) j)
       (reserveFree (poolPerKeyOf s) j (reserveSet key (natSub (poolKeyFree s key) 1) (poolReservesOf s)))
       (poolKeyFree s j)
       (cong (fun (c : Flag) => poolKeyFree (poolStateOf (flagIf c (poolTakePublic (poolTouch key s)) (poolReserveGrant key s))) j) e)
-      (poolLawSetOther fe nc (poolPerKeyOf s) j key (natSub (poolKeyFree s key) 1) (poolReservesOf s) ne)
+      (poolLawSetOther (poolPerKeyOf s) j key (natSub (poolKeyFree s key) 1) (poolReservesOf s) ne)
 -- The fold law: after a run of public requests of each length the
 -- reserve list is the same, and so is the free reserve of each key.
-def poolLawPublicRunKeeps : (fe : FlagElim) -> (ks : BlsKeys) -> (s : ReservedPool) ->
+def poolLawPublicRunKeeps : (ks : BlsKeys) -> (s : ReservedPool) ->
     Path Reserves (poolReservesOf (poolPublicRun ks s)) (poolReservesOf s) :=
-  fun (fe : FlagElim) (ks : BlsKeys) (s : ReservedPool) =>
+  fun (ks : BlsKeys) (s : ReservedPool) =>
     elim (fun (t : BlsKeys) => Path Reserves (poolReservesOf (poolPublicRun t s)) (poolReservesOf s)) refl
       (fun (k : BlsPublicKey) (rest : BlsKeys) (ih : Path Reserves (poolReservesOf (poolPublicRun rest s)) (poolReservesOf s)) =>
         trans Reserves (poolReservesOf (poolStateOf (poolTryAcquire k tierPublic (poolPublicRun rest s))))
           (poolReservesOf (poolPublicRun rest s)) (poolReservesOf s)
-          (poolLawPublicKeeps fe k (poolPublicRun rest s)) ih) ks
-def poolLawPublicRunView : (fe : FlagElim) -> (key : BlsPublicKey) -> (ks : BlsKeys) -> (s : ReservedPool) ->
+          (poolLawPublicKeeps k (poolPublicRun rest s)) ih) ks
+def poolLawPublicRunView : (key : BlsPublicKey) -> (ks : BlsKeys) -> (s : ReservedPool) ->
     Path Nat (poolKeyFree (poolPublicRun ks s) key) (poolKeyFree s key) :=
-  fun (fe : FlagElim) (key : BlsPublicKey) (ks : BlsKeys) (s : ReservedPool) =>
+  fun (key : BlsPublicKey) (ks : BlsKeys) (s : ReservedPool) =>
     elim (fun (t : BlsKeys) => Path Nat (poolKeyFree (poolPublicRun t s) key) (poolKeyFree s key)) refl
       (fun (k : BlsPublicKey) (rest : BlsKeys) (ih : Path Nat (poolKeyFree (poolPublicRun rest s) key) (poolKeyFree s key)) =>
         trans Nat (poolKeyFree (poolStateOf (poolTryAcquire k tierPublic (poolPublicRun rest s))) key)
           (poolKeyFree (poolPublicRun rest s) key) (poolKeyFree s key)
-          (poolLawPublicView fe k key (poolPublicRun rest s)) ih) ks
+          (poolLawPublicView k key (poolPublicRun rest s)) ih) ks
 -- Law 3 (join): after a public step, and after a run of public requests
 -- of each length, the committee step still gets its reserve permit.
-def poolLawPublicThenCommittee : (fe : FlagElim) -> (k : BlsPublicKey) -> (key : BlsPublicKey) -> (s : ReservedPool) ->
+def poolLawPublicThenCommittee : (k : BlsPublicKey) -> (key : BlsPublicKey) -> (s : ReservedPool) ->
     Path Flag (natEq (poolKeyFree s key) 0) flagNo ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire key tierCommittee (poolStateOf (poolTryAcquire k tierPublic s))))) flagYes :=
-  fun (fe : FlagElim) (k : BlsPublicKey) (key : BlsPublicKey) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
+  fun (k : BlsPublicKey) (key : BlsPublicKey) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
     poolLawCommitteeReserve key (poolStateOf (poolTryAcquire k tierPublic s))
       (trans Flag (natEq (poolKeyFree (poolStateOf (poolTryAcquire k tierPublic s)) key) 0) (natEq (poolKeyFree s key) 0) flagNo
-        (cong (fun (n : Nat) => natEq n 0) (poolLawPublicView fe k key s)) e)
-def poolLawPublicRunThenCommittee : (fe : FlagElim) -> (key : BlsPublicKey) -> (ks : BlsKeys) -> (s : ReservedPool) ->
+        (cong (fun (n : Nat) => natEq n 0) (poolLawPublicView k key s)) e)
+def poolLawPublicRunThenCommittee : (key : BlsPublicKey) -> (ks : BlsKeys) -> (s : ReservedPool) ->
     Path Flag (natEq (poolKeyFree s key) 0) flagNo ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire key tierCommittee (poolPublicRun ks s)))) flagYes :=
-  fun (fe : FlagElim) (key : BlsPublicKey) (ks : BlsKeys) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
+  fun (key : BlsPublicKey) (ks : BlsKeys) (s : ReservedPool) (e : Path Flag (natEq (poolKeyFree s key) 0) flagNo) =>
     poolLawCommitteeReserve key (poolPublicRun ks s)
       (trans Flag (natEq (poolKeyFree (poolPublicRun ks s) key) 0) (natEq (poolKeyFree s key) 0) flagNo
-        (cong (fun (n : Nat) => natEq n 0) (poolLawPublicRunView fe key ks s)) e)
+        (cong (fun (n : Nat) => natEq n 0) (poolLawPublicRunView key ks s)) e)
 -- Closed instances: row 26 at syncServePool admitParams (5 and 1) and
 -- the opening pool (8 and 1, test/eval/sync.lang:7).
 def poolSeesRunPublicFree : Path Nat (poolPublicFreeOf (poolPublicRun (bkCons (blsKeyOf 1) (bkCons (blsKeyOf 2) bkNil)) (reservedPoolOf 8 1 rsvNil))) 6 := refl
-def poolSeesServeFlood : (fe : FlagElim) -> (ks : BlsKeys) ->
+def poolSeesServeFlood : (ks : BlsKeys) ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 3) tierCommittee (poolPublicRun ks (syncServePool admitParams))))) flagYes :=
-  fun (fe : FlagElim) (ks : BlsKeys) => poolLawPublicRunThenCommittee fe (blsKeyOf 3) ks (syncServePool admitParams) refl
-def poolSeesOpeningFlood : (fe : FlagElim) -> (ks : BlsKeys) ->
+  fun (ks : BlsKeys) => poolLawPublicRunThenCommittee (blsKeyOf 3) ks (syncServePool admitParams) refl
+def poolSeesOpeningFlood : (ks : BlsKeys) ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 3) tierCommittee (poolPublicRun ks (reservedPoolOf 8 1 rsvNil))))) flagYes :=
-  fun (fe : FlagElim) (ks : BlsKeys) => poolLawPublicRunThenCommittee fe (blsKeyOf 3) ks (reservedPoolOf 8 1 rsvNil) refl
-def poolSeesServeCount : (fe : FlagElim) -> (nq : NatEqSelf) ->
-    Path Nat (poolKeyFree (poolStateOf (poolTryAcquire (blsKeyOf 3) tierCommittee (syncServePool admitParams))) (blsKeyOf 3)) 0 :=
-  fun (fe : FlagElim) (nq : NatEqSelf) => poolLawCommitteeCount fe nq (blsKeyOf 3) (syncServePool admitParams) refl
-def poolSeesServeOther : (fe : FlagElim) -> (nc : NatEqChain) ->
-    Path Nat (poolKeyFree (poolStateOf (poolTryAcquire (blsKeyOf 3) tierCommittee (syncServePool admitParams))) (blsKeyOf 4)) 1 :=
-  fun (fe : FlagElim) (nc : NatEqChain) => poolLawCommitteeOther fe nc (blsKeyOf 3) (blsKeyOf 4) (syncServePool admitParams) refl refl
+  fun (ks : BlsKeys) => poolLawPublicRunThenCommittee (blsKeyOf 3) ks (reservedPoolOf 8 1 rsvNil) refl
+def poolSeesServeCount : Path Nat (poolKeyFree (poolStateOf (poolTryAcquire (blsKeyOf 3) tierCommittee (syncServePool admitParams))) (blsKeyOf 3)) 0 :=
+  poolLawCommitteeCount (blsKeyOf 3) (syncServePool admitParams) refl
+def poolSeesServeOther : Path Nat (poolKeyFree (poolStateOf (poolTryAcquire (blsKeyOf 3) tierCommittee (syncServePool admitParams))) (blsKeyOf 4)) 1 :=
+  poolLawCommitteeOther (blsKeyOf 3) (blsKeyOf 4) (syncServePool admitParams) refl refl
 
 -- S8 unit U8: law D3 (bounded response). GapSteps, gapCount and gapSum
 -- are in DOM (Q-S8-26 (a)).
 -- Premise of the window: each gap is at most w events.
 def GapsWithin : (w : Nat) -> (g : Nat -> Nat) -> Type 0 :=
   fun (w : Nat) (g : Nat -> Nat) => (i : Nat) -> Path Flag (natLe (g i) w) flagYes
--- File premises: facts of saturating arithmetic with no proof in the kit.
-def NatZeroLe : Type 0 := (n : Nat) -> Path Flag (natLe 0 n) flagYes
-def NatMulSatStep : Type 0 :=
-  (k : Nat) -> (x : Nat) -> Path Flag (natLe (natAddSat k (natMulSat k x)) (natMulSat k (natAddSat 1 x))) flagYes
+-- NatMulSatStep is in the -- S11 block of domain/domain.lang.
 -- Sum law: the sum of the gaps of a step list is at most w times the
 -- count of its steps (an elim over the list, with an ih).
-def boundLawGapSum : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (zl : NatZeroLe) -> (ms : NatMulSatStep) -> (w : Nat) -> (g : Nat -> Nat) -> GapsWithin w g -> (ss : GapSteps) ->
+def boundLawGapSum : (ms : NatMulSatStep) -> (w : Nat) -> (g : Nat -> Nat) -> GapsWithin w g -> (ss : GapSteps) ->
     Path Flag (natLe (gapSum g ss) (natMulSat w (gapCount ss))) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (zl : NatZeroLe) (ms : NatMulSatStep)
+  fun (ms : NatMulSatStep)
     (w : Nat) (g : Nat -> Nat) (hg : GapsWithin w g) (ss : GapSteps) =>
     elim (fun (u : GapSteps) => Path Flag (natLe (gapSum g u) (natMulSat w (gapCount u))) flagYes)
-      (zl (natMulSat w 0))
+      (DomNatZeroLeProof (natMulSat w 0))
       (fun (i : Nat) (rest : GapSteps) (ih : Path Flag (natLe (gapSum g rest) (natMulSat w (gapCount rest))) flagYes) =>
-        tr (natAddSat (g i) (gapSum g rest)) (natAddSat w (natMulSat w (gapCount rest)))
+        NatLeTransProof (natAddSat (g i) (gapSum g rest)) (natAddSat w (natMulSat w (gapCount rest)))
           (natMulSat w (natAddSat 1 (gapCount rest)))
-          (tr (natAddSat (g i) (gapSum g rest)) (natAddSat w (gapSum g rest)) (natAddSat w (natMulSat w (gapCount rest)))
-            (am (g i) w (gapSum g rest) (hg i))
-            (ar w (gapSum g rest) (natMulSat w (gapCount rest)) ih))
+          (NatLeTransProof (natAddSat (g i) (gapSum g rest)) (natAddSat w (gapSum g rest)) (natAddSat w (natMulSat w (gapCount rest)))
+            (NatAddSatMonoProof (g i) w (gapSum g rest) (hg i))
+            (NatAddSatMonoRightProof w (gapSum g rest) (natMulSat w (gapCount rest)) ih))
           (ms w (gapCount rest))) ss
 -- Law D3 (bounded response). The honest committee scope (Q-S8-25 (a)):
 -- StepWindowPositive p and the D2 free-reserve premise of the committee
 -- key at the serve pool. Part 1: a path of at most syncPathSteps p
 -- handler steps, each gap at most w events, ends within
 -- syncResponseBound p events (t = syncResponseBound).
-def boundLawResponse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (zl : NatZeroLe) -> (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) -> (p : Params) -> (key : BlsPublicKey) ->
+def boundLawResponse : (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) -> (p : Params) -> (key : BlsPublicKey) ->
     StepWindowPositive p -> Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo ->
     (g : Nat -> Nat) -> GapsWithin (stepWindowOf p) g -> (ss : GapSteps) ->
     Path Flag (natLe (gapCount ss) (syncPathSteps p)) flagYes ->
     Path Flag (natLe (gapSum g ss) (syncResponseBound p)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (zl : NatZeroLe) (ms : NatMulSatStep)
+  fun (ms : NatMulSatStep)
     (mr : NatMulSatMonoRight) (p : Params) (key : BlsPublicKey) (sw : StepWindowPositive p)
     (e : Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo)
     (g : Nat -> Nat) (hg : GapsWithin (stepWindowOf p) g) (ss : GapSteps)
     (hl : Path Flag (natLe (gapCount ss) (syncPathSteps p)) flagYes) =>
-    tr (gapSum g ss) (natMulSat (stepWindowOf p) (gapCount ss)) (syncResponseBound p)
-      (boundLawGapSum tr am ar zl ms (stepWindowOf p) g hg ss)
+    NatLeTransProof (gapSum g ss) (natMulSat (stepWindowOf p) (gapCount ss)) (syncResponseBound p)
+      (boundLawGapSum ms (stepWindowOf p) g hg ss)
       (mr (stepWindowOf p) (gapCount ss) (syncPathSteps p) hl)
 -- Part 2: under the same scope, after a run of public requests of each
 -- length, the committee request gets its reserve permit (no explicit
 -- refusal at the serve admit; the D2 join at the serve pool).
-def boundLawCommitteeGrant : (fe : FlagElim) -> (p : Params) -> (key : BlsPublicKey) -> (ks : BlsKeys) ->
+def boundLawCommitteeGrant : (p : Params) -> (key : BlsPublicKey) -> (ks : BlsKeys) ->
     StepWindowPositive p -> Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire key tierCommittee (poolPublicRun ks (syncServePool p))))) flagYes :=
-  fun (fe : FlagElim) (p : Params) (key : BlsPublicKey) (ks : BlsKeys) (sw : StepWindowPositive p)
+  fun (p : Params) (key : BlsPublicKey) (ks : BlsKeys) (sw : StepWindowPositive p)
     (e : Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo) =>
-    poolLawPublicRunThenCommittee fe key ks (syncServePool p) e
+    poolLawPublicRunThenCommittee key ks (syncServePool p) e
 -- Closed instances: admitParams has w = 1; boundParams is admitParams
 -- with w = 2 (field 19).
 def boundParams : Params := paramsOf 1 128 maxEstablishedConnections privilegedEstablishedConnectionReserve 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 2
@@ -638,16 +584,15 @@ def boundSeesAdmitBound : Path Nat (syncResponseBound admitParams) 503 := refl
 def boundSeesWindow : StepWindowPositive boundParams := refl
 def boundSeesGapCount : Path Nat (gapCount boundSteps) 3 := refl
 def boundSeesGapSum : Path Nat (gapSum (fun (i : Nat) => 2) boundSteps) 6 := refl
-def boundSeesResponse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (zl : NatZeroLe) -> (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) ->
+def boundSeesResponse : (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) ->
     Path Flag (natLe (gapSum (fun (i : Nat) => 2) boundSteps) (syncResponseBound boundParams)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (zl : NatZeroLe) (ms : NatMulSatStep)
+  fun (ms : NatMulSatStep)
     (mr : NatMulSatMonoRight) =>
-    boundLawResponse tr am ar zl ms mr boundParams (blsKeyOf 4) refl refl (fun (i : Nat) => 2)
+    boundLawResponse ms mr boundParams (blsKeyOf 4) refl refl (fun (i : Nat) => 2)
       (fun (i : Nat) => refl) boundSteps refl
-def boundSeesCommitteeGrant : (fe : FlagElim) -> (ks : BlsKeys) ->
+def boundSeesCommitteeGrant : (ks : BlsKeys) ->
     Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 4) tierCommittee (poolPublicRun ks (syncServePool boundParams))))) flagYes :=
-  fun (fe : FlagElim) (ks : BlsKeys) => boundLawCommitteeGrant fe boundParams (blsKeyOf 4) ks refl refl
+  fun (ks : BlsKeys) => boundLawCommitteeGrant boundParams (blsKeyOf 4) ks refl refl
 
 -- S11a (U5, Q-S11-1 (a) to Q-S11-4 (a), UN-1 (a), UN-5 (a)): the initial
 -- and trace laws of D1 (ampMealy) and the trace form of D3 (traceGaps).
@@ -655,35 +600,34 @@ def boundSeesCommitteeGrant : (fe : FlagElim) -> (ks : BlsKeys) ->
 -- Zero-shift: lines 1..650 do not change.
 
 -- Law D1 at the start: the empty ledger has the D1 flag for each b.
-def ampLawInitFlag : (zl : NatZeroLe) -> (b : Nat) -> Path Flag (ampFlag b ampLedgerNone) flagYes :=
-  fun (zl : NatZeroLe) (b : Nat) => zl (ampBound b 0)
+def ampLawInitFlag : (b : Nat) -> Path Flag (ampFlag b ampLedgerNone) flagYes :=
+  fun (b : Nat) => DomNatZeroLeProof (ampBound b 0)
 -- Law D1 on a trace: the D1 flag stays after the first n events of an
 -- ampMealy trace when each of these events has the step premise.
-def ampLawTraceFlag : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) -> (sp : NatMulSatSplit) ->
-    (bs : AmpBoundStep) -> (b : Nat) -> (l0 : AmpLedger) -> Path Flag (ampFlag b l0) flagYes -> (n : Size) ->
+def ampLawTraceFlag : (sp : NatMulSatSplit) ->
+    (nmm : NatMulSatMerge) -> (b : Nat) -> (l0 : AmpLedger) -> Path Flag (ampFlag b l0) flagYes -> (n : Size) ->
     (es : Stream AmpEvent) ->
     StreamAll AmpEvent (fun (e : AmpEvent) => Path Flag (ampStepFlag (first e) (second e)) flagYes) n es ->
     Path Flag (ampFlag b (mealyAfter AmpLedger AmpEvent Unit ampMealy l0 n es)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (sp : NatMulSatSplit) (bs : AmpBoundStep)
+  fun (sp : NatMulSatSplit) (nmm : NatMulSatMerge)
       (b : Nat) =>
     mealyInvAll AmpLedger AmpEvent Unit ampMealy
       (fun (l : AmpLedger) => Path Flag (ampFlag b l) flagYes)
       (fun (e : AmpEvent) => Path Flag (ampStepFlag (first e) (second e)) flagYes)
       (fun (l : AmpLedger) (e : AmpEvent) (hs : Path Flag (ampStepFlag (first e) (second e)) flagYes)
           (hi : Path Flag (ampFlag b l) flagYes) =>
-        ampLawStep tr am ar sp bs b l (first e) (second e) hi hs)
+        ampLawStep sp nmm b l (first e) (second e) hi hs)
 -- Law D3 on a trace (Deviation D3: no StreamAll): the first n gaps of a
 -- trace, with at most syncPathSteps p steps, end within
 -- syncResponseBound p events. CommitteeBound p is carried only and does
 -- not enter the proof body (UN-5 (a)).
-def boundLawTraceResponse : (tr : NatLeTrans) -> (am : NatAddSatMono) -> (ar : NatAddSatMonoRight) ->
-    (zl : NatZeroLe) -> (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) -> (p : Params) -> (key : BlsPublicKey) ->
+def boundLawTraceResponse : (ms : NatMulSatStep) -> (mr : NatMulSatMonoRight) -> (p : Params) -> (key : BlsPublicKey) ->
     CommitteeBound p -> StepWindowPositive p -> Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo ->
     (g : Nat -> Nat) -> GapsWithin (stepWindowOf p) g -> (n : Size) -> (es : Stream Nat) ->
     Path Flag (natLe (gapCount (traceGaps n es)) (syncPathSteps p)) flagYes ->
     Path Flag (natLe (gapSum g (traceGaps n es)) (syncResponseBound p)) flagYes :=
-  fun (tr : NatLeTrans) (am : NatAddSatMono) (ar : NatAddSatMonoRight) (zl : NatZeroLe) (ms : NatMulSatStep)
+  fun (ms : NatMulSatStep)
       (mr : NatMulSatMonoRight) (p : Params) (key : BlsPublicKey) (cb : CommitteeBound p) (sw : StepWindowPositive p)
       (e : Path Flag (natEq (poolKeyFree (syncServePool p) key) 0) flagNo) (g : Nat -> Nat)
       (hg : GapsWithin (stepWindowOf p) g) (n : Size) (es : Stream Nat) =>
-    boundLawResponse tr am ar zl ms mr p key sw e g hg (traceGaps n es)
+    boundLawResponse ms mr p key sw e g hg (traceGaps n es)

@@ -1,0 +1,3 @@
+def NatAddSatMonoProof : NatAddSatMono :=
+  fun (a : Nat) (b : Nat) (d : Nat) (h1 : Path Flag (natLe a b) flagYes) =>
+    natAddSatMonoLeft a b d h1

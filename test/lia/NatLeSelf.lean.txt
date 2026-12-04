@@ -1,0 +1,3 @@
+def NatLeSelfProof : NatLeSelf :=
+  fun (m : Nat) =>
+    natLeRefl m

@@ -1,0 +1,4 @@
+def NatHalveUpLeProof : NatHalveUpLe :=
+  fun (m : Nat) =>
+    h9SubLeLeft m
+      (natHalveDown m)

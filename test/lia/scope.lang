@@ -1,0 +1,11 @@
+def LiaGlobalValue : Nat := 2
+def LiaGlobalAlias : Nat := LiaGlobalValue
+
+def LiaScopedRule : Type 0 :=
+  (natLeRefl : Nat) -> Path Flag (natLe natLeRefl natLeRefl) flagYes
+
+def LiaScopedHelper : Type 0 :=
+  (natEqSelf : Nat) -> Path Flag (natEq natEqSelf natEqSelf) flagYes
+
+def LiaScopedAlias : Type 0 :=
+  (LiaGlobalValue : Nat) -> Path Nat LiaGlobalAlias 2

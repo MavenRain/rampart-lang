@@ -1,0 +1,3 @@
+def DomNatZeroLeProof : DomNatZeroLe :=
+  fun (n : Nat) =>
+    natLeZero n

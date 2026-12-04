@@ -1,0 +1,42 @@
+def SgnLeTotalProof : SgnLeTotal :=
+  fun (a : Signed) (b : Signed) (h1 : Path Flag (sgnLe a b) flagNo) =>
+    elim
+      (fun (c1 : Signed) =>
+        (Path Flag (sgnLe a c1) flagNo) -> Path Flag (sgnLe c1 a) flagYes)
+      (fun (f1 : Nat) (e1 : Path Flag (sgnLe a (sgnPlus f1)) flagNo) =>
+        elim
+          (fun (c2 : Signed) =>
+            (Path Flag (sgnLe c2 (sgnPlus f1)) flagNo) -> Path Flag (sgnLe (sgnPlus f1) c2) flagYes)
+          (fun (f2 : Nat) (e2 : Path Flag (sgnLe (sgnPlus f2) (sgnPlus f1)) flagNo) =>
+            natLeTrans f1
+              (natAddSat f1 1)
+              f2
+              (h8AddLeLeft f1 1)
+              (natLeTotal f1 f2 e2))
+          (fun (f3 : Nat) (e3 : Path Flag (sgnLe (sgnMinus f3) (sgnPlus f1)) flagNo) =>
+            h0Absurd
+              (Path Flag
+                (flagIf
+                  (natEq f1 0)
+                  (natEq f3 0)
+                  flagNo)
+                flagYes)
+              e3)
+          a
+          e1)
+      (fun (f4 : Nat) (e4 : Path Flag (sgnLe a (sgnMinus f4)) flagNo) =>
+        elim
+          (fun (c3 : Signed) =>
+            (Path Flag (sgnLe c3 (sgnMinus f4)) flagNo) -> Path Flag (sgnLe (sgnMinus f4) c3) flagYes)
+          (fun (f5 : Nat) (e5 : Path Flag (sgnLe (sgnPlus f5) (sgnMinus f4)) flagNo) =>
+            refl)
+          (fun (f6 : Nat) (e6 : Path Flag (sgnLe (sgnMinus f6) (sgnMinus f4)) flagNo) =>
+            natLeTrans f6
+              (natAddSat f6 1)
+              f4
+              (h8AddLeLeft f6 1)
+              (natLeTotal f6 f4 e6))
+          a
+          e4)
+      b
+      h1

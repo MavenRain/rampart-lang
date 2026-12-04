@@ -1,0 +1,2 @@
+-- The check accepts Flag elim, and `langc --kit ir` refuses it with REFUSE_LOWER.
+def flagElimBad : (f : Flag) -> Nat := fun (f : Flag) => elim (fun (g : Flag) => Nat) 1 2 f

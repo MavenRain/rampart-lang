@@ -1,0 +1,427 @@
+def AmpBoundJoinProof : NatMulSatMerge -> AmpBoundJoin :=
+  fun (natMulSatMerge : NatMulSatMerge) (b : Nat) (b2 : Nat) (x : Nat) (y : Nat) =>
+    trans Flag
+      (natLe
+        (natAddSat
+          (natAddSat
+            (natMulSat 8 b)
+            (natMulSat 3 x))
+          (natAddSat
+            (natMulSat 8 b2)
+            (natMulSat 3 y)))
+        (natAddSat
+          (natMulSat 8
+            (natAddSat b b2))
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLe
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2)))
+        (natMulSat 3
+          (natAddSat x y)))
+      flagYes
+      (sym
+        (natSubGalois
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2))
+          (natMulSat 3
+            (natAddSat x y))))
+      (natLeTrans
+        (natSub
+          (natAddSat
+            (natAddSat
+              (natMulSat 8 b)
+              (natMulSat 3 x))
+            (natAddSat
+              (natMulSat 8 b2)
+              (natMulSat 3 y)))
+          (natMulSat 8
+            (natAddSat b b2)))
+        (natAddSat
+          (natMulSat 3 x)
+          (natMulSat 3 y))
+        (natMulSat 3
+          (natAddSat x y))
+        (trans Flag
+          (natLe
+            (natSub
+              (natAddSat
+                (natAddSat
+                  (natMulSat 8 b)
+                  (natMulSat 3 x))
+                (natAddSat
+                  (natMulSat 8 b2)
+                  (natMulSat 3 y)))
+              (natMulSat 8
+                (natAddSat b b2)))
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (natLe
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y))))
+          flagYes
+          (natSubGalois
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natMulSat 8
+              (natAddSat b b2))
+            (natAddSat
+              (natMulSat 3 x)
+              (natMulSat 3 y)))
+          (natLeTrans
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 3 x))
+              (natAddSat
+                (natMulSat 8 b2)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 8 b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y)))
+            (natAddSat
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y)))
+            (trans Flag
+              (natLe
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 3 x))
+                  (natAddSat
+                    (natMulSat 8 b2)
+                    (natMulSat 3 y)))
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y))))
+              (natLe
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y)))
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y))))
+              flagYes
+              (cong
+                (fun (z : Nat) =>
+                  natLe z
+                    (natAddSat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natMulSat 3 y))))
+                (trans Nat
+                  (natAddSat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natMulSat 3 x))
+                    (natAddSat
+                      (natMulSat 8 b2)
+                      (natMulSat 3 y)))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natAddSat
+                      (natMulSat 3 y)
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2))))
+                  (natAddSat
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natMulSat 8 b2))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natMulSat 3 y)))
+                  (trans Nat
+                    (natAddSat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natMulSat 3 x))
+                      (natAddSat
+                        (natMulSat 8 b2)
+                        (natMulSat 3 y)))
+                    (natAddSat
+                      (natMulSat 8 b)
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 8 b2)
+                          (natMulSat 3 y))))
+                    (natAddSat
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 3 y)
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natMulSat 8 b2))))
+                    (h6AddAssoc
+                      (natMulSat 8 b)
+                      (natMulSat 3 x)
+                      (natAddSat
+                        (natMulSat 8 b2)
+                        (natMulSat 3 y)))
+                    (trans Nat
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 8 b2)
+                            (natMulSat 3 y))))
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2))))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 3 y)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natMulSat 8 b2))))
+                      (cong
+                        (fun (z : Nat) =>
+                          natAddSat
+                            (natMulSat 8 b)
+                            z)
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 3 x)
+                              z)
+                          (h4AddComm
+                            (natMulSat 8 b2)
+                            (natMulSat 3 y))))
+                      (trans Nat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natMulSat 8 b2))))
+                        (natAddLComm
+                          (natMulSat 8 b)
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2)))
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 3 x)
+                              z)
+                          (natAddLComm
+                            (natMulSat 8 b)
+                            (natMulSat 3 y)
+                            (natMulSat 8 b2))))))
+                  (sym
+                    (trans Nat
+                      (natAddSat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natMulSat 8 b2))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natMulSat 3 y)))
+                      (natAddSat
+                        (natMulSat 8 b)
+                        (natAddSat
+                          (natMulSat 8 b2)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natMulSat 3 y))))
+                      (natAddSat
+                        (natMulSat 3 x)
+                        (natAddSat
+                          (natMulSat 3 y)
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natMulSat 8 b2))))
+                      (h6AddAssoc
+                        (natMulSat 8 b)
+                        (natMulSat 8 b2)
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natMulSat 3 y)))
+                      (trans Nat
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 8 b2)
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natMulSat 3 y))))
+                        (natAddSat
+                          (natMulSat 8 b)
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2))))
+                        (natAddSat
+                          (natMulSat 3 x)
+                          (natAddSat
+                            (natMulSat 3 y)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natMulSat 8 b2))))
+                        (cong
+                          (fun (z : Nat) =>
+                            natAddSat
+                              (natMulSat 8 b)
+                              z)
+                          (trans Nat
+                            (natAddSat
+                              (natMulSat 8 b2)
+                              (natAddSat
+                                (natMulSat 3 x)
+                                (natMulSat 3 y)))
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 8 b2)
+                                (natMulSat 3 y)))
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2)))
+                            (natAddLComm
+                              (natMulSat 8 b2)
+                              (natMulSat 3 x)
+                              (natMulSat 3 y))
+                            (cong
+                              (fun (z : Nat) =>
+                                natAddSat
+                                  (natMulSat 3 x)
+                                  z)
+                              (h4AddComm
+                                (natMulSat 8 b2)
+                                (natMulSat 3 y)))))
+                        (trans Nat
+                          (natAddSat
+                            (natMulSat 8 b)
+                            (natAddSat
+                              (natMulSat 3 x)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2))))
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 8 b)
+                              (natAddSat
+                                (natMulSat 3 y)
+                                (natMulSat 8 b2))))
+                          (natAddSat
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natAddSat
+                                (natMulSat 8 b)
+                                (natMulSat 8 b2))))
+                          (natAddLComm
+                            (natMulSat 8 b)
+                            (natMulSat 3 x)
+                            (natAddSat
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2)))
+                          (cong
+                            (fun (z : Nat) =>
+                              natAddSat
+                                (natMulSat 3 x)
+                                z)
+                            (natAddLComm
+                              (natMulSat 8 b)
+                              (natMulSat 3 y)
+                              (natMulSat 8 b2)))))))))
+              (natLeRefl
+                (natAddSat
+                  (natAddSat
+                    (natMulSat 8 b)
+                    (natMulSat 8 b2))
+                  (natAddSat
+                    (natMulSat 3 x)
+                    (natMulSat 3 y)))))
+            (natAddSatMonoLeft
+              (natAddSat
+                (natMulSat 8 b)
+                (natMulSat 8 b2))
+              (natMulSat 8
+                (natAddSat b b2))
+              (natAddSat
+                (natMulSat 3 x)
+                (natMulSat 3 y))
+              (natMulSatMerge 8 b b2))))
+        (natMulSatMerge 3 x y))

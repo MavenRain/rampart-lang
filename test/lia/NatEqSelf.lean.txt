@@ -1,0 +1,3 @@
+def NatEqSelfProof : NatEqSelf :=
+  fun (n : Nat) =>
+    natEqSelf n

@@ -1,0 +1,15 @@
+def NatEqChainProof : NatEqChain :=
+  fun (a : Nat) (b : Nat) (c : Nat) (h1 : Path Flag (natEq a c) flagYes) (h2 : Path Flag (natEq b c) flagYes) =>
+    trans Flag
+      (natEq a b)
+      (natEq a a)
+      flagYes
+      (sym
+        (cong
+          (fun (z : Nat) =>
+            natEq a z)
+          (trans Nat a c b
+            (natEqPath a c h1)
+            (sym
+              (natEqPath b c h2)))))
+      (natEqSelf a)

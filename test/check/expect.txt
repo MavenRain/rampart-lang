@@ -220,3 +220,6 @@ tempban-remove-order-wrong.lang PATH_END
 tempban-trim-order-wrong.lang PATH_END
 retain-key-committee-wrong.lang PATH_END
 retain-record-closed-wrong.lang PATH_END
+flag-elim-case-count-wrong.lang TYPE_MISMATCH
+flag-elim-case-type-wrong.lang TYPE_MISMATCH
+base-rule-guest-wrong.lang REFUSE_KIT

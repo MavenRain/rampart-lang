@@ -1,0 +1,60 @@
+def SgnLeSubProof : SgnLeSub :=
+  fun (s : Signed) (x : Nat) =>
+    elim
+      (fun (c1 : Signed) =>
+        Path Flag
+          (sgnLe
+            (sgnSub c1 x)
+            c1)
+          flagYes)
+      (fun (f1 : Nat) =>
+        elim
+          (fun (c2 : Flag) =>
+            (Path Flag (natLe x f1) c2) -> Path Flag (elim (fun (t : Signed) => Flag) (fun (m : Nat) => natLe m f1) (fun (m : Nat) => flagYes) (flagIf c2 (sgnPlus (natSub f1 x)) (sgnMinus (natSub x f1)))) flagYes)
+          (fun (e1 : Path Flag (natLe x f1) flagYes) =>
+            h9SubLeLeft f1 x)
+          (fun (e2 : Path Flag (natLe x f1) flagNo) =>
+            refl)
+          (natLe x f1)
+          refl)
+      (fun (f2 : Nat) =>
+        elim
+          (fun (c3 : Flag) =>
+            (Path Flag (natEq (natAddSat f2 x) 0) c3) -> Path Flag (elim (fun (t : Signed) => Flag) (fun (m : Nat) => flagIf (natEq m 0) (natEq f2 0) flagNo) (fun (m : Nat) => natLe f2 m) (flagIf c3 (sgnPlus 0) (sgnMinus (natAddSat f2 x)))) flagYes)
+          (fun (e3 : Path Flag (natEq (natAddSat f2 x) 0) flagYes) =>
+            trans Flag
+              (natEq f2 0)
+              (natEq f2 f2)
+              flagYes
+              (sym
+                (cong
+                  (fun (z : Nat) =>
+                    natEq f2 z)
+                  (h1AntiSym f2 0
+                    (natLeTrans f2
+                      (natAddSat f2 x)
+                      0
+                      (h8AddLeLeft f2 x)
+                      (trans Flag
+                        (natLe
+                          (natAddSat f2 x)
+                          0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath
+                            (natAddSat f2 x)
+                            0
+                            e3))
+                        (natLeRefl 0)))
+                    (natLeZero f2))))
+              (natEqSelf f2))
+          (fun (e4 : Path Flag (natEq (natAddSat f2 x) 0) flagNo) =>
+            h8AddLeLeft f2 x)
+          (natEq
+            (natAddSat f2 x)
+            0)
+          refl)
+      s

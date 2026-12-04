@@ -1,0 +1,2 @@
+-- Base rules have VIS_LAW: guest mode refuses them with REFUSE_KIT, kit mode accepts them.
+def f : (a : Nat) -> Path Flag (natLe a a) flagYes := natLeRefl

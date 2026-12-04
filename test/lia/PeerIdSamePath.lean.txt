@@ -1,0 +1,18 @@
+def PeerIdSamePathProof : PeerIdSamePath :=
+  fun (j : PeerId) (k : PeerId) (h1 : Path Flag (peerIdSame j k) flagYes) =>
+    elim
+      (fun (c1 : PeerId) =>
+        (Path Flag (peerIdSame c1 k) flagYes) -> Path PeerId c1 k)
+      (fun (f1 : Nat) (e1 : Path Flag (peerIdSame (peerIdOf f1) k) flagYes) =>
+        elim
+          (fun (c2 : PeerId) =>
+            (Path Flag (peerIdSame (peerIdOf f1) c2) flagYes) -> Path PeerId (peerIdOf f1) c2)
+          (fun (f2 : Nat) (e2 : Path Flag (peerIdSame (peerIdOf f1) (peerIdOf f2)) flagYes) =>
+            cong
+              (fun (z : Nat) =>
+                peerIdOf z)
+              (natEqPath f1 f2 e2))
+          k
+          e1)
+      j
+      h1

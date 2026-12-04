@@ -7,6 +7,7 @@
 #include "front/check.h"
 #include "front/front.h"
 #include "front/lower.h"
+#include "lia.h"
 #include "pins.h"
 #include "target.h"
 
@@ -167,6 +168,8 @@ int main(int argc, char **argv) {
   Options opt;
   /* S5: the span pins take no program (src/pins.c). */
   if (argc > 1 && strcmp(argv[1], "pins") == 0) return pins_main(argc - 1, argv + 1);
+  /* S11b U3: the LIA proof emitter parses FILE and checks nothing (src/lia.c). */
+  if (argc > 1 && strcmp(argv[1], "lia") == 0) return lia_main(argc - 1, argv + 1);
   int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
   if (!parse_options(argc - kit, argv + kit, &opt, &diag)) {
     diag_print(&diag, stderr);

@@ -1,0 +1,12 @@
+def NatHalveDownLeProof : NatHalveDownLe :=
+  fun (m : Nat) =>
+    natLeTrans
+      (natHalveDown m)
+      (natAddSat
+        (natHalveDown m)
+        (natHalveDown m))
+      m
+      (h8AddLeLeft
+        (natHalveDown m)
+        (natHalveDown m))
+      (natDivTwo m)

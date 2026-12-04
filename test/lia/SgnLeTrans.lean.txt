@@ -1,0 +1,299 @@
+def SgnLeTransProof : SgnLeTrans :=
+  fun (a : Signed) (b : Signed) (c : Signed) (h1 : Path Flag (sgnLe a b) flagYes) (h2 : Path Flag (sgnLe b c) flagYes) =>
+    elim
+      (fun (c1 : Signed) =>
+        (Path Flag (sgnLe c1 b) flagYes) -> Path Flag (sgnLe c1 c) flagYes)
+      (fun (f1 : Nat) (e1 : Path Flag (sgnLe (sgnPlus f1) b) flagYes) =>
+        elim
+          (fun (c2 : Signed) =>
+            (Path Flag (sgnLe b c2) flagYes) -> Path Flag (sgnLe (sgnPlus f1) c2) flagYes)
+          (fun (f2 : Nat) (e2 : Path Flag (sgnLe b (sgnPlus f2)) flagYes) =>
+            elim
+              (fun (c3 : Signed) =>
+                (Path Flag (sgnLe (sgnPlus f1) c3) flagYes) -> (Path Flag (sgnLe c3 (sgnPlus f2)) flagYes) -> Path Flag (sgnLe (sgnPlus f1) (sgnPlus f2)) flagYes)
+              (fun (f3 : Nat) (e3 : Path Flag (sgnLe (sgnPlus f1) (sgnPlus f3)) flagYes) (e4 : Path Flag (sgnLe (sgnPlus f3) (sgnPlus f2)) flagYes) =>
+                natLeTrans f1 f3 f2 e3 e4)
+              (fun (f4 : Nat) (e5 : Path Flag (sgnLe (sgnPlus f1) (sgnMinus f4)) flagYes) (e6 : Path Flag (sgnLe (sgnMinus f4) (sgnPlus f2)) flagYes) =>
+                elim
+                  (fun (c4 : Flag) =>
+                    (Path Flag (natEq f1 0) c4) -> Path Flag (natLe f1 f2) flagYes)
+                  (fun (e7 : Path Flag (natEq f1 0) flagYes) =>
+                    natLeTrans f1 0 f2
+                      (trans Flag
+                        (natLe f1 0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath f1 0 e7))
+                        (natLeRefl 0))
+                      (natLeZero f2))
+                  (fun (e8 : Path Flag (natEq f1 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag
+                        (natLe f1 f2)
+                        flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f1 0)
+                            (natEq f4 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f4 0)
+                                  flagNo)
+                              e8))
+                          e5)))
+                  (natEq f1 0)
+                  refl)
+              b
+              e1
+              e2)
+          (fun (f5 : Nat) (e9 : Path Flag (sgnLe b (sgnMinus f5)) flagYes) =>
+            elim
+              (fun (c5 : Signed) =>
+                (Path Flag (sgnLe (sgnPlus f1) c5) flagYes) -> (Path Flag (sgnLe c5 (sgnMinus f5)) flagYes) -> Path Flag (sgnLe (sgnPlus f1) (sgnMinus f5)) flagYes)
+              (fun (f6 : Nat) (e10 : Path Flag (sgnLe (sgnPlus f1) (sgnPlus f6)) flagYes) (e11 : Path Flag (sgnLe (sgnPlus f6) (sgnMinus f5)) flagYes) =>
+                elim
+                  (fun (c6 : Flag) =>
+                    (Path Flag (natEq f1 0) c6) -> Path Flag (flagIf c6 (natEq f5 0) flagNo) flagYes)
+                  (fun (e12 : Path Flag (natEq f1 0) flagYes) =>
+                    elim
+                      (fun (c7 : Flag) =>
+                        (Path Flag (natEq f6 0) c7) -> Path Flag (natEq f5 0) flagYes)
+                      (fun (e13 : Path Flag (natEq f6 0) flagYes) =>
+                        trans Flag
+                          (natEq f5 0)
+                          (flagIf
+                            (natEq f6 0)
+                            (natEq f5 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f5 0)
+                                  flagNo)
+                              e13))
+                          e11)
+                      (fun (e14 : Path Flag (natEq f6 0) flagNo) =>
+                        h0Absurd
+                          (Path Flag
+                            (natEq f5 0)
+                            flagYes)
+                          (sym
+                            (trans Flag flagNo
+                              (flagIf
+                                (natEq f6 0)
+                                (natEq f5 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f5 0)
+                                      flagNo)
+                                  e14))
+                              e11)))
+                      (natEq f6 0)
+                      refl)
+                  (fun (e15 : Path Flag (natEq f1 0) flagNo) =>
+                    elim
+                      (fun (c8 : Flag) =>
+                        (Path Flag (natEq f6 0) c8) -> Path Flag flagNo flagYes)
+                      (fun (e16 : Path Flag (natEq f6 0) flagYes) =>
+                        h0Absurd
+                          (Path Flag flagNo flagYes)
+                          (trans Flag flagYes
+                            (natEq f1 0)
+                            flagNo
+                            (sym
+                              (trans Flag
+                                (natEq f1 0)
+                                (natEq f1 f1)
+                                flagYes
+                                (sym
+                                  (cong
+                                    (fun (z : Nat) =>
+                                      natEq f1 z)
+                                    (h1AntiSym f1 0
+                                      (natLeTrans f1 f6 0 e10
+                                        (trans Flag
+                                          (natLe f6 0)
+                                          (natLe 0 0)
+                                          flagYes
+                                          (cong
+                                            (fun (z : Nat) =>
+                                              natLe z 0)
+                                            (natEqPath f6 0 e16))
+                                          (natLeRefl 0)))
+                                      (natLeZero f1))))
+                                (natEqSelf f1)))
+                            e15))
+                      (fun (e17 : Path Flag (natEq f6 0) flagNo) =>
+                        h0Absurd
+                          (Path Flag flagNo flagYes)
+                          (sym
+                            (trans Flag flagNo
+                              (flagIf
+                                (natEq f6 0)
+                                (natEq f5 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f5 0)
+                                      flagNo)
+                                  e17))
+                              e11)))
+                      (natEq f6 0)
+                      refl)
+                  (natEq f1 0)
+                  refl)
+              (fun (f7 : Nat) (e18 : Path Flag (sgnLe (sgnPlus f1) (sgnMinus f7)) flagYes) (e19 : Path Flag (sgnLe (sgnMinus f7) (sgnMinus f5)) flagYes) =>
+                elim
+                  (fun (c9 : Flag) =>
+                    (Path Flag (natEq f1 0) c9) -> Path Flag (flagIf c9 (natEq f5 0) flagNo) flagYes)
+                  (fun (e20 : Path Flag (natEq f1 0) flagYes) =>
+                    trans Flag
+                      (natEq f5 0)
+                      (natEq f5 f5)
+                      flagYes
+                      (sym
+                        (cong
+                          (fun (z : Nat) =>
+                            natEq f5 z)
+                          (h1AntiSym f5 0
+                            (natLeTrans f5 f7 0 e19
+                              (trans Flag
+                                (natLe f7 0)
+                                (natLe 0 0)
+                                flagYes
+                                (cong
+                                  (fun (z : Nat) =>
+                                    natLe z 0)
+                                  (natEqPath f7 0
+                                    (trans Flag
+                                      (natEq f7 0)
+                                      (flagIf
+                                        (natEq f1 0)
+                                        (natEq f7 0)
+                                        flagNo)
+                                      flagYes
+                                      (sym
+                                        (cong
+                                          (fun (z : Flag) =>
+                                            flagIf z
+                                              (natEq f7 0)
+                                              flagNo)
+                                          e20))
+                                      e18)))
+                                (natLeRefl 0)))
+                            (natLeZero f5))))
+                      (natEqSelf f5))
+                  (fun (e21 : Path Flag (natEq f1 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag flagNo flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f1 0)
+                            (natEq f7 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f7 0)
+                                  flagNo)
+                              e21))
+                          e18)))
+                  (natEq f1 0)
+                  refl)
+              b
+              e1
+              e9)
+          c
+          h2)
+      (fun (f8 : Nat) (e22 : Path Flag (sgnLe (sgnMinus f8) b) flagYes) =>
+        elim
+          (fun (c10 : Signed) =>
+            (Path Flag (sgnLe b c10) flagYes) -> Path Flag (sgnLe (sgnMinus f8) c10) flagYes)
+          (fun (f9 : Nat) (e23 : Path Flag (sgnLe b (sgnPlus f9)) flagYes) =>
+            refl)
+          (fun (f10 : Nat) (e24 : Path Flag (sgnLe b (sgnMinus f10)) flagYes) =>
+            elim
+              (fun (c11 : Signed) =>
+                (Path Flag (sgnLe (sgnMinus f8) c11) flagYes) -> (Path Flag (sgnLe c11 (sgnMinus f10)) flagYes) -> Path Flag (sgnLe (sgnMinus f8) (sgnMinus f10)) flagYes)
+              (fun (f11 : Nat) (e25 : Path Flag (sgnLe (sgnMinus f8) (sgnPlus f11)) flagYes) (e26 : Path Flag (sgnLe (sgnPlus f11) (sgnMinus f10)) flagYes) =>
+                elim
+                  (fun (c12 : Flag) =>
+                    (Path Flag (natEq f11 0) c12) -> Path Flag (natLe f10 f8) flagYes)
+                  (fun (e27 : Path Flag (natEq f11 0) flagYes) =>
+                    natLeTrans f10 0 f8
+                      (trans Flag
+                        (natLe f10 0)
+                        (natLe 0 0)
+                        flagYes
+                        (cong
+                          (fun (z : Nat) =>
+                            natLe z 0)
+                          (natEqPath f10 0
+                            (trans Flag
+                              (natEq f10 0)
+                              (flagIf
+                                (natEq f11 0)
+                                (natEq f10 0)
+                                flagNo)
+                              flagYes
+                              (sym
+                                (cong
+                                  (fun (z : Flag) =>
+                                    flagIf z
+                                      (natEq f10 0)
+                                      flagNo)
+                                  e27))
+                              e26)))
+                        (natLeRefl 0))
+                      (natLeZero f8))
+                  (fun (e28 : Path Flag (natEq f11 0) flagNo) =>
+                    h0Absurd
+                      (Path Flag
+                        (natLe f10 f8)
+                        flagYes)
+                      (sym
+                        (trans Flag flagNo
+                          (flagIf
+                            (natEq f11 0)
+                            (natEq f10 0)
+                            flagNo)
+                          flagYes
+                          (sym
+                            (cong
+                              (fun (z : Flag) =>
+                                flagIf z
+                                  (natEq f10 0)
+                                  flagNo)
+                              e28))
+                          e26)))
+                  (natEq f11 0)
+                  refl)
+              (fun (f12 : Nat) (e29 : Path Flag (sgnLe (sgnMinus f8) (sgnMinus f12)) flagYes) (e30 : Path Flag (sgnLe (sgnMinus f12) (sgnMinus f10)) flagYes) =>
+                natLeTrans f10 f12 f8 e30 e29)
+              b
+              e22
+              e24)
+          c
+          h2)
+      a
+      h1

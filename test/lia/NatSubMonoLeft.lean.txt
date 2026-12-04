@@ -1,0 +1,29 @@
+def NatSubMonoLeftProof : NatSubMonoLeft :=
+  fun (a : Nat) (a2 : Nat) (c : Nat) (h1 : Path Flag (natLe a a2) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub a c)
+        (natSub a2 c))
+      (natLe a
+        (natAddSat c
+          (natSub a2 c)))
+      flagYes
+      (natSubGalois a c
+        (natSub a2 c))
+      (natLeTrans a a2
+        (natAddSat c
+          (natSub a2 c))
+        h1
+        (trans Flag
+          (natLe a2
+            (natAddSat c
+              (natSub a2 c)))
+          (natLe
+            (natSub a2 c)
+            (natSub a2 c))
+          flagYes
+          (sym
+            (natSubGalois a2 c
+              (natSub a2 c)))
+          (natLeRefl
+            (natSub a2 c))))

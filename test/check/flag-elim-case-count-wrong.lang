@@ -1,0 +1,2 @@
+-- elim on Flag needs a motive and two cases (flagYes, flagNo), so one case is refused.
+def bad : Flag -> Nat := fun (f : Flag) => elim (fun (g : Flag) => Nat) 1 f

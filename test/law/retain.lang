@@ -68,25 +68,25 @@ def retainLawConnFree : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : N
   fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (j : PeerId) (s : NetState) => refl
 -- tableLawPutOther: a put of the key k does not change the record of a
 -- different key j (premises FlagElim and NatEqChain).
-def tableLawPutOther : (fe : FlagElim) -> (nc : NatEqChain) -> (j : PeerId) -> (k : PeerId) -> (v : Peer) ->
+def tableLawPutOther : (j : PeerId) -> (k : PeerId) -> (v : Peer) ->
     (xs : PeerTable) -> Path Flag (peerIdSame j k) flagNo ->
     Path (Option Peer) (tableGet j (tablePut k v xs)) (tableGet j xs) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (j : PeerId) (k : PeerId) (v : Peer) (xs : PeerTable)
+  fun (j : PeerId) (k : PeerId) (v : Peer) (xs : PeerTable)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : PeerTable) => Path (Option Peer) (tableGet j (tablePut k v t)) (tableGet j t))
       (cong (fun (f : Flag) => flagIf f (some v) none) jk)
       (fun (h : PeerId) (w : Peer) (rest : PeerTable)
           (ih : Path (Option Peer) (tableGet j (tablePut k v rest)) (tableGet j rest)) =>
-        fe (fun (c : Flag) => Path Flag (peerIdSame k h) c ->
+        flagElim (fun (c : Flag) => Path Flag (peerIdSame k h) c ->
               Path (Option Peer) (tableGet j (flagIf c (ptCons h v rest) (ptCons h w (tablePut k v rest))))
                 (flagIf (peerIdSame j h) (some w) (tableGet j rest)))
           (fun (q : Path Flag (peerIdSame k h) flagYes) =>
-            fe (fun (c : Flag) => Path Flag (peerIdSame j h) c ->
+            flagElim (fun (c : Flag) => Path Flag (peerIdSame j h) c ->
                   Path (Option Peer) (flagIf c (some v) (tableGet j rest)) (flagIf c (some w) (tableGet j rest)))
               (fun (u : Path Flag (peerIdSame j h) flagYes) =>
                 cong (fun (f : Flag) => flagIf f (some v) (some w))
                   (trans Flag flagYes (peerIdSame j k) flagNo
-                    (sym (nc (peerIdKey j) (peerIdKey k) (peerIdKey h) u q)) jk))
+                    (sym (NatEqChainProof (peerIdKey j) (peerIdKey k) (peerIdKey h) u q)) jk))
               (fun (u : Path Flag (peerIdSame j h) flagNo) => refl)
               (peerIdSame j h) refl)
           (fun (q : Path Flag (peerIdSame k h) flagNo) =>
@@ -95,22 +95,22 @@ def tableLawPutOther : (fe : FlagElim) -> (nc : NatEqChain) -> (j : PeerId) -> (
       xs
 -- retainLawConnHook: the hook input does not change the table. Each branch
 -- of netConnHook keeps the ban state (premise FlagElim: one split for each test).
-def retainLawConnHook : (fe : FlagElim) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (k : PeerId) ->
+def retainLawConnHook : (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (c : Nat) -> (k : PeerId) ->
     (j : PeerId) -> (s : NetState) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netStep g r tick (inConnHook c k) s))) (netRecordOf j s) :=
-  fun (fe : FlagElim) (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (j : PeerId) (s : NetState) =>
-    fe (fun (a : Flag) => Path (Option Peer)
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (c : Nat) (k : PeerId) (j : PeerId) (s : NetState) =>
+    flagElim (fun (a : Flag) => Path (Option Peer)
           (netRecordOf j (outNetOf (flagIf a (netOutOf s (replyHook hookLocal))
             (flagIf (isBanned (cfgScoreOf g) k (netBanOf s)) (netOutOf s (replyHook hookBanned))
               (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
                 (netShareStep (shareReserve c k (netShareOf s)) s)))))) (netRecordOf j s))
       refl
-      (fe (fun (b : Flag) => Path (Option Peer)
+      (flagElim (fun (b : Flag) => Path (Option Peer)
             (netRecordOf j (outNetOf (flagIf b (netOutOf s (replyHook hookBanned))
               (flagIf (rolePrivileged k r) (netOutOf s (replyHook hookOk))
                 (netShareStep (shareReserve c k (netShareOf s)) s))))) (netRecordOf j s))
         refl
-        (fe (fun (d : Flag) => Path (Option Peer)
+        (flagElim (fun (d : Flag) => Path (Option Peer)
               (netRecordOf j (outNetOf (flagIf d (netOutOf s (replyHook hookOk))
                 (netShareStep (shareReserve c k (netShareOf s)) s)))) (netRecordOf j s))
           refl refl (rolePrivileged k r))
@@ -129,10 +129,10 @@ def retainFrameApply : (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (act : Pee
       (fun (ips : IpList) => refl)
       act
 
-def retainFrameDisconnecting : (fe : FlagElim) -> (nc : NatEqChain) -> (banned : Flag) -> (k : PeerId) -> (v : Peer) ->
+def retainFrameDisconnecting : (banned : Flag) -> (k : PeerId) -> (v : Peer) ->
     (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (toDisconnectingAt banned k v a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (banned : Flag) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
+  fun (banned : Flag) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : ConnStatus) => Path (Option Peer)
           (tableGet j (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
@@ -144,18 +144,18 @@ def retainFrameDisconnecting : (fe : FlagElim) -> (nc : NatEqChain) -> (banned :
             (fun (since : Nat) => stepDisconnecting banned k v actNone a)
             t))))
           (tableGet j (apTableOf a)))
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
-      (fun (b : Flag) => tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
-      (fun (since : Nat) => tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
-      (fun (since : Nat) => tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (fun (b : Flag) => tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (fun (since : Nat) => tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
+      (fun (since : Nat) => tableLawPutOther j k (peerWithStatus (connDisconnecting banned) v) (apTableOf a) jk)
       (peerStatusOf v)
 
-def retainFrameDisconnected : (fe : FlagElim) -> (nc : NatEqChain) -> (tick : Nat) -> (k : PeerId) -> (v : Peer) ->
+def retainFrameDisconnected : (tick : Nat) -> (k : PeerId) -> (v : Peer) ->
     (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (toDisconnectedAt tick k v a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : ConnStatus) => Path (Option Peer)
           (tableGet j (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
@@ -169,25 +169,25 @@ def retainFrameDisconnected : (fe : FlagElim) -> (nc : NatEqChain) -> (tick : Na
             (fun (since : Nat) => stepOutOf a actNone)
             t))))
           (tableGet j (apTableOf a)))
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
-      (fun (b : Flag) => fe (fun (f : Flag) => Path (Option Peer)
+      (tableLawPutOther j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
+      (fun (b : Flag) => flagElim (fun (f : Flag) => Path (Option Peer)
             (tableGet j (apTableOf (stepPeersOf (flagIf f
               (stepOutOf (apBanAdd tick k v a) (actBan (ipsNewToBan (peerIpsOf v) (apBannedOf a))))
               (stepDisconnected tick k v a)))))
             (tableGet j (apTableOf a)))
-          (tableLawPutOther fe nc j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
-          (tableLawPutOther fe nc j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
+          (tableLawPutOther j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
+          (tableLawPutOther j k (peerWithStatus (connDisconnected tick) v) (apTableOf a) jk)
           b)
       (fun (since : Nat) => refl)
       (fun (since : Nat) => refl)
       (peerStatusOf v)
 
-def retainFrameBannedStep : (fe : FlagElim) -> (nc : NatEqChain) -> (tick : Nat) -> (k : PeerId) -> (v : Peer) ->
+def retainFrameBannedStep : (tick : Nat) -> (k : PeerId) -> (v : Peer) ->
     (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (toBannedStep tick k v a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
+  fun (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : ConnStatus) => Path (Option Peer)
           (tableGet j (apTableOf (stepPeersOf (elim (fun (u : ConnStatus) => StepOut)
@@ -199,18 +199,18 @@ def retainFrameBannedStep : (fe : FlagElim) -> (nc : NatEqChain) -> (tick : Nat)
             (fun (since : Nat) => stepBanNew v a)
             t))))
           (tableGet j (apTableOf a)))
-      (tableLawPutOther fe nc j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
-      (fun (b : Flag) => tableLawPutOther fe nc j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
-      (fun (since : Nat) => tableLawPutOther fe nc j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
+      (fun (b : Flag) => tableLawPutOther j k (peerWithStatus (connDisconnecting flagYes) v) (apTableOf a) jk)
+      (fun (since : Nat) => tableLawPutOther j k (peerWithStatus (connBanned tick) v) (apTableOf a) jk)
       (fun (since : Nat) => refl)
       (peerStatusOf v)
 
-def retainFrameRoute : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
+def retainFrameRoute : (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
     (k : PeerId) -> (v : Peer) -> (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (penaltyRoute p c tick k v a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers)
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (v : Peer) (a : AllPeers)
       (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : Reputation) => Path (Option Peer)
           (tableGet j (apTableOf (stepPeersOf (elim (fun (u : Reputation) => StepOut)
@@ -220,39 +220,39 @@ def retainFrameRoute : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (
             t))))
           (tableGet j (apTableOf a)))
       refl
-      (fe (fun (f : Flag) => Path (Option Peer)
+      (flagElim (fun (f : Flag) => Path (Option Peer)
             (tableGet j (apTableOf (stepPeersOf (flagIf f (toDisconnectingAt flagYes k v a) (toDisconnectedAt tick k v a)))))
             (tableGet j (apTableOf a)))
-        (retainFrameDisconnecting fe nc flagYes k v a j jk)
-        (retainFrameDisconnected fe nc tick k v a j jk)
+        (retainFrameDisconnecting flagYes k v a j jk)
+        (retainFrameDisconnected tick k v a j jk)
         (connIsConnectedOrDialing (peerStatusOf v)))
       (trans (Option Peer)
         (tableGet j (apTableOf (stepPeersOf (toBannedAt p c tick k v a))))
         (tableGet j (apTableOf (apPutPeer k (peerEnsureBanned p c v) a)))
         (tableGet j (apTableOf a))
-        (retainFrameBannedStep fe nc tick k (peerEnsureBanned p c v) (apPutPeer k (peerEnsureBanned p c v) a) j jk)
-        (tableLawPutOther fe nc j k (peerEnsureBanned p c v) (apTableOf a) jk))
+        (retainFrameBannedStep tick k (peerEnsureBanned p c v) (apPutPeer k (peerEnsureBanned p c v) a) j jk)
+        (tableLawPutOther j k (peerEnsureBanned p c v) (apTableOf a) jk))
       (peerReputation c v)
 
-def retainFrameAfter : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
+def retainFrameAfter : (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
     (k : PeerId) -> (prior : Reputation) -> (v : Peer) -> (a : AllPeers) -> (j : PeerId) ->
     (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (penaltyAfter p c tick k prior v a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (prior : Reputation)
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (prior : Reputation)
       (v : Peer) (a : AllPeers) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (tableGet j (apTableOf (stepPeersOf (flagIf f (stepOutOf a actNone) (penaltyRoute p c tick k v a)))))
           (tableGet j (apTableOf a)))
       refl
-      (retainFrameRoute fe nc p c tick k v a j jk)
+      (retainFrameRoute p c tick k v a j jk)
       (reputationEq prior (peerReputation c v))
 
-def retainFrameOption : (fe : FlagElim) -> (a : AllPeers) -> (j : PeerId) -> (k : PeerId) -> (F : Peer -> StepOut) ->
+def retainFrameOption : (a : AllPeers) -> (j : PeerId) -> (k : PeerId) -> (F : Peer -> StepOut) ->
     (hf : (w : Peer) -> Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (F w)))) (tableGet j (apTableOf a))) ->
     (t : PeerTable) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k t)))))
       (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (a : AllPeers) (j : PeerId) (k : PeerId) (F : Peer -> StepOut)
+  fun (a : AllPeers) (j : PeerId) (k : PeerId) (F : Peer -> StepOut)
       (hf : (w : Peer) -> Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (F w)))) (tableGet j (apTableOf a)))
       (t : PeerTable) =>
     elim (fun (u : PeerTable) => Path (Option Peer)
@@ -263,7 +263,7 @@ def retainFrameOption : (fe : FlagElim) -> (a : AllPeers) -> (j : PeerId) -> (k 
           (ih : Path (Option Peer)
             (tableGet j (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (tableGet k rest)))))
             (tableGet j (apTableOf a))) =>
-        fe (fun (f : Flag) => Path (Option Peer)
+        flagElim (fun (f : Flag) => Path (Option Peer)
               (tableGet j (apTableOf (stepPeersOf (option (stepOutOf a actNone) F (flagIf f (some w) (tableGet k rest))))))
               (tableGet j (apTableOf a)))
           (hf w)
@@ -271,24 +271,24 @@ def retainFrameOption : (fe : FlagElim) -> (a : AllPeers) -> (j : PeerId) -> (k 
           (peerIdSame k h))
       t
 
-def retainFrameSome : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
+def retainFrameSome : (p : Params) -> (c : ScoreParams) -> (tick : Nat) ->
     (k : PeerId) -> (prior : Reputation) -> (v : Peer) -> (a : AllPeers) -> (j : PeerId) ->
     (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (penaltyAfter p c tick k prior v (apPutPeer k v a)))))
       (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (prior : Reputation)
+  fun (p : Params) (c : ScoreParams) (tick : Nat) (k : PeerId) (prior : Reputation)
       (v : Peer) (a : AllPeers) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
     trans (Option Peer)
       (tableGet j (apTableOf (stepPeersOf (penaltyAfter p c tick k prior v (apPutPeer k v a)))))
       (tableGet j (apTableOf (apPutPeer k v a)))
       (tableGet j (apTableOf a))
-      (retainFrameAfter fe nc p c tick k prior v (apPutPeer k v a) j jk)
-      (tableLawPutOther fe nc j k v (apTableOf a) jk)
+      (retainFrameAfter p c tick k prior v (apPutPeer k v a) j jk)
+      (tableLawPutOther j k v (apTableOf a) jk)
 
-def retainFrameConnectedAt : (fe : FlagElim) -> (nc : NatEqChain) -> (x : AddrIp) -> (k : PeerId) -> (v : Peer) ->
+def retainFrameConnectedAt : (x : AddrIp) -> (k : PeerId) -> (v : Peer) ->
     (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (toConnectedAt x k v a))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (x : AddrIp) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
+  fun (x : AddrIp) (k : PeerId) (v : Peer) (a : AllPeers) (j : PeerId)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
     elim (fun (t : ConnStatus) => Path (Option Peer)
           (tableGet j (apTableOf (apSetStatus k (peerObserveIp x v) connConnected (elim (fun (u : ConnStatus) => AllPeers) a a a
@@ -296,28 +296,28 @@ def retainFrameConnectedAt : (fe : FlagElim) -> (nc : NatEqChain) -> (x : AddrIp
             (fun (since : Nat) => allPeersOf (apTableOf a) (bannedRemove (peerIpsOf v) (apBannedOf a)) (apDisconnectedOf a))
             t))))
           (tableGet j (apTableOf a)))
-      (tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
-      (tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
-      (fun (b : Flag) => tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
-      (fun (since : Nat) => tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
-      (fun (since : Nat) => tableLawPutOther fe nc j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (fun (b : Flag) => tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (fun (since : Nat) => tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
+      (fun (since : Nat) => tableLawPutOther j k (peerWithStatus connConnected (peerObserveIp x v)) (apTableOf a) jk)
       (peerStatusOf v)
-def retainFrameRegister : (fe : FlagElim) -> (nc : NatEqChain) -> (c : ScoreParams) -> (tick : Nat) -> (x : AddrIp) ->
+def retainFrameRegister : (c : ScoreParams) -> (tick : Nat) -> (x : AddrIp) ->
     (k : PeerId) -> (a : AllPeers) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (registerConnection c tick x k a))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (c : ScoreParams) (tick : Nat) (x : AddrIp) (k : PeerId) (a : AllPeers) (j : PeerId)
+  fun (c : ScoreParams) (tick : Nat) (x : AddrIp) (k : PeerId) (a : AllPeers) (j : PeerId)
       (jk : Path Flag (peerIdSame j k) flagNo) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (tableGet j (apTableOf (flagIf f a (toConnectedAt x k (tablePeerOr c tick k (apTableOf a)) a))))
           (tableGet j (apTableOf a)))
       refl
-      (retainFrameConnectedAt fe nc x k (tablePeerOr c tick k (apTableOf a)) a j jk)
+      (retainFrameConnectedAt x k (tablePeerOr c tick k (apTableOf a)) a j jk)
       (peerBanned c k a)
-def retainFrameDisconnectPeer : (fe : FlagElim) -> (nc : NatEqChain) -> (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
+def retainFrameDisconnectPeer : (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
     (px : Flag) -> (k : PeerId) -> (s : BanState) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (disconnectPeer c cap tick px k s)))) (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (c : ScoreParams) (cap : Nat) (tick : Nat) (px : Flag) (k : PeerId) (s : BanState)
+  fun (c : ScoreParams) (cap : Nat) (tick : Nat) (px : Flag) (k : PeerId) (s : BanState)
       (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
     trans (Option Peer)
       (tableGet j (apTableOf (bsPeersOf (disconnectPeer c cap tick px k s))))
@@ -327,75 +327,70 @@ def retainFrameDisconnectPeer : (fe : FlagElim) -> (nc : NatEqChain) -> (c : Sco
         (banStateOf (stepPeersOf (toDisconnectingKey c tick flagNo k (bsPeersOf s)))
           (bsTempOf (bsPush (flagIf px (evDisconnectPx k) (evDisconnect k)) s))
           (bsEventsOf (bsPush (flagIf px (evDisconnectPx k) (evDisconnect k)) s))) j)
-      (retainFrameDisconnecting fe nc flagNo k (tablePeerOr c tick k (apTableOf (bsPeersOf s))) (bsPeersOf s) j jk)
-def retainFrameConnectedNet : (fe : FlagElim) -> (nc : NatEqChain) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+      (retainFrameDisconnecting flagNo k (tablePeerOr c tick k (apTableOf (bsPeersOf s))) (bsPeersOf s) j jk)
+def retainFrameConnectedNet : (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
     (k : PeerId) -> (e : Endpoint) -> (b : BanState) -> (s : NetState) -> (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netConnectedAt g r tick k e b s))) (tableGet j (apTableOf (bsPeersOf b))) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (e : Endpoint) (b : BanState)
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (e : Endpoint) (b : BanState)
       (s : NetState) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (netRecordOf j (outNetOf (flagIf f
             (netOutOf (netWithBan (disconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b) s) (replyConnect connectDropped))
             (netOutOf (netWithBan (bsPush (evPeerConnected k) b) s) (replyConnect connectOk)))))
           (tableGet j (apTableOf (bsPeersOf b))))
-      (retainFrameDisconnectPeer fe nc (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b j jk)
+      (retainFrameDisconnectPeer (cfgScoreOf g) (tempBanCapOf (cfgLimitsOf g)) tick flagYes k b j jk)
       refl
       (limitDrop (cfgLimitsOf g) e (rolePrivileged k r) (apTableOf (bsPeersOf b)))
-def retainLawConnected : (fe : FlagElim) -> (nc : NatEqChain) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+def retainLawConnected : (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
     (k : PeerId) -> (d : Endpoint) -> (x : AddrIp) -> (j : PeerId) -> (s : NetState) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netStep g r tick (inConnected k d x) s))) (netRecordOf j s) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp)
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (d : Endpoint) (x : AddrIp)
       (j : PeerId) (s : NetState) (jk : Path Flag (peerIdSame j k) flagNo) =>
     trans (Option Peer)
       (netRecordOf j (outNetOf (netStep g r tick (inConnected k d x) s)))
       (tableGet j (apTableOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)))))
       (netRecordOf j s)
-      (retainFrameConnectedNet fe nc g r tick k d
+      (retainFrameConnectedNet g r tick k d
         (banStateOf (registerConnection (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s))) (bsTempOf (netBanOf s)) (bsEventsOf (netBanOf s)))
         s j jk)
-      (retainFrameRegister fe nc (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)) j jk)
+      (retainFrameRegister (cfgScoreOf g) tick x k (bsPeersOf (netBanOf s)) j jk)
 
-def rolePolicySame : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def rolePolicySame : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (j : PeerId) -> (h : PeerId) -> (u : Path Flag (peerIdSame j h) flagYes) -> (r : Roles) ->
     Path PeerPolicy (rolePolicy j r) (rolePolicy h r) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (j : PeerId) (h : PeerId) (u : Path Flag (peerIdSame j h) flagYes) (r : Roles) =>
     elim (fun (t : Roles) => Path PeerPolicy (rolePolicy j t) (rolePolicy h t))
       refl
       (fun (h2 : PeerId) (pol : PeerPolicy) (adm : Flag) (rest : Roles)
           (ih : Path PeerPolicy (rolePolicy j rest) (rolePolicy h rest)) =>
-        fe (fun (c : Flag) => Path Flag (peerIdSame j h2) c ->
+        flagElim (fun (c : Flag) => Path Flag (peerIdSame j h2) c ->
               Path PeerPolicy (flagIf c pol (rolePolicy j rest)) (flagIf (peerIdSame h h2) pol (rolePolicy h rest)))
           (fun (q : Path Flag (peerIdSame j h2) flagYes) =>
             cong (fun (f : Flag) => flagIf f pol (rolePolicy h rest))
-              (sym (nc (peerIdKey h) (peerIdKey h2) (peerIdKey j)
+              (sym (NatEqChainProof (peerIdKey h) (peerIdKey h2) (peerIdKey j)
                 (ns (peerIdKey j) (peerIdKey h) u) (ns (peerIdKey j) (peerIdKey h2) q))))
           (fun (q : Path Flag (peerIdSame j h2) flagNo) =>
-            fe (fun (c : Flag) => Path Flag (peerIdSame h h2) c ->
+            flagElim (fun (c : Flag) => Path Flag (peerIdSame h h2) c ->
                   Path PeerPolicy (rolePolicy j rest) (flagIf c pol (rolePolicy h rest)))
               (fun (w : Path Flag (peerIdSame h h2) flagYes) =>
                 cong (fun (f : Flag) => flagIf f (rolePolicy j rest) pol)
                   (trans Flag flagYes (peerIdSame j h2) flagNo
-                    (sym (nc (peerIdKey j) (peerIdKey h2) (peerIdKey h) u (ns (peerIdKey h) (peerIdKey h2) w))) q))
+                    (sym (NatEqChainProof (peerIdKey j) (peerIdKey h2) (peerIdKey h) u (ns (peerIdKey h) (peerIdKey h2) w))) q))
               (fun (w : Path Flag (peerIdSame h h2) flagNo) => ih)
               (peerIdSame h h2) refl)
           (peerIdSame j h2) refl)
       r
-def pruneExemptSame : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def pruneExemptSame : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (r : Roles) -> (j : PeerId) -> (h : PeerId) -> (u : Path Flag (peerIdSame j h) flagYes) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path Flag (pruneExempt r h) flagYes :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (r : Roles) (j : PeerId) (h : PeerId) (u : Path Flag (peerIdSame j h) flagYes)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
     trans Flag (retentionProtectedOf (rolePolicy h r)) (retentionProtectedOf (rolePolicy j r)) flagYes
-      (cong (fun (p : PeerPolicy) => retentionProtectedOf p) (sym (rolePolicySame fe nc ns j h u r))) hp
-def retainFrameKept : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+      (cong (fun (p : PeerPolicy) => retentionProtectedOf p) (sym (rolePolicySame ns j h u r))) hp
+def retainFrameKept : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (f : ConnStatus -> Option Nat) -> (r : Roles) -> (x : Nat) -> (ys : PeerTable) -> (j : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) -> (t : PeerTable) ->
     Path (Option Peer)
@@ -403,8 +398,7 @@ def retainFrameKept : (fe : FlagElim) -> (nc : NatEqChain) ->
         (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
           flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) t))
       (tableGet j t) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (f : ConnStatus -> Option Nat) (r : Roles) (x : Nat) (ys : PeerTable) (j : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) (t : PeerTable) =>
     elim (fun (t0 : PeerTable) => Path (Option Peer)
@@ -419,7 +413,7 @@ def retainFrameKept : (fe : FlagElim) -> (nc : NatEqChain) ->
               (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
                 flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest))
             (tableGet j rest)) =>
-        fe (fun (c : Flag) => Path Flag (pruneGoes f r x ys h w rest) c ->
+        flagElim (fun (c : Flag) => Path Flag (pruneGoes f r x ys h w rest) c ->
               Path (Option Peer)
                 (tableGet j (flagIf c
                   (elim (fun (t2 : PeerTable) => PeerTable) ptNil
@@ -430,7 +424,7 @@ def retainFrameKept : (fe : FlagElim) -> (nc : NatEqChain) ->
                       flagIf (pruneGoes f r x ys h1 w1 rest1) ih1 (ptCons h1 w1 ih1)) rest))))
                 (flagIf (peerIdSame j h) (some w) (tableGet j rest)))
           (fun (g : Path Flag (pruneGoes f r x ys h w rest) flagYes) =>
-            fe (fun (c : Flag) => Path Flag (peerIdSame j h) c ->
+            flagElim (fun (c : Flag) => Path Flag (peerIdSame j h) c ->
                   Path (Option Peer)
                     (tableGet j (elim (fun (t2 : PeerTable) => PeerTable) ptNil
                       (fun (h1 : PeerId) (w1 : Peer) (rest1 : PeerTable) (ih1 : PeerTable) =>
@@ -446,33 +440,29 @@ def retainFrameKept : (fe : FlagElim) -> (nc : NatEqChain) ->
                     (cong (fun (b : Flag) => option flagNo
                         (fun (i : Nat) => natLess (natAddSat (pruneOlder f r i ys) (pruneSame f r i rest)) x)
                         (flagIf b instantNone (f (peerStatusOf w))))
-                      (pruneExemptSame fe nc ns r j h u hp))))
+                      (pruneExemptSame ns r j h u hp))))
               (fun (u : Path Flag (peerIdSame j h) flagNo) => ih)
               (peerIdSame j h) refl)
           (fun (g : Path Flag (pruneGoes f r x ys h w rest) flagNo) =>
             cong (fun (o : Option Peer) => flagIf (peerIdSame j h) (some w) o) ih)
           (pruneGoes f r x ys h w rest) refl)
       t
-def retainFramePruneDisc : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def retainFramePruneDisc : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (l : SlotLimits) -> (r : Roles) -> (a : AllPeers) -> (j : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path (Option Peer) (tableGet j (apTableOf (pruneDisconnected l r a))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (l : SlotLimits) (r : Roles) (a : AllPeers) (j : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
-    retainFrameKept fe nc ns disconnectedInstant r (disconnectedExcess l a) (apTableOf a) j hp (apTableOf a)
-def retainFramePruneBanned : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+    retainFrameKept ns disconnectedInstant r (disconnectedExcess l a) (apTableOf a) j hp (apTableOf a)
+def retainFramePruneBanned : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (l : SlotLimits) -> (r : Roles) -> (a : AllPeers) -> (j : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path (Option Peer) (tableGet j (apTableOf (pruneBanned l r a))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (l : SlotLimits) (r : Roles) (a : AllPeers) (j : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
-    retainFrameKept fe nc ns bannedInstant r (bannedExcess l a) (apTableOf a) j hp (apTableOf a)
+    retainFrameKept ns bannedInstant r (bannedExcess l a) (apTableOf a) j hp (apTableOf a)
 
 def retainFrameBanOnly : (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (o : StepOut) -> (s : BanState) -> (j : PeerId) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (banOnlyApply cap tick k o s)))) (tableGet j (apTableOf (stepPeersOf o))) :=
@@ -493,15 +483,13 @@ def retainFrameBanOnly : (cap : Nat) -> (tick : Nat) -> (k : PeerId) -> (o : Ste
       (fun (ips : IpList) => refl)
       (stepActionOf o)
 
-def retainFrameRegisterPruned : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def retainFrameRegisterPruned : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (l : SlotLimits) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (o : StepOut) -> (s : BanState) ->
     (j : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     (ho : Path (Option Peer) (tableGet j (apTableOf (stepPeersOf o))) (tableGet j (apTableOf (bsPeersOf s)))) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (registerPruned l r tick k o s)))) (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (l : SlotLimits) (r : Roles) (tick : Nat) (k : PeerId) (o : StepOut) (s : BanState)
       (j : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes)
@@ -516,30 +504,28 @@ def retainFrameRegisterPruned : (fe : FlagElim) -> (nc : NatEqChain) ->
         (tableGet j (apTableOf (pruneDisconnected l r (stepPeersOf o))))
         (retainFrameBanOnly (tempBanCapOf l) tick k
           (stepOutOf (pruneBanned l r (pruneDisconnected l r (stepPeersOf o))) (stepActionOf o)) s j)
-        (retainFramePruneBanned fe nc ns l r (pruneDisconnected l r (stepPeersOf o)) j hp))
+        (retainFramePruneBanned ns l r (pruneDisconnected l r (stepPeersOf o)) j hp))
       (trans (Option Peer)
         (tableGet j (apTableOf (pruneDisconnected l r (stepPeersOf o))))
         (tableGet j (apTableOf (stepPeersOf o)))
         (tableGet j (apTableOf (bsPeersOf s)))
-        (retainFramePruneDisc fe nc ns l r (stepPeersOf o) j hp)
+        (retainFramePruneDisc ns l r (stepPeersOf o) j hp)
         ho)
 
-def pruneCandidateOther : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def pruneCandidateOther : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (r : Roles) -> (j : PeerId) -> (h : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     (hh : Path Flag (rolePrivileged h r) flagNo) ->
     Path Flag (peerIdSame j h) flagNo :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (r : Roles) (j : PeerId) (h : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes)
       (hh : Path Flag (rolePrivileged h r) flagNo) =>
-    fe (fun (a : Flag) => Path Flag (peerIdSame j h) a -> Path Flag (peerIdSame j h) flagNo)
+    flagElim (fun (a : Flag) => Path Flag (peerIdSame j h) a -> Path Flag (peerIdSame j h) flagNo)
       (fun (u : Path Flag (peerIdSame j h) flagYes) =>
         cong (fun (f : Flag) => flagIf f (peerIdSame j h) flagNo)
           (trans Flag flagYes (rolePrivileged h r) flagNo
-            (sym (cong (fun (f : Flag) => flagIf f flagYes (roleAdmitted h r)) (pruneExemptSame fe nc ns r j h u hp)))
+            (sym (cong (fun (f : Flag) => flagIf f flagYes (roleAdmitted h r)) (pruneExemptSame ns r j h u hp)))
             hh))
       (fun (v : Path Flag (peerIdSame j h) flagNo) => v)
       (peerIdSame j h) refl
@@ -589,25 +575,25 @@ def retainStepShape : (j : PeerId) -> (F : NetInput -> Option Peer) -> (o : Opti
     (fun (k : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) => p13 k jk)
     t
 
-def retainFrameProcess : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) ->
+def retainFrameProcess : (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) ->
     (x : Penalty) -> (tick : Nat) -> (k : PeerId) -> (a : AllPeers) -> (j : PeerId) ->
     (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (stepPeersOf (processPenalty p c pol x tick k a)))) (tableGet j (apTableOf a)) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat)
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (tick : Nat)
       (k : PeerId) (a : AllPeers) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
-    retainFrameOption fe a j k
+    retainFrameOption a j k
       (penaltyOnPeer p c pol x tick k a)
-      (fun (w : Peer) => retainFrameSome fe nc p c tick k (peerReputation c w) (peerApplyPenalty p c pol x w) a j jk)
+      (fun (w : Peer) => retainFrameSome p c tick k (peerReputation c w) (peerApplyPenalty p c pol x w) a j jk)
       (apTableOf a)
 
-def retainFrameReportAt : (fe : FlagElim) -> (cap : Nat) -> (tick : Nat) -> (lid : PeerId) -> (k : PeerId) ->
+def retainFrameReportAt : (cap : Nat) -> (tick : Nat) -> (lid : PeerId) -> (k : PeerId) ->
     (o : StepOut) -> (s : BanState) -> (j : PeerId) ->
     (ho : Path (Option Peer) (tableGet j (apTableOf (stepPeersOf o))) (tableGet j (apTableOf (bsPeersOf s)))) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (flagIf (peerIdSame lid k) s (reportApply cap tick k o s)))))
       (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId) (o : StepOut) (s : BanState) (j : PeerId)
+  fun (cap : Nat) (tick : Nat) (lid : PeerId) (k : PeerId) (o : StepOut) (s : BanState) (j : PeerId)
       (ho : Path (Option Peer) (tableGet j (apTableOf (stepPeersOf o))) (tableGet j (apTableOf (bsPeersOf s)))) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (tableGet j (apTableOf (bsPeersOf (flagIf f s (reportApply cap tick k o s)))))
           (tableGet j (apTableOf (bsPeersOf s))))
       refl
@@ -620,83 +606,77 @@ def retainFrameReportAt : (fe : FlagElim) -> (cap : Nat) -> (tick : Nat) -> (lid
         ho)
       (peerIdSame lid k)
 
-def retainFrameReport : (fe : FlagElim) -> (nc : NatEqChain) -> (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) ->
+def retainFrameReport : (p : Params) -> (c : ScoreParams) -> (pol : PeerPolicy) ->
     (x : Penalty) -> (cap : Nat) -> (tick : Nat) -> (lid : PeerId) -> (k : PeerId) -> (s : BanState) -> (j : PeerId) ->
     (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (reportPenalty p c pol x cap tick lid k s))))
       (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (cap : Nat)
+  fun (p : Params) (c : ScoreParams) (pol : PeerPolicy) (x : Penalty) (cap : Nat)
       (tick : Nat) (lid : PeerId) (k : PeerId) (s : BanState) (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo) =>
-    retainFrameReportAt fe cap tick lid k (processPenalty p c pol x tick k (bsPeersOf s)) s j
-      (retainFrameProcess fe nc p c pol x tick k (bsPeersOf s) j jk)
+    retainFrameReportAt cap tick lid k (processPenalty p c pol x tick k (bsPeersOf s)) s j
+      (retainFrameProcess p c pol x tick k (bsPeersOf s) j jk)
 
-def retainLawPenalty : (fe : FlagElim) -> (nc : NatEqChain) -> (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
+def retainLawPenalty : (g : NetConfig) -> (r : Roles) -> (tick : Nat) ->
     (k : PeerId) -> (x : Penalty) -> (j : PeerId) -> (s : NetState) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netStep g r tick (inPenalty k x) s))) (netRecordOf j s) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (x : Penalty) (j : PeerId)
+  fun (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (x : Penalty) (j : PeerId)
       (s : NetState) (jk : Path Flag (peerIdSame j k) flagNo) =>
-    retainFrameReport fe nc (cfgParamsOf g) (cfgScoreOf g) (rolePolicy k r) x (tempBanCapOf (cfgLimitsOf g)) tick
+    retainFrameReport (cfgParamsOf g) (cfgScoreOf g) (rolePolicy k r) x (tempBanCapOf (cfgLimitsOf g)) tick
       (cfgLocalOf g) k (netBanOf s) j jk
 
-def retainFrameRegisterDisc : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def retainFrameRegisterDisc : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (c : ScoreParams) -> (l : SlotLimits) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (s : BanState) ->
     (j : PeerId) -> (jk : Path Flag (peerIdSame j k) flagNo) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (registerDisconnected c l r tick k s)))) (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (c : ScoreParams) (l : SlotLimits) (r : Roles) (tick : Nat) (k : PeerId) (s : BanState)
       (j : PeerId) (jk : Path Flag (peerIdSame j k) flagNo)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
-    retainFrameRegisterPruned fe nc ns l r tick k (toDisconnectedKey c tick k (bsPeersOf s)) s j hp
-      (retainFrameDisconnected fe nc tick k (tablePeerOr c tick k (apTableOf (bsPeersOf s))) (bsPeersOf s) j jk)
-def retainLawClosed : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+    retainFrameRegisterPruned ns l r tick k (toDisconnectedKey c tick k (bsPeersOf s)) s j hp
+      (retainFrameDisconnected tick k (tablePeerOr c tick k (apTableOf (bsPeersOf s))) (bsPeersOf s) j jk)
+def retainLawClosed : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (k : PeerId) -> (j : PeerId) -> (s : NetState) ->
     (jk : Path Flag (peerIdSame j k) flagNo) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netStep g r tick (inClosed k) s))) (netRecordOf j s) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (g : NetConfig) (r : Roles) (tick : Nat) (k : PeerId) (j : PeerId) (s : NetState)
       (jk : Path Flag (peerIdSame j k) flagNo)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (tableGet j (apTableOf (bsPeersOf (registerDisconnected (cfgScoreOf g) (cfgLimitsOf g) r tick k
             (flagIf f (bsPush (evPeerDisconnected k) (netBanOf s)) (netBanOf s))))))
           (netRecordOf j s))
-      (retainFrameRegisterDisc fe nc ns (cfgScoreOf g) (cfgLimitsOf g) r tick k
+      (retainFrameRegisterDisc ns (cfgScoreOf g) (cfgLimitsOf g) r tick k
         (bsPush (evPeerDisconnected k) (netBanOf s)) j jk hp)
-      (retainFrameRegisterDisc fe nc ns (cfgScoreOf g) (cfgLimitsOf g) r tick k (netBanOf s) j jk hp)
+      (retainFrameRegisterDisc ns (cfgScoreOf g) (cfgLimitsOf g) r tick k (netBanOf s) j jk hp)
       (peerConnectedOrDisconnecting k (bsPeersOf (netBanOf s)))
 
 -- retainFramePruneStep: one prune step keeps the record of a peer j that is
 -- not the head h. The step is the state or disconnectPeer of h (one fe split).
-def retainFramePruneStep : (fe : FlagElim) -> (nc : NatEqChain) -> (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
+def retainFramePruneStep : (c : ScoreParams) -> (cap : Nat) -> (tick : Nat) ->
     (b : Flag) -> (h : PeerId) -> (s : BanState) -> (j : PeerId) -> (jh : Path Flag (peerIdSame j h) flagNo) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (flagIf b s (disconnectPeer c cap tick flagYes h s)))))
       (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain) (c : ScoreParams) (cap : Nat) (tick : Nat) (b : Flag) (h : PeerId) (s : BanState)
+  fun (c : ScoreParams) (cap : Nat) (tick : Nat) (b : Flag) (h : PeerId) (s : BanState)
       (j : PeerId) (jh : Path Flag (peerIdSame j h) flagNo) =>
-    fe (fun (f : Flag) => Path (Option Peer)
+    flagElim (fun (f : Flag) => Path (Option Peer)
           (tableGet j (apTableOf (bsPeersOf (flagIf f s (disconnectPeer c cap tick flagYes h s)))))
           (tableGet j (apTableOf (bsPeersOf s))))
       refl
-      (retainFrameDisconnectPeer fe nc c cap tick flagYes h s j jh)
+      (retainFrameDisconnectPeer c cap tick flagYes h s j jh)
       b
 -- retainLawPruneWalk: the walk over the candidates of a list xs keeps the
 -- record of a protected peer j, for each count n and each state s. The elim
 -- is on xs, so the candidate filter and the walk step go in one case.
-def retainLawPruneWalk : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def retainLawPruneWalk : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (c : ScoreParams) -> (l : SlotLimits) -> (r : Roles) -> (tick : Nat) -> (j : PeerId) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     (xs : PeerTable) -> (n : Nat) -> (s : BanState) ->
     Path (Option Peer) (tableGet j (apTableOf (bsPeersOf (pruneWalk c l tick (pruneCandidates r xs) n s))))
       (tableGet j (apTableOf (bsPeersOf s))) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (c : ScoreParams) (l : SlotLimits) (r : Roles) (tick : Nat) (j : PeerId)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) (xs : PeerTable) =>
     elim (fun (t : PeerTable) => (n : Nat) -> (s : BanState) -> Path (Option Peer)
@@ -708,7 +688,7 @@ def retainLawPruneWalk : (fe : FlagElim) -> (nc : NatEqChain) ->
             (tableGet j (apTableOf (bsPeersOf (pruneWalk c l tick (pruneCandidates r rest) n s))))
             (tableGet j (apTableOf (bsPeersOf s)))) =>
         fun (n : Nat) (s : BanState) =>
-          fe (fun (f : Flag) => Path Flag (rolePrivileged h r) f -> Path (Option Peer)
+          flagElim (fun (f : Flag) => Path Flag (rolePrivileged h r) f -> Path (Option Peer)
                 (tableGet j (apTableOf (bsPeersOf (pruneWalk c l tick
                   (flagIf f (pruneCandidates r rest) (ptCons h w (pruneCandidates r rest))) n s))))
                 (tableGet j (apTableOf (bsPeersOf s))))
@@ -719,21 +699,19 @@ def retainLawPruneWalk : (fe : FlagElim) -> (nc : NatEqChain) ->
                 (tableGet j (apTableOf (bsPeersOf (flagIf (natLe n 0) s (disconnectPeer c (tempBanCapOf l) tick flagYes h s)))))
                 (tableGet j (apTableOf (bsPeersOf s)))
                 (ih (natSub n 1) (flagIf (natLe n 0) s (disconnectPeer c (tempBanCapOf l) tick flagYes h s)))
-                (retainFramePruneStep fe nc c (tempBanCapOf l) tick (natLe n 0) h s j
-                  (pruneCandidateOther fe nc ns r j h hp q)))
+                (retainFramePruneStep c (tempBanCapOf l) tick (natLe n 0) h s j
+                  (pruneCandidateOther ns r j h hp q)))
             (rolePrivileged h r) refl)
       xs
 -- retainLawPrune: a prune input keeps the record of a protected peer j.
-def retainLawPrune : (fe : FlagElim) -> (nc : NatEqChain) ->
-    (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
+def retainLawPrune : (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes) ->
     (g : NetConfig) -> (r : Roles) -> (tick : Nat) -> (ks : PeerIds) -> (j : PeerId) -> (s : NetState) ->
     (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) ->
     Path (Option Peer) (netRecordOf j (outNetOf (netStep g r tick (inPrune ks) s))) (netRecordOf j s) :=
-  fun (fe : FlagElim) (nc : NatEqChain)
-      (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
+  fun (ns : (a : Nat) -> (b : Nat) -> Path Flag (natEq a b) flagYes -> Path Flag (natEq b a) flagYes)
       (g : NetConfig) (r : Roles) (tick : Nat) (ks : PeerIds) (j : PeerId) (s : NetState)
       (hp : Path Flag (retentionProtectedOf (rolePolicy j r)) flagYes) =>
-    retainLawPruneWalk fe nc ns (cfgScoreOf g) (cfgLimitsOf g) r tick j hp
+    retainLawPruneWalk ns (cfgScoreOf g) (cfgLimitsOf g) r tick j hp
       (pruneSort (pruneTieOrder ks (apTableOf (bsPeersOf (netBanOf s)))))
       (pruneExcess (cfgLimitsOf g) (apTableOf (bsPeersOf (netBanOf s)))) (netBanOf s)
 
@@ -754,9 +732,8 @@ def retainKeyFree : Path Flag (netKeyTest (peerIdOf 1) (inConnFree 3)) flagNo :=
 def retainRecordAt : Path (Option Peer) (netRecordOf (peerIdOf 1) stepState) (tableGet (peerIdOf 1) stepTable) := refl
 def retainPutAt : Path (Option Peer) (tableGet (peerIdOf 1) (tablePut (peerIdOf 2) tbPeer stepTable))
     (tableGet (peerIdOf 1) stepTable) := refl
-def retainPutUse : (fe : FlagElim) -> (nc : NatEqChain) ->
-    Path (Option Peer) (tableGet (peerIdOf 1) (tablePut (peerIdOf 2) tbPeer stepTable)) (tableGet (peerIdOf 1) stepTable) :=
-  fun (fe : FlagElim) (nc : NatEqChain) => tableLawPutOther fe nc (peerIdOf 1) (peerIdOf 2) tbPeer stepTable refl
+def retainPutUse : Path (Option Peer) (tableGet (peerIdOf 1) (tablePut (peerIdOf 2) tbPeer stepTable)) (tableGet (peerIdOf 1) stepTable) :=
+  tableLawPutOther (peerIdOf 1) (peerIdOf 2) tbPeer stepTable refl
 def retainHeartbeatUse : (g : NetConfig) -> (r : Roles) ->
     Path (Option Peer) (netRecordOf (peerIdOf 1) (outNetOf (netStep g r 7 inHeartbeat stepState)))
       (netRecordOf (peerIdOf 1) stepState) :=

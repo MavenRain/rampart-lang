@@ -1,0 +1,109 @@
+-- Positive checks for the 10 law-only Nat base rules R1..R10 (S11b U2,
+-- Q-S11-5 (a), Q-S11b-1 (a), Q-S11b-4 (a)): exact types, closed edge instances
+-- at 0, 1, natTop - 1 and natTop, and the helper chain H0..H10.
+
+def topM1 : Nat := 18446744073709551614
+
+-- Closed instances of R1..R10 at 0, 1, natTop - 1, natTop (both refl and rule).
+def r1Refl0 : Path Flag (natLe 0 0) flagYes := refl
+def r1Refl1 : Path Flag (natLe 1 1) flagYes := refl
+def r1ReflM1 : Path Flag (natLe topM1 topM1) flagYes := refl
+def r1ReflTop : Path Flag (natLe natTop natTop) flagYes := refl
+def r1Rule0 : Path Flag (natLe 0 0) flagYes := natLeRefl 0
+def r1Rule1 : Path Flag (natLe 1 1) flagYes := natLeRefl 1
+def r1RuleM1 : Path Flag (natLe topM1 topM1) flagYes := natLeRefl topM1
+def r1RuleTop : Path Flag (natLe natTop natTop) flagYes := natLeRefl natTop
+
+def r2Refl0 : Path Flag (natLe 0 0) flagYes := refl
+def r2Refl1 : Path Flag (natLe 0 1) flagYes := refl
+def r2ReflM1 : Path Flag (natLe 0 topM1) flagYes := refl
+def r2ReflTop : Path Flag (natLe 0 natTop) flagYes := refl
+def r2Rule0 : Path Flag (natLe 0 0) flagYes := natLeZero 0
+def r2Rule1 : Path Flag (natLe 0 1) flagYes := natLeZero 1
+def r2RuleM1 : Path Flag (natLe 0 topM1) flagYes := natLeZero topM1
+def r2RuleTop : Path Flag (natLe 0 natTop) flagYes := natLeZero natTop
+
+def r3Refl01M1 : Path Flag (natLe 0 topM1) flagYes := refl
+def r3Refl1M1T : Path Flag (natLe 1 natTop) flagYes := refl
+def r3Rule01M1 : Path Flag (natLe 0 topM1) flagYes := natLeTrans 0 1 topM1 refl refl
+def r3Rule1M1T : Path Flag (natLe 1 natTop) flagYes := natLeTrans 1 topM1 natTop refl refl
+def r3RuleTop : Path Flag (natLe natTop natTop) flagYes := natLeTrans natTop natTop natTop refl refl
+
+def r4Refl01 : Path Flag (natLe (natAddSat 0 1) 1) flagYes := refl
+def r4ReflM1T : Path Flag (natLe (natAddSat topM1 1) natTop) flagYes := refl
+def r4Rule01 : Path Flag (natLe (natAddSat 0 1) 1) flagYes := natLeTotal 0 1 refl
+def r4Rule1M1 : Path Flag (natLe (natAddSat 1 1) topM1) flagYes := natLeTotal 1 topM1 refl
+def r4RuleM1T : Path Flag (natLe (natAddSat topM1 1) natTop) flagYes := natLeTotal topM1 natTop refl
+
+def r5Refl01M1 : Path Nat (natAddSat 0 (natAddSat 1 topM1)) (natAddSat 1 (natAddSat 0 topM1)) := refl
+def r5ReflM111 : Path Nat (natAddSat topM1 (natAddSat 1 1)) (natAddSat 1 (natAddSat topM1 1)) := refl
+def r5ReflTop : Path Nat (natAddSat natTop (natAddSat topM1 1)) (natAddSat topM1 (natAddSat natTop 1)) := refl
+def r5Rule01M1 : Path Nat (natAddSat 0 (natAddSat 1 topM1)) (natAddSat 1 (natAddSat 0 topM1)) := natAddLComm 0 1 topM1
+def r5RuleM111 : Path Nat (natAddSat topM1 (natAddSat 1 1)) (natAddSat 1 (natAddSat topM1 1)) := natAddLComm topM1 1 1
+def r5RuleTop : Path Nat (natAddSat natTop (natAddSat topM1 1)) (natAddSat topM1 (natAddSat natTop 1)) := natAddLComm natTop topM1 1
+
+def r6Refl01 : Path Nat (natAddSat 0 (natSub 1 0)) (flagIf (natLe 0 1) 1 0) := refl
+def r6Refl10 : Path Nat (natAddSat 1 (natSub 0 1)) (flagIf (natLe 1 0) 0 1) := refl
+def r6ReflM1T : Path Nat (natAddSat topM1 (natSub natTop topM1)) (flagIf (natLe topM1 natTop) natTop topM1) := refl
+def r6ReflTM1 : Path Nat (natAddSat natTop (natSub topM1 natTop)) (flagIf (natLe natTop topM1) topM1 natTop) := refl
+def r6Rule01 : Path Nat (natAddSat 0 (natSub 1 0)) (flagIf (natLe 0 1) 1 0) := natAddSubMax 0 1
+def r6Rule10 : Path Nat (natAddSat 1 (natSub 0 1)) (flagIf (natLe 1 0) 0 1) := natAddSubMax 1 0
+def r6RuleM1T : Path Nat (natAddSat topM1 (natSub natTop topM1)) (flagIf (natLe topM1 natTop) natTop topM1) := natAddSubMax topM1 natTop
+def r6RuleTM1 : Path Nat (natAddSat natTop (natSub topM1 natTop)) (flagIf (natLe natTop topM1) topM1 natTop) := natAddSubMax natTop topM1
+
+def r7Refl0 : Path Flag (natLe (natSub 0 1) 0) (natLe 0 (natAddSat 1 0)) := refl
+def r7ReflSat : Path Flag (natLe (natSub natTop topM1) topM1) (natLe natTop (natAddSat topM1 topM1)) := refl
+def r7ReflTop : Path Flag (natLe (natSub natTop topM1) 0) (natLe natTop (natAddSat topM1 0)) := refl
+def r7Rule0 : Path Flag (natLe (natSub 0 1) 0) (natLe 0 (natAddSat 1 0)) := natSubGalois 0 1 0
+def r7RuleSat : Path Flag (natLe (natSub natTop topM1) topM1) (natLe natTop (natAddSat topM1 topM1)) := natSubGalois natTop topM1 topM1
+def r7RuleTop : Path Flag (natLe (natSub natTop topM1) 0) (natLe natTop (natAddSat topM1 0)) := natSubGalois natTop topM1 0
+
+def r8Refl0 : Path Flag (natLe (natAddSat (natHalveDown 0) (natHalveDown 0)) 0) flagYes := refl
+def r8Refl1 : Path Flag (natLe (natAddSat (natHalveDown 1) (natHalveDown 1)) 1) flagYes := refl
+def r8ReflM1 : Path Flag (natLe (natAddSat (natHalveDown topM1) (natHalveDown topM1)) topM1) flagYes := refl
+def r8ReflTop : Path Flag (natLe (natAddSat (natHalveDown natTop) (natHalveDown natTop)) natTop) flagYes := refl
+def r8Rule0 : Path Flag (natLe (natAddSat (natHalveDown 0) (natHalveDown 0)) 0) flagYes := natDivTwo 0
+def r8Rule1 : Path Flag (natLe (natAddSat (natHalveDown 1) (natHalveDown 1)) 1) flagYes := natDivTwo 1
+def r8RuleM1 : Path Flag (natLe (natAddSat (natHalveDown topM1) (natHalveDown topM1)) topM1) flagYes := natDivTwo topM1
+def r8RuleTop : Path Flag (natLe (natAddSat (natHalveDown natTop) (natHalveDown natTop)) natTop) flagYes := natDivTwo natTop
+
+def r9Refl00 : Path Flag (natEq 0 0) (flagIf (natLe 0 0) (natLe 0 0) flagNo) := refl
+def r9Refl01 : Path Flag (natEq 0 1) (flagIf (natLe 0 1) (natLe 1 0) flagNo) := refl
+def r9ReflM1T : Path Flag (natEq topM1 natTop) (flagIf (natLe topM1 natTop) (natLe natTop topM1) flagNo) := refl
+def r9ReflTT : Path Flag (natEq natTop natTop) (flagIf (natLe natTop natTop) (natLe natTop natTop) flagNo) := refl
+def r9Rule00 : Path Flag (natEq 0 0) (flagIf (natLe 0 0) (natLe 0 0) flagNo) := natEqLe 0 0
+def r9Rule01 : Path Flag (natEq 0 1) (flagIf (natLe 0 1) (natLe 1 0) flagNo) := natEqLe 0 1
+def r9RuleM1T : Path Flag (natEq topM1 natTop) (flagIf (natLe topM1 natTop) (natLe natTop topM1) flagNo) := natEqLe topM1 natTop
+def r9RuleTT : Path Flag (natEq natTop natTop) (flagIf (natLe natTop natTop) (natLe natTop natTop) flagNo) := natEqLe natTop natTop
+
+def r10Rule0 : Path Nat 0 0 := natEqPath 0 0 refl
+def r10Rule1 : Path Nat 1 1 := natEqPath 1 1 refl
+def r10RuleM1 : Path Nat topM1 topM1 := natEqPath topM1 topM1 refl
+def r10RuleTop : Path Nat natTop natTop := natEqPath natTop natTop refl
+
+-- The helper chain H0..H10 is in the -- S11 block of domain/domain.lang (S11b U4).
+
+-- Sample premise proofs confirming domain.lang types match R1..R10 definitionally.
+def checkNatPositive : NatPositive :=
+  fun (n : Nat) (h : Path Flag (natEq n 0) flagNo) =>
+    elim (fun (c : Flag) => Path Flag (natLe n 0) c -> Path Flag (natLe 1 n) flagYes)
+      (fun (e : Path Flag (natLe n 0) flagYes) =>
+        h0Absurd (Path Flag (natLe 1 n) flagYes)
+          (trans Flag flagYes (natEq n 0) flagNo
+            (sym (trans Flag (natEq n 0) (flagIf (natLe n 0) (natLe 0 n) flagNo) flagYes
+              (natEqLe n 0)
+              (trans Flag (flagIf (natLe n 0) (natLe 0 n) flagNo) (natLe 0 n) flagYes
+                (cong (fun (c : Flag) => flagIf c (natLe 0 n) flagNo) e)
+                (natLeZero n))))
+            h))
+      (fun (e : Path Flag (natLe n 0) flagNo) => natLeTotal 0 n e)
+      (natLe n 0) refl
+
+def checkNatHalveDownLe : (m : Nat) -> Path Flag (natLe (natHalveDown m) m) flagYes :=
+  fun (m : Nat) =>
+    natLeTrans (natHalveDown m) (natAddSat (natHalveDown m) (natHalveDown m)) m
+      (h8AddLeLeft (natHalveDown m) (natHalveDown m))
+      (natDivTwo m)
+
+def checkNatHalveUpLe : (m : Nat) -> Path Flag (natLe (natHalveUp m) m) flagYes :=
+  fun (m : Nat) => h9SubLeLeft m (natHalveDown m)

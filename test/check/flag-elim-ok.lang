@@ -1,0 +1,24 @@
+-- Positive checks for Flag dependent elim (S11b U2, Q-S11-6 (a)):
+-- small motive, dependent motive, bare motive, eta-expanded elim,
+-- and large elim into Type 0 with transp contradiction.
+def flagNot : Flag -> Flag :=
+  fun (f : Flag) => elim (fun (g : Flag) => Flag) flagNo flagYes f
+
+def flagNotInv : (f : Flag) -> Path Flag (flagNot (flagNot f)) f :=
+  fun (f : Flag) => elim (fun (g : Flag) => Path Flag (flagNot (flagNot g)) g) refl refl f
+
+def flagBareMotive : (f : Flag) -> Path Flag (flagIf f flagYes flagNo) f :=
+  fun (f : Flag) => elim (fun g => Path Flag (flagIf g flagYes flagNo) g) refl refl f
+
+def flagEta : (f : Flag) -> Path Flag f f :=
+  elim (fun (g : Flag) => Path Flag g g) refl refl
+
+def flagElimDef : FlagElim :=
+  fun (P : Flag -> Type 0) (y : P flagYes) (n : P flagNo) (f : Flag) => elim P y n f
+
+def flagAbsurd : (G : Type 0) -> Path Flag flagYes flagNo -> G :=
+  fun (G : Type 0) (e : Path Flag flagYes flagNo) =>
+    transp (fun (i : I) => elim (fun (g : Flag) => Type 0) Unit G (e @ i)) i0 unit
+
+def flagAbsurdNoYes : (G : Type 0) -> Path Flag flagNo flagYes -> G :=
+  fun (G : Type 0) (e : Path Flag flagNo flagYes) => flagAbsurd G (sym e)

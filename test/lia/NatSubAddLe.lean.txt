@@ -1,0 +1,52 @@
+def NatSubAddLeProof : NatSubAddLe :=
+  fun (x : Nat) (h : Nat) (g : Nat) (h1 : Path Flag (natLe 1 h) flagYes) (h2 : Path Flag (natLe h (natSub g x)) flagYes) =>
+    elim
+      (fun (c1 : Flag) =>
+        (Path Flag (natLe x g) c1) -> Path Flag (natLe (natAddSat x h) g) flagYes)
+      (fun (e1 : Path Flag (natLe x g) flagYes) =>
+        natLeTrans
+          (natAddSat x h)
+          (natAddSat x
+            (natSub g x))
+          g
+          (h7AddMonoR x h
+            (natSub g x)
+            h2)
+          (natAddSubLe x g e1))
+      (fun (e2 : Path Flag (natLe x g) flagNo) =>
+        h0Absurd
+          (Path Flag
+            (natLe
+              (natAddSat x h)
+              g)
+            flagYes)
+          (sym
+            (natLeTrans 1 h 0 h1
+              (natLeTrans h
+                (natSub g x)
+                0
+                h2
+                (trans Flag
+                  (natLe
+                    (natSub g x)
+                    0)
+                  (natLe g
+                    (natAddSat x 0))
+                  flagYes
+                  (natSubGalois g x 0)
+                  (trans Flag
+                    (natLe g
+                      (natAddSat x 0))
+                    (natLe g x)
+                    flagYes
+                    (cong
+                      (fun (z : Nat) =>
+                        natLe g z)
+                      (h3AddZeroR x))
+                    (natLeTrans g
+                      (natAddSat g 1)
+                      x
+                      (h8AddLeLeft g 1)
+                      (natLeTotal g x e2))))))))
+      (natLe x g)
+      refl

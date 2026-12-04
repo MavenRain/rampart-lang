@@ -31,7 +31,12 @@ static const char *const OP_NAMES[] = {
   [OP_GLUE] = "Glue", [OP_GLUE_ELEM] = "glue", [OP_UNGLUE] = "unglue",
   [OP_NONZERO] = "NonZero", [OP_NONZERO_OF] = "nonZero", [OP_NONZERO_VALUE] = "nonZeroValue",
   [OP_WIDE] = "Wide", [OP_WIDE_MUL] = "wideMul", [OP_WIDE_OF] = "wideOf", [OP_WIDE_ADD] = "wideAdd",
-  [OP_WIDE_EQ] = "wideEq", [OP_WIDE_LE] = "wideLe", [OP_WIDE_NARROW] = "wideNarrow"
+  [OP_WIDE_EQ] = "wideEq", [OP_WIDE_LE] = "wideLe", [OP_WIDE_NARROW] = "wideNarrow",
+  [OP_NAT_LE_REFL] = "natLeRefl", [OP_NAT_LE_ZERO] = "natLeZero",
+  [OP_NAT_LE_TRANS] = "natLeTrans", [OP_NAT_LE_TOTAL] = "natLeTotal",
+  [OP_NAT_ADD_LCOMM] = "natAddLComm", [OP_NAT_ADD_SUB_MAX] = "natAddSubMax",
+  [OP_NAT_SUB_GALOIS] = "natSubGalois", [OP_NAT_DIV_TWO] = "natDivTwo",
+  [OP_NAT_EQ_LE] = "natEqLe", [OP_NAT_EQ_PATH] = "natEqPath"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -55,7 +60,11 @@ static const unsigned char OP_ARITY[] = {
   [OP_UNGLUE] = 4,
   [OP_NONZERO] = 1, [OP_NONZERO_OF] = 1, [OP_NONZERO_VALUE] = 1,
   [OP_WIDE] = 0, [OP_WIDE_MUL] = 2, [OP_WIDE_OF] = 1, [OP_WIDE_ADD] = 2,
-  [OP_WIDE_EQ] = 2, [OP_WIDE_LE] = 2, [OP_WIDE_NARROW] = 1
+  [OP_WIDE_EQ] = 2, [OP_WIDE_LE] = 2, [OP_WIDE_NARROW] = 1,
+  [OP_NAT_LE_REFL] = 1, [OP_NAT_LE_ZERO] = 1, [OP_NAT_LE_TRANS] = 5,
+  [OP_NAT_LE_TOTAL] = 3, [OP_NAT_ADD_LCOMM] = 3, [OP_NAT_ADD_SUB_MAX] = 2,
+  [OP_NAT_SUB_GALOIS] = 3, [OP_NAT_DIV_TWO] = 1, [OP_NAT_EQ_LE] = 2,
+  [OP_NAT_EQ_PATH] = 3
 };
 
 typedef enum {
@@ -719,9 +728,13 @@ static const Value *reduce_elim(Machine *m, uint32_t inst, uint32_t field, const
     return apply_value(m, a[1], x->args[0]);
   if (inst == 2u && val_is(x, OP_INR))
     return apply_value(m, a[2], x->args[0]);
+  if (inst == 2u && val_is(x, OP_FLAG_YES))
+    return a[1];
+  if (inst == 2u && val_is(x, OP_FLAG_NO))
+    return a[2];
   if (inst == 1u && val_is(x, OP_UNIT_VAL))
     return a[1];
-  return internal(m, "an elim of a value that is not a Sum or Unit");
+  return internal(m, "an elim of a value that is not a Sum, Unit or Flag");
 }
 
 static const Value *reduce_option(Machine *m, const Value *const *a, uint32_t n) {
@@ -2095,6 +2108,16 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_WIDE_EQ:
   case OP_WIDE_LE:
   case OP_WIDE_NARROW:
+  case OP_NAT_LE_REFL:
+  case OP_NAT_LE_ZERO:
+  case OP_NAT_LE_TRANS:
+  case OP_NAT_LE_TOTAL:
+  case OP_NAT_ADD_LCOMM:
+  case OP_NAT_ADD_SUB_MAX:
+  case OP_NAT_SUB_GALOIS:
+  case OP_NAT_DIV_TWO:
+  case OP_NAT_EQ_LE:
+  case OP_NAT_EQ_PATH:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -3051,6 +3074,17 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return wide_test(m, op, a, n);
   case OP_WIDE_NARROW:
     return wide_narrow(m, a, n);
+  case OP_NAT_LE_REFL:
+  case OP_NAT_LE_ZERO:
+  case OP_NAT_LE_TRANS:
+  case OP_NAT_LE_TOTAL:
+  case OP_NAT_ADD_LCOMM:
+  case OP_NAT_ADD_SUB_MAX:
+  case OP_NAT_SUB_GALOIS:
+  case OP_NAT_DIV_TWO:
+  case OP_NAT_EQ_LE:
+  case OP_NAT_EQ_PATH:
+    return val_op(m, VAL_STUCK, op, inst, field, a, n);
   case OP_FM_LEN:
     return fm_len(m, a, n);
   case OP_FLAG_IF:

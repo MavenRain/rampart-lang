@@ -1,0 +1,3 @@
+def NatLeAddOneProof : NatLeAddOne :=
+  fun (m : Nat) =>
+    h8AddLeLeft m 1

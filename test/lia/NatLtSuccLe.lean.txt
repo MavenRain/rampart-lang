@@ -1,0 +1,3 @@
+def NatLtSuccLeProof : NatLtSuccLe :=
+  fun (a : Nat) (b : Nat) (h1 : Path Flag (natLe b a) flagNo) =>
+    natLeTotal a b h1

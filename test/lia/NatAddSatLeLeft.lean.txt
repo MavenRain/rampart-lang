@@ -1,0 +1,3 @@
+def NatAddSatLeLeftProof : NatAddSatLeLeft :=
+  fun (a : Nat) (d : Nat) =>
+    h8AddLeLeft a d

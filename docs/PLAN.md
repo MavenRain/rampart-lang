@@ -41,12 +41,18 @@ cap and the gossip verdicts; the record `NetLimits`; the new section
 13 rows 44 to 54 (the pins have 54 rows); laws O1 (queues), D1
 (codecs) and A2 (section 6, `test/law/net.lang`). The S10 gate passes
 (section 10, S10 gate counts).
-Now: S11a DONE (2026-12-03): trace laws with no kernel change (229
+S11a DONE (2026-12-03): trace laws with no kernel change (229
 defs across `domain/domain.lang` and the four law files
 `test/law/record.lang`, `test/law/net.lang`, `test/law/admit.lang`
 and `test/law/guard.lang`, no `src/` change; section 6, "S11a trace
-laws"). The S11a gate passes (section 10, S11a gate counts). Next:
-S11b (section 14).
+laws"). The S11a gate passes (section 10, S11a gate counts).
+Now: S11b DONE (2026-12-04): premise discharge (10 law-only kernel
+base rules R1 to R10, kernel `Flag` eliminator, `src/lia.c` and
+`langc lia` with 24 goldens in `test/lia/`, appended `-- S11` block
+of 64 defs in `domain/domain.lang`, 5 law files rewired with 895
+proved binders dropped and 12 residue premises in OI-35, OI-9 and
+OI-32 closed). The S11b gate passes (section 10, S11b gate counts).
+Next: S12 (section 14).
 
 ## 1. Rulings and questions
 
@@ -2053,6 +2059,21 @@ appended (`admit.lang` 136 defs, `record.lang` 154 defs, `net.lang`
 229 defs total). Both runs produce byte-identical logs matching the
 S10 baseline and exit 0.
 
+S11b gate counts (full `make check`, `RAMPART_TN` unset so pins
+SKIPPED). `make build check-clang` 0 warnings. Examples 31/0, parse
+refusals 17, check refusals 225 (+3: `base-rule-guest-wrong`,
+`flag-elim-case-count-wrong`, `flag-elim-case-type-wrong`), kit-only
+refusals 12, kit-ok checks 2 (`flag-elim-ok`, `base-rule-law-ok`),
+time hint 1, evals 2244 (+20: `test/eval/rules.lang`), `law files: 5
+checked` (all 5 rewired; 374 defs rewired, 895 proved binders dropped,
+6 `AmpBound*` binders replaced with `NatMulSatMerge`, 24 copy/alias/moved
+defs removed), `lia: 24 reproduced`, builds 1, ir 31 lowered, ir
+refusals 7, ir lowerings 3 (+1: `test/ir/flag-elim.lang`), notrap
+modules 4, notrap bad rows 7, `spine evals: 10 checked`, wasm 35
+modules valid, differential 1898/0, gate 0 failures, review/domain/path
+regressions passed, pin tests 32 passed. 526.75 s real, max RSS 2.72
+GiB, exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2246,7 +2267,7 @@ lines (row 24).
 | S9 | Records: kad, freshness, record exchange, retention; law E3, O1 (records) | DONE |
 | S10 | Primary and worker network handlers and codecs; laws O1 (queues), D1 (codecs), A2 | DONE |
 | S11a | Trace laws with no kernel change (Q-S11-1 (a)): a Mealy adapter for each carrier, `mealyInv` and `mealyInvAll` (Q-S11-2 (a), Q-S11-3 (a), UN-1 (a)); the trace laws of O1 (records) and E3 (Q-S9-5 (a)), of O1 (queues), D1 (codecs) and A2 (Q-S10-6 (a)) and of D1 (amp); the netStep lift of the S7 laws A1 and E1 with one law for each input (Q-S7-20, Q-S11-10 (b), Q-S11-11 (a)) and a share-scoped Mealy adapter for the E1 trace scope; the trace law of D3, which carries the premise `CommitteeBound p` and does not read it (Q-S8-5 (a), Q-S8-25 (a), UN-5 (a)); an initial law for each empty carrier; `discoveryLawTraceCap` and `scoreLawTraceFloor` dropped (OI-34); 229 defs, no `src/` change | DONE |
-| S11b | Premise discharge (Q-S0-8 (a)): a counterexample search over the LIA and NLA premises at edge values; the kernel base rules and the Flag eliminator (Q-S11-5 (a), Q-S11-6 (a)); `src/lia.c` and `langc lia`, with the proofs in an appended `-- S11` block of `domain/domain.lang` (Q-S11-8 (a)); the NLA and STRUCT residue stays premises (Q-S11-7 (a)); the close checks OI-9 and OI-32 (Q-S11-9 (a)) | |
+| S11b | Premise discharge (Q-S0-8 (a)): counterexample search over 32 premises and 10 base rules at edge values (0 counterexamples, control caught); 10 law-only kernel base rules R1 to R10 and the kernel `Flag` eliminator (Q-S11-5 (a), Q-S11-6 (a), Q-S11b-4 (a)); `src/lia.c` and `langc lia` discharging 24 premises (24 goldens in `test/lia/`) plus `flagElim` for `FlagElim` in an appended `-- S11` block of `domain/domain.lang` (64 defs: `flagElim`, H0 to H13, 7 shared residue statements, 18 moved proved statements, 24 `NAMEProof` defs; Q-S11-8 (a)); 5 law files rewired (374 defs, 895 proved binders dropped, 6 `AmpBound*` binders replaced with `NatMulSatMerge`, 24 copy/alias/moved statement defs removed); 12 residue premises stay as arguments (OI-35, Q-S11-7 (a), Q-S11b-2 (a)); OI-9 and OI-32 closed (Q-S11-9 (a)) | DONE |
 | S12 | Refusal codes, `check --json`, `langc fmt` | |
 | S13 | T1 lowering to one Wasm module | |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
@@ -2294,6 +2315,11 @@ lines (row 24).
   attacker and honest peers on each side. P1 has no decay term.
 - OI-9 The role lattice of law P1. S7 reads it from the span. If the span
   gives no total order, it is a question for S7.
+  CLOSED (S11b, Q-S11-9 (a)): S7 read a total order from
+  `crates/network-libp2p/src/peers/policy.rs:95-117` into `family TrustBasis`
+  (`basisBootstrap`, `basisOperator`, `basisValidator`) with `policyGrant`
+  (`domain/domain.lang:554-559`, whose comment names OI-9). Law P1 uses
+  `retentionProtectedOf` (`test/law/retain.lang`).
 - OI-10 CLOSED (S6). Each of the 40 spans of section 13 is CONFIRMED at
   the pin, so `pins/spans.tsv` does not change. Rule (iv) of Q-S0-3 is
   checked in S21.
@@ -2433,6 +2459,11 @@ lines (row 24).
   `crates/network-libp2p/src/peers/all_peers.rs:250`, the first use after
   the import in the file of row 7. S7 confirms that E1 and E2 need
   `Multiaddr`, or removes it (R2).
+  CLOSED (S11b, Q-S11-9 (a)) for E1 only: E1 needs `Multiaddr`
+  (`family Multiaddr` at `domain/domain.lang:372-374`, `Addrs.adAddrOf` at
+  `domain/domain.lang:1248`, used by the discovery laws `discoveryPutLen`,
+  `exchangeFillStepLen` and `exchangeFillLen` in `test/law/guard.lang`).
+  E2 does not use it, so it stays for E1 only (R2 satisfied).
 - OI-33 For S9: `futureSkewSecs` (row 39, a `TimestampSec` skew) stays in
   seconds. `paramsAt` does not scale it by `ticksPerSecond`. The S9
   freshness law states the link between this skew and a tick count.
@@ -2450,3 +2481,13 @@ lines (row 24).
   `inCommittee` set `apDisconnectedUp` with no prune (UN-4 (a)).
   `tempBanMealy` has one step, `tempBanInsert`; `tempBanExpire` and
   `tempBanForgive` are not in the adapter (UN-6 (a)).
+- OI-35 Residue premises after S11b (Q-S11-7 (a), Q-S11b-2 (a)): 12
+  non-LIA premises remain as law arguments in `test/law/` (in addition to
+  domain PARAM premises). WIDE (1): `WideLeEqRight` (`test/law/admit.lang`).
+  DIV (2): `HoldLeakMono` (`test/law/admit.lang`), `FrameBodyCapMono`
+  (`domain/domain.lang`). NLA (6): `NatMulSatComm`, `NatMulSatMonoRight`,
+  `NatMulSatSplit`, `NatMulSatMerge`, `NatMulSatStep` (`domain/domain.lang`),
+  `WideMulMonoLeft` (`test/law/admit.lang`). STRUCT (3): `FoldNatLe`
+  (`test/law/guard.lang`), `FoldFillLe` (`domain/domain.lang`),
+  `PruneKeptPicked` (`test/law/guard.lang`). `AmpBoundStepProof` and
+  `AmpBoundJoinProof` take `NatMulSatMerge` as their sole residue argument.

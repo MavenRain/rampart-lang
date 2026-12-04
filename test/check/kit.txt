@@ -146,3 +146,5 @@ tempban-remove-order-wrong.lang
 tempban-trim-order-wrong.lang
 retain-key-committee-wrong.lang
 retain-record-closed-wrong.lang
+flag-elim-case-count-wrong.lang
+flag-elim-case-type-wrong.lang

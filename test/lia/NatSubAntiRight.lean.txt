@@ -1,0 +1,33 @@
+def NatSubAntiRightProof : NatSubAntiRight :=
+  fun (a : Nat) (c : Nat) (c2 : Nat) (h1 : Path Flag (natLe c c2) flagYes) =>
+    trans Flag
+      (natLe
+        (natSub a c2)
+        (natSub a c))
+      (natLe a
+        (natAddSat c2
+          (natSub a c)))
+      flagYes
+      (natSubGalois a c2
+        (natSub a c))
+      (natLeTrans a
+        (natAddSat c
+          (natSub a c))
+        (natAddSat c2
+          (natSub a c))
+        (trans Flag
+          (natLe a
+            (natAddSat c
+              (natSub a c)))
+          (natLe
+            (natSub a c)
+            (natSub a c))
+          flagYes
+          (sym
+            (natSubGalois a c
+              (natSub a c)))
+          (natLeRefl
+            (natSub a c)))
+        (natAddSatMonoLeft c c2
+          (natSub a c)
+          h1))

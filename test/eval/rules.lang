@@ -1,0 +1,23 @@
+-- Eval rows for Flag dependent elim and closed R1..R10 endpoints (S11b U2).
+def topM1 : Nat := 18446744073709551614
+
+def flagElimYes : Nat := elim (fun (g : Flag) => Nat) 11 22 flagYes
+def flagElimNo : Nat := elim (fun (g : Flag) => Nat) 11 22 flagNo
+def flagElimAt : (f : Flag) -> Nat := fun (f : Flag) => elim (fun (g : Flag) => Nat) 11 22 f
+def flagElimStuck : Unit -> Flag -> Nat := fun (u : Unit) (f : Flag) => elim (fun (g : Flag) => Nat) 11 22 f
+
+def r1End0 : Flag := (natLeRefl 0) @ i0
+def r1EndTop : Flag := (natLeRefl natTop) @ i1
+def r2EndM1 : Flag := (natLeZero topM1) @ i0
+def r3EndTop : Flag := (natLeTrans 0 topM1 natTop refl refl) @ i0
+def r4EndM1 : Flag := (natLeTotal topM1 natTop refl) @ i0
+def r5End0 : Nat := (natAddLComm topM1 1 1) @ i0
+def r5End1 : Nat := (natAddLComm topM1 1 1) @ i1
+def r6EndLe : Nat := (natAddSubMax topM1 natTop) @ i0
+def r6EndGt : Nat := (natAddSubMax natTop topM1) @ i1
+def r7EndSat0 : Flag := (natSubGalois natTop topM1 topM1) @ i0
+def r7EndSat1 : Flag := (natSubGalois natTop topM1 topM1) @ i1
+def r8EndM1 : Flag := (natDivTwo topM1) @ i0
+def r8EndTop : Flag := (natDivTwo natTop) @ i0
+def r9EndM1 : Flag := (natEqLe topM1 natTop) @ i1
+def r10EndTop : Nat := (natEqPath natTop natTop refl) @ i1

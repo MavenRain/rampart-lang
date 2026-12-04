@@ -92,7 +92,19 @@ typedef enum {
   OP_WIDE_ADD,   /* wideAdd p q: an Option Wide, none past 2^128 - 1 */
   OP_WIDE_EQ,    /* wideEq p q: a Flag */
   OP_WIDE_LE,    /* wideLe p q: a Flag */
-  OP_WIDE_NARROW /* wideNarrow p: some lo when hi is 0, else none */
+  OP_WIDE_NARROW, /* wideNarrow p: some lo when hi is 0, else none */
+  /* S11b (Q-S11-5 (a), Q-S11b-1 (a), Q-S11b-4 (a)): 10 law-only Nat base
+     rules. No reduction: each stays VAL_STUCK and has a Path codomain. */
+  OP_NAT_LE_REFL,
+  OP_NAT_LE_ZERO,
+  OP_NAT_LE_TRANS,
+  OP_NAT_LE_TOTAL,
+  OP_NAT_ADD_LCOMM,
+  OP_NAT_ADD_SUB_MAX,
+  OP_NAT_SUB_GALOIS,
+  OP_NAT_DIV_TWO,
+  OP_NAT_EQ_LE,
+  OP_NAT_EQ_PATH
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
