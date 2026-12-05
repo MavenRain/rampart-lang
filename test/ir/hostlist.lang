@@ -1,0 +1,8 @@
+-- Depth-1 (TempBans -> TempInsert) and depth-2 (PeerTable, Discovery) host lists.
+def tbPut : (cap : Nat) -> (k : Nat) -> (tick : Nat) -> (t : TempBans) -> TempInsert :=
+  fun (cap : Nat) (k : Nat) (tick : Nat) (t : TempBans) => tempBanInsert cap (peerIdOf k) tick t
+
+def ptCount : (t : PeerTable) -> Nat := fun (t : PeerTable) => tableLen t
+
+def dsPut : (k : Nat) -> (m : Nat) -> (ip : Nat) -> (d : Discovery) -> Discovery :=
+  fun (k : Nat) (m : Nat) (ip : Nat) (d : Discovery) => discoveryPut (peerIdOf k) (adCons (multiaddrOf m) (addrIp (ipAddrOf ip)) adNil) d

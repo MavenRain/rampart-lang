@@ -1,0 +1,204 @@
+-- Rampart T1 single-module Wasm entry wrappers (S13, Q-S13-1 (a) to Q-S13-6 (a)).
+-- Built with `langc --kit build domain/t1.lang -o OUT` (zero imports, zero traps).
+-- Internal decoders below return non-HOST_RESULTS types so only the *T1 entries export.
+def t1Signed : Flag -> Nat -> Signed :=
+  fun (neg : Flag) (mag : Nat) => flagIf neg (sgnNorm (sgnMinus mag)) (sgnPlus mag)
+
+def t1Params : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Params :=
+  fun (tps : Nat) (banTicks : Nat) (recTicks : Nat) (n : Nat) (f : Nat) (w : Nat) => paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 1024 300 tps banTicks recTicks n f w
+
+def t1KadParams : Nat -> Nat -> Nat -> Params :=
+  fun (kadCap : Nat) (skewSecs : Nat) (tps : Nat) => paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 kadCap skewSecs tps 1800 600 4 1 1
+
+def t1ScoreParams : Nat -> Nat -> ScoreParams :=
+  fun (scale : Nat) (hl : Nat) => scoreParamsOf scale (sgnPlus 0) (sgnPlus (natMulSat 100 scale)) (sgnMinus (natMulSat 100 scale)) hl (sgnMinus (natMulSat 20 scale)) (sgnMinus (natMulSat 50 scale))
+
+def t1LoadPenalty : Nat -> LoadPenalty :=
+  fun (t : Nat) => flagIf (natEq t 0) loadTimeout (flagIf (natEq t 1) loadSlowPeer (flagIf (natEq t 2) loadStreamRateLimit (flagIf (natEq t 3) loadKademliaRateLimit loadKademliaFlood)))
+
+def t1Penalty : Nat -> Nat -> Penalty :=
+  fun (tag : Nat) (loadTag : Nat) => flagIf (natEq tag 0) penMild (flagIf (natEq tag 1) penMedium (flagIf (natEq tag 2) penSevere (flagIf (natEq tag 3) penFatal (penLoad (t1LoadPenalty loadTag)))))
+
+def t1DecaySide : Flag -> DecaySide := fun (fast : Flag) => flagIf fast decayFast decaySlow
+
+def t1TrustBasis : Nat -> TrustBasis :=
+  fun (tag : Nat) => flagIf (natEq tag 0) basisBootstrap (flagIf (natEq tag 1) basisOperator basisValidator)
+
+def t1PeerTier : Flag -> PeerTier := fun (isComm : Flag) => flagIf isComm tierCommittee tierPublic
+
+def t1Endpoint : Flag -> Endpoint :=
+  fun (isListener : Flag) => flagIf isListener endListener endDialer
+
+def t1AddrIp : Flag -> Nat -> AddrIp :=
+  fun (hasIp : Flag) (ip : Nat) => flagIf hasIp (addrIp (ipAddrOf ip)) addrNoIp
+
+def t1ServiceClass : Nat -> ServiceClass :=
+  fun (tag : Nat) => flagIf (natEq tag 0) classVote (flagIf (natEq tag 1) classEpochRecord (flagIf (natEq tag 2) classCertificateSync (flagIf (natEq tag 3) classBatch (flagIf (natEq tag 4) classGossip classOther))))
+
+def t1BatchFault : Nat -> BatchFault :=
+  fun (tag : Nat) => flagIf (natEq tag 0) faultInvalidDigest (flagIf (natEq tag 1) faultCanonicalChain faultBody)
+
+def t1Retention : Flag -> Nat -> RecordKeys -> RecordRetention :=
+  fun (ownersMode : Flag) (cap : Nat) (ks : RecordKeys) => flagIf ownersMode (retainOwners ks cap) retainAll
+
+def t1GossipSource : Nat -> Nat -> GossipSource :=
+  fun (tag : Nat) (k : Nat) => flagIf (natEq tag 0) srcNone (flagIf (natEq tag 1) srcUnresolved (srcKey (blsKeyOf k)))
+
+def t1TopicAuth : Nat -> BlsKeys -> TopicAuth :=
+  fun (tag : Nat) (ks : BlsKeys) => flagIf (natEq tag 0) topicAbsent (flagIf (natEq tag 1) topicOpen (topicRestricted ks))
+
+def t1PrimaryMsg : Nat -> Flag -> Flag -> Flag -> Flag -> Flag -> Flag -> Flag -> PrimaryGossipMsg :=
+  fun (kind : Nat) (f0 : Flag) (f1 : Flag) (f2 : Flag) (f3 : Flag) (f4 : Flag) (f5 : Flag) (f6 : Flag) => flagIf (natEq kind 0) (pgCert f0 f1 f2 f3) (flagIf (natEq kind 1) (pgConsensus f0 f1 f2 f3 f4 f5 f6) (pgEpochVote f0 f1 f2 f3 f4 f5))
+
+def t1HookOut : NetOut -> Prod PublicShare HookResult :=
+  fun (o : NetOut) => pair (netShareOf (outNetOf o)) (elim (fun (r : NetReply) => HookResult) hookOk (fun (ps : PermitSource) => hookOk) (fun (ar : AdmitResult) => hookOk) (fun (hr : HookResult) => hr) (fun (cr : ConnectResult) => hookOk) (outReplyOf o))
+
+def t1ConnOut : NetOut -> Prod BanState ConnectResult :=
+  fun (o : NetOut) => pair (netBanOf (outNetOf o)) (elim (fun (r : NetReply) => ConnectResult) connectOk (fun (ps : PermitSource) => connectOk) (fun (ar : AdmitResult) => connectOk) (fun (hr : HookResult) => connectOk) (fun (cr : ConnectResult) => cr) (outReplyOf o))
+
+-- === S7: Score and Policy (A1, E2, P1) ===
+def scorePenaltyT1 : (banTicks : Nat) -> (scale : Nat) -> (hl : Nat) -> (penTag : Nat) -> (loadTag : Nat) -> (tNeg : Flag) -> (tMag : Nat) -> (aNeg : Flag) -> (aMag : Nat) -> (lastUp : Nat) -> Prod Score Reputation :=
+  fun (banTicks : Nat) (scale : Nat) (hl : Nat) (penTag : Nat) (loadTag : Nat) (tNeg : Flag) (tMag : Nat) (aNeg : Flag) (aMag : Nat) (lastUp : Nat) => (fun (c : ScoreParams) => (fun (s : Score) => pair s (scoreReputation c s)) (scoreApplyPenalty (t1Params 1 banTicks 600 4 1 1) c (t1Penalty penTag loadTag) (scoreOf (t1Signed tNeg tMag) (t1Signed aNeg aMag) lastUp))) (t1ScoreParams scale hl)
+
+def scoreDecayT1 : (banTicks : Nat) -> (scale : Nat) -> (hl : Nat) -> (fast : Flag) -> (tick : Nat) -> (tNeg : Flag) -> (tMag : Nat) -> (aNeg : Flag) -> (aMag : Nat) -> (lastUp : Nat) -> Prod Score Reputation :=
+  fun (banTicks : Nat) (scale : Nat) (hl : Nat) (fast : Flag) (tick : Nat) (tNeg : Flag) (tMag : Nat) (aNeg : Flag) (aMag : Nat) (lastUp : Nat) => (fun (c : ScoreParams) => (fun (s : Score) => pair s (scoreReputation c s)) (scoreUpdateAt (t1Params 1 banTicks 600 4 1 1) c (t1DecaySide fast) tick (scoreOf (t1Signed tNeg tMag) (t1Signed aNeg aMag) lastUp))) (t1ScoreParams scale hl)
+
+def policyGrantT1 : (adm : Flag) -> (ret : Flag) -> (loadEx : Flag) -> (protEx : Flag) -> (recB : Flag) -> (basis : Nat) -> PeerPolicy :=
+  fun (adm : Flag) (ret : Flag) (loadEx : Flag) (protEx : Flag) (recB : Flag) (basis : Nat) => policyGrant (policyOf adm ret loadEx protEx recB) (t1TrustBasis basis)
+
+def policyAppliesT1 : (adm : Flag) -> (ret : Flag) -> (loadEx : Flag) -> (protEx : Flag) -> (recB : Flag) -> (penTag : Nat) -> (loadTag : Nat) -> Flag :=
+  fun (adm : Flag) (ret : Flag) (loadEx : Flag) (protEx : Flag) (recB : Flag) (penTag : Nat) (loadTag : Nat) => policyAppliesFlag (policyOf adm ret loadEx protEx recB) (t1Penalty penTag loadTag)
+
+-- === S7: Peer Bans and TempBans (A1, E2, O1, P1) ===
+def processPenaltyT1 : (banTicks : Nat) -> (scale : Nat) -> (hl : Nat) -> (adm : Flag) -> (ret : Flag) -> (loadEx : Flag) -> (protEx : Flag) -> (recB : Flag) -> (penTag : Nat) -> (loadTag : Nat) -> (tick : Nat) -> (peer : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (pt : PeerTable) -> (ic : IpCounts) -> StepOut :=
+  fun (banTicks : Nat) (scale : Nat) (hl : Nat) (adm : Flag) (ret : Flag) (loadEx : Flag) (protEx : Flag) (recB : Flag) (penTag : Nat) (loadTag : Nat) (tick : Nat) (peer : Nat) (bannedTotal : Nat) (disc : Nat) (pt : PeerTable) (ic : IpCounts) => processPenalty (t1Params 1 banTicks 600 4 1 1) (t1ScoreParams scale hl) (policyOf adm ret loadEx protEx recB) (t1Penalty penTag loadTag) tick (peerIdOf peer) (allPeersOf pt (bannedPeersOf bannedTotal ic) disc)
+
+def reportPenaltyT1 : (banTicks : Nat) -> (scale : Nat) -> (hl : Nat) -> (adm : Flag) -> (ret : Flag) -> (loadEx : Flag) -> (protEx : Flag) -> (recB : Flag) -> (penTag : Nat) -> (loadTag : Nat) -> (tcap : Nat) -> (tick : Nat) -> (local : Nat) -> (peer : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> BanState :=
+  fun (banTicks : Nat) (scale : Nat) (hl : Nat) (adm : Flag) (ret : Flag) (loadEx : Flag) (protEx : Flag) (recB : Flag) (penTag : Nat) (loadTag : Nat) (tcap : Nat) (tick : Nat) (local : Nat) (peer : Nat) (bannedTotal : Nat) (disc : Nat) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => reportPenalty (t1Params 1 banTicks 600 4 1 1) (t1ScoreParams scale hl) (policyOf adm ret loadEx protEx recB) (t1Penalty penTag loadTag) tcap tick (peerIdOf local) (peerIdOf peer) (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq)
+
+def tempBanInsertT1 : (cap : Nat) -> (peer : Nat) -> (tick : Nat) -> (tb : TempBans) -> TempInsert :=
+  fun (cap : Nat) (peer : Nat) (tick : Nat) (tb : TempBans) => tempBanInsert cap (peerIdOf peer) tick tb
+
+def tempBanExpireT1 : (dur : Nat) -> (tick : Nat) -> (tb : TempBans) -> TempBans :=
+  fun (dur : Nat) (tick : Nat) (tb : TempBans) => tempBanExpire dur tick tb
+
+def tempBanForgiveT1 : (ks : PeerIds) -> (tb : TempBans) -> TempBans :=
+  fun (ks : PeerIds) (tb : TempBans) => tempBanForgive ks tb
+
+-- === S7: Slots, Reserve Pool, Source Budget (D2, E1, E2, O1) ===
+def shareReserveT1 : (cap : Nat) -> (perPeer : Nat) -> (connId : Nat) -> (peer : Nat) -> (h : Held) -> ShareOut :=
+  fun (cap : Nat) (perPeer : Nat) (connId : Nat) (peer : Nat) (h : Held) => shareReserve connId (peerIdOf peer) (publicShareOf cap perPeer h)
+
+def shareReleaseT1 : (cap : Nat) -> (perPeer : Nat) -> (connId : Nat) -> (h : Held) -> PublicShare :=
+  fun (cap : Nat) (perPeer : Nat) (connId : Nat) (h : Held) => shareRelease connId (publicShareOf cap perPeer h)
+
+def poolAcquireT1 : (pubFree : Nat) -> (perKey : Nat) -> (key : Nat) -> (isComm : Flag) -> (r : Reserves) -> PoolOut :=
+  fun (pubFree : Nat) (perKey : Nat) (key : Nat) (isComm : Flag) (r : Reserves) => poolTryAcquire (blsKeyOf key) (t1PeerTier isComm) (reservedPoolOf pubFree perKey r)
+
+def poolReleaseT1 : (pubFree : Nat) -> (perKey : Nat) -> (key : Nat) -> (srcTag : Nat) -> (r : Reserves) -> ReservedPool :=
+  fun (pubFree : Nat) (perKey : Nat) (key : Nat) (srcTag : Nat) (r : Reserves) => poolRelease (blsKeyOf key) (flagIf (natEq srcTag 0) permitNone (flagIf (natEq srcTag 1) permitReserve permitPublic)) (reservedPoolOf pubFree perKey r)
+
+def budgetAcquireT1 : (limConn : Nat) -> (limPeer : Nat) -> (limAddr : Nat) -> (limPref : Nat) -> (limSrc : Nat) -> (addr : Nat) -> (pref : Nat) -> (peer : Nat) -> (curConn : Nat) -> (ps : KeyCounts) -> (as : KeyCounts) -> (xs : KeyCounts) -> AdmitOut :=
+  fun (limConn : Nat) (limPeer : Nat) (limAddr : Nat) (limPref : Nat) (limSrc : Nat) (addr : Nat) (pref : Nat) (peer : Nat) (curConn : Nat) (ps : KeyCounts) (as : KeyCounts) (xs : KeyCounts) => budgetAcquire (sourceLimitsOf limConn limPeer limAddr limPref limSrc) addr pref peer (occupancyOf curConn ps as xs)
+
+-- === S7: Connection Lifecycle, Committee, Discovery, Prune (D2, E1, E2, O1, P1) ===
+def connHookT1 : (scale : Nat) -> (hl : Nat) -> (local : Nat) -> (connId : Nat) -> (peer : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (shareCap : Nat) -> (sharePerPeer : Nat) -> (r : Roles) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> (h : Held) -> Prod PublicShare HookResult :=
+  fun (scale : Nat) (hl : Nat) (local : Nat) (connId : Nat) (peer : Nat) (bannedTotal : Nat) (disc : Nat) (shareCap : Nat) (sharePerPeer : Nat) (r : Roles) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) (h : Held) => t1HookOut (netConnHook (netConfigOf (t1Params 1 1800 600 4 1 1) (t1ScoreParams scale hl) (slotLimitsOf 50 128 32 100 8 64 64) (sourceLimitsOf 128 2 2 8 128) (peerIdOf local)) r connId (peerIdOf peer) (netOf (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq) (publicShareOf shareCap sharePerPeer h) (reservedPoolOf 0 0 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil))
+
+def connConnectedT1 : (scale : Nat) -> (hl : Nat) -> (tgt : Nat) -> (maxP : Nat) -> (maxDial : Nat) -> (tcap : Nat) -> (maxA : Nat) -> (maxB : Nat) -> (maxD : Nat) -> (tick : Nat) -> (peer : Nat) -> (isListener : Flag) -> (hasIp : Flag) -> (ip : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (r : Roles) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> Prod BanState ConnectResult :=
+  fun (scale : Nat) (hl : Nat) (tgt : Nat) (maxP : Nat) (maxDial : Nat) (tcap : Nat) (maxA : Nat) (maxB : Nat) (maxD : Nat) (tick : Nat) (peer : Nat) (isListener : Flag) (hasIp : Flag) (ip : Nat) (bannedTotal : Nat) (disc : Nat) (r : Roles) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => t1ConnOut (netConnected (netConfigOf (t1Params 1 1800 600 4 1 1) (t1ScoreParams scale hl) (slotLimitsOf tgt maxP maxDial tcap maxA maxB maxD) (sourceLimitsOf 128 2 2 8 128) (peerIdOf 0)) r tick (peerIdOf peer) (t1Endpoint isListener) (t1AddrIp hasIp ip) (netOf (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq) (publicShareOf 0 0 heldNil) (reservedPoolOf 0 0 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil))
+
+def connClosedT1 : (scale : Nat) -> (hl : Nat) -> (tgt : Nat) -> (maxP : Nat) -> (maxDial : Nat) -> (tcap : Nat) -> (maxA : Nat) -> (maxB : Nat) -> (maxD : Nat) -> (tick : Nat) -> (peer : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (r : Roles) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> BanState :=
+  fun (scale : Nat) (hl : Nat) (tgt : Nat) (maxP : Nat) (maxDial : Nat) (tcap : Nat) (maxA : Nat) (maxB : Nat) (maxD : Nat) (tick : Nat) (peer : Nat) (bannedTotal : Nat) (disc : Nat) (r : Roles) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => registerDisconnected (t1ScoreParams scale hl) (slotLimitsOf tgt maxP maxDial tcap maxA maxB maxD) r tick (peerIdOf peer) (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq)
+
+def committeeUpdateT1 : (scale : Nat) -> (hl : Nat) -> (tcap : Nat) -> (tick : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (ks : PeerIds) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> BanState :=
+  fun (scale : Nat) (hl : Nat) (tcap : Nat) (tick : Nat) (bannedTotal : Nat) (disc : Nat) (ks : PeerIds) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => committeeUpdate (t1ScoreParams scale hl) tcap tick ks (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq)
+
+def exchangeT1 : (tgt : Nat) -> (maxA : Nat) -> (local : Nat) -> (bannedTotal : Nat) -> (ic : IpCounts) -> (xs : Exchange) -> (d : Discovery) -> Discovery :=
+  fun (tgt : Nat) (maxA : Nat) (local : Nat) (bannedTotal : Nat) (ic : IpCounts) (xs : Exchange) (d : Discovery) => processPeerExchange (slotLimitsOf tgt 128 32 100 maxA 64 64) (peerIdOf local) (bannedPeersOf bannedTotal ic) xs d
+
+def pruneT1 : (scale : Nat) -> (hl : Nat) -> (tgt : Nat) -> (maxP : Nat) -> (maxDial : Nat) -> (tcap : Nat) -> (maxA : Nat) -> (maxB : Nat) -> (maxD : Nat) -> (tick : Nat) -> (bannedTotal : Nat) -> (disc : Nat) -> (r : Roles) -> (ks : PeerIds) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> BanState :=
+  fun (scale : Nat) (hl : Nat) (tgt : Nat) (maxP : Nat) (maxDial : Nat) (tcap : Nat) (maxA : Nat) (maxB : Nat) (maxD : Nat) (tick : Nat) (bannedTotal : Nat) (disc : Nat) (r : Roles) (ks : PeerIds) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => pruneConnected (t1ScoreParams scale hl) (slotLimitsOf tgt maxP maxDial tcap maxA maxB maxD) r tick ks (banStateOf (allPeersOf pt (bannedPeersOf bannedTotal ic) disc) tb eq)
+
+-- === S8: Admission, Frame, Class Permits, Sync Serve, Amp, Response Bound (D1, D2, D3) ===
+def holdStepT1 : (hold : Nat) -> (budget : Nat) -> (window : Nat) -> (used : Nat) -> (at : Nat) -> (tick : Nat) -> (charge : Nat) -> Prod HoldUse Flag :=
+  fun (hold : Nat) (budget : Nat) (window : Nat) (used : Nat) (at : Nat) (tick : Nat) (charge : Nat) => pair (holdDrop (holdBudgetOf hold budget window) (holdUseOf used at) tick charge) (holdLeaseFlag (holdBudgetOf hold budget window) (holdUseOf used at) tick)
+
+def frameReadT1 : (maxBody : Nat) -> (rawLen : Nat) -> (bodyLen : Nat) -> (chunk : Nat) -> Nat :=
+  fun (maxBody : Nat) (rawLen : Nat) (bodyLen : Nat) (chunk : Nat) => frameReadBytes maxBody (frameHeadOf rawLen bodyLen) chunk
+
+def frameServeT1 : (maxBody : Nat) -> (rawLen : Nat) -> (bodyLen : Nat) -> (chunk : Nat) -> (isComm : Flag) -> Nat :=
+  fun (maxBody : Nat) (rawLen : Nat) (bodyLen : Nat) (chunk : Nat) (isComm : Flag) => frameServeUnits maxBody (frameHeadOf rawLen bodyLen) chunk isComm
+
+def classAcquireT1 : (clsTag : Nat) -> (cap : Nat) -> (amt : Nat) -> (held : Nat) -> (mine : Nat) -> ClassUse :=
+  fun (clsTag : Nat) (cap : Nat) (amt : Nat) (held : Nat) (mine : Nat) => classAcquire amt (classPermitsOf (t1ServiceClass clsTag) cap) (classUseOf held mine)
+
+def classReleaseT1 : (clsTag : Nat) -> (cap : Nat) -> (held : Nat) -> (mine : Nat) -> ClassUse :=
+  fun (clsTag : Nat) (cap : Nat) (held : Nat) (mine : Nat) => classRelease (classPermitsOf (t1ServiceClass clsTag) cap) (classUseOf held mine)
+
+def syncOpeningAdmitT1 : (isComm : Flag) -> (cap : Nat) -> (active : Nat) -> (hold : Nat) -> (budget : Nat) -> (window : Nat) -> (used : Nat) -> (at : Nat) -> (tick : Nat) -> (key : Nat) -> (pubFree : Nat) -> (perKey : Nat) -> (r : Reserves) -> SyncAdmit :=
+  fun (isComm : Flag) (cap : Nat) (active : Nat) (hold : Nat) (budget : Nat) (window : Nat) (used : Nat) (at : Nat) (tick : Nat) (key : Nat) (pubFree : Nat) (perKey : Nat) (r : Reserves) => syncOpeningAdmit (t1PeerTier isComm) cap active (holdBudgetOf hold budget window) (holdUseOf used at) tick (blsKeyOf key) (reservedPoolOf pubFree perKey r)
+
+def syncServeAdmitT1 : (isComm : Flag) -> (cap : Nat) -> (active : Nat) -> (hold : Nat) -> (budget : Nat) -> (window : Nat) -> (used : Nat) -> (at : Nat) -> (tick : Nat) -> (key : Nat) -> (pubFree : Nat) -> (perKey : Nat) -> (r : Reserves) -> SyncAdmit :=
+  fun (isComm : Flag) (cap : Nat) (active : Nat) (hold : Nat) (budget : Nat) (window : Nat) (used : Nat) (at : Nat) (tick : Nat) (key : Nat) (pubFree : Nat) (perKey : Nat) (r : Reserves) => syncServeAdmit (t1PeerTier isComm) cap active (holdBudgetOf hold budget window) (holdUseOf used at) tick (blsKeyOf key) (reservedPoolOf pubFree perKey r)
+
+def syncServeDropT1 : (hold : Nat) -> (budget : Nat) -> (window : Nat) -> (used : Nat) -> (at : Nat) -> (tick : Nat) -> (charge : Nat) -> HoldUse :=
+  fun (hold : Nat) (budget : Nat) (window : Nat) (used : Nat) (at : Nat) (tick : Nat) (charge : Nat) => syncServeDrop (holdBudgetOf hold budget window) (holdUseOf used at) tick charge
+
+def syncMildCountT1 : (isComm : Flag) -> (outTag : Nat) -> (stalled : Flag) -> Nat :=
+  fun (isComm : Flag) (outTag : Nat) (stalled : Flag) => syncMildCount (t1PeerTier isComm) (flagIf (natEq outTag 0) syncBadOpening (flagIf (natEq outTag 1) syncRefused (flagIf (natEq outTag 2) syncCompleted syncStalled))) stalled
+
+def ampStepT1 : (work : Nat) -> (bytes : Nat) -> (addWork : Nat) -> (addBytes : Nat) -> (b0 : Nat) -> Prod AmpLedger Flag :=
+  fun (work : Nat) (bytes : Nat) (addWork : Nat) (addBytes : Nat) (b0 : Nat) => (fun (l : AmpLedger) => pair l (ampFlag b0 l)) (ampStep (ampLedgerOf work bytes) addWork addBytes)
+
+def syncBoundT1 : (batchDigests : Nat) -> (w : Nat) -> Nat :=
+  fun (batchDigests : Nat) (w : Nat) => syncResponseBound (paramsOf 1 128 128 50 2 2 5 1 batchDigests 4194304 24579 1024 300 1 1800 600 4 1 w)
+
+-- === S9: Records, Freshness, Record Exchange (E3, O1) ===
+def stampSupersedesT1 : (skewSecs : Nat) -> (tps : Nat) -> (nowTick : Nat) -> (oldSig : Nat) -> (oldEff : Nat) -> (newSig : Nat) -> (newEff : Nat) -> Flag :=
+  fun (skewSecs : Nat) (tps : Nat) (nowTick : Nat) (oldSig : Nat) (oldEff : Nat) (newSig : Nat) (newEff : Nat) => stampSupersedes (t1KadParams 1024 skewSecs tps) nowTick (recordStampOf oldSig oldEff) (recordStampOf newSig newEff)
+
+def kadPutT1 : (kadCap : Nat) -> (skewSecs : Nat) -> (tps : Nat) -> (valBytes : Nat) -> (maxPend : Nat) -> (intv : Nat) -> (ownersMode : Flag) -> (retCap : Nat) -> (ownKey : Nat) -> (recKey : Nat) -> (recVal : Nat) -> (recBytes : Nat) -> (sig : Nat) -> (eff : Nat) -> (rks : RecordKeys) -> (ks : KadStore) -> KadPut :=
+  fun (kadCap : Nat) (skewSecs : Nat) (tps : Nat) (valBytes : Nat) (maxPend : Nat) (intv : Nat) (ownersMode : Flag) (retCap : Nat) (ownKey : Nat) (recKey : Nat) (recVal : Nat) (recBytes : Nat) (sig : Nat) (eff : Nat) (rks : RecordKeys) (ks : KadStore) => kadPut (t1KadParams kadCap skewSecs tps) (recordLimitsOf valBytes maxPend intv) (t1Retention ownersMode retCap rks) (recordKeyOf ownKey) (kadRecordOf (recordKeyOf recKey) recVal recBytes) (recordStampOf sig eff) ks
+
+def kadAcceptT1 : (kadCap : Nat) -> (skewSecs : Nat) -> (tps : Nat) -> (valBytes : Nat) -> (maxPend : Nat) -> (intv : Nat) -> (ownersMode : Flag) -> (retCap : Nat) -> (ownKey : Nat) -> (tick : Nat) -> (recKey : Nat) -> (recVal : Nat) -> (recBytes : Nat) -> (sig : Nat) -> (eff : Nat) -> (rks : RecordKeys) -> (ks : KadStore) -> KadPut :=
+  fun (kadCap : Nat) (skewSecs : Nat) (tps : Nat) (valBytes : Nat) (maxPend : Nat) (intv : Nat) (ownersMode : Flag) (retCap : Nat) (ownKey : Nat) (tick : Nat) (recKey : Nat) (recVal : Nat) (recBytes : Nat) (sig : Nat) (eff : Nat) (rks : RecordKeys) (ks : KadStore) => kadAccept (t1KadParams kadCap skewSecs tps) (recordLimitsOf valBytes maxPend intv) (t1Retention ownersMode retCap rks) (recordKeyOf ownKey) tick (recordStampOf sig eff) (kadRecordOf (recordKeyOf recKey) recVal recBytes) ks
+
+def rxRequestT1 : (valBytes : Nat) -> (maxPend : Nat) -> (intv : Nat) -> (tick : Nat) -> (peer : Nat) -> (pend : PeerIds) -> (att : Attempts) -> Prod RecordExchange Flag :=
+  fun (valBytes : Nat) (maxPend : Nat) (intv : Nat) (tick : Nat) (peer : Nat) (pend : PeerIds) (att : Attempts) => pair (rxRequest (recordLimitsOf valBytes maxPend intv) tick (peerIdOf peer) (recordExchangeOf pend att)) (rxAllow (recordLimitsOf valBytes maxPend intv) tick (peerIdOf peer) (recordExchangeOf pend att))
+
+-- === S10: Queues, Caches, Codecs, Gossip (O1, D1, A2, P1) ===
+def cmdSendT1 : (maxRpc : Nat) -> (cap : Nat) -> (item : Nat) -> (q : CmdQueue) -> CmdSendOut :=
+  fun (maxRpc : Nat) (cap : Nat) (item : Nat) (q : CmdQueue) => cmdQueueSend (netLimitsOf maxRpc cap) item q
+
+def cmdPopT1 : (q : CmdQueue) -> CmdQueue := fun (q : CmdQueue) => cmdQueuePop q
+
+def epochVotesT1 : (cap : Nat) -> (author : Nat) -> (ep : Nat) -> (ev : EpochVotes) -> EpochVotes :=
+  fun (cap : Nat) (author : Nat) (ep : Nat) (ev : EpochVotes) => epochVotesRecord cap (epochVoteKeyOf (blsKeyOf author) ep) ev
+
+def certTallyT1 : (n : Nat) -> (dig : Nat) -> (seq : Nat) -> (author : Nat) -> (ct : CertTallies) -> CertTallyOut :=
+  fun (n : Nat) (dig : Nat) (seq : Nat) (author : Nat) (ct : CertTallies) => certTallyStep (t1Params 1 1800 600 n 1 1) (digestOf dig) seq (blsKeyOf author) ct
+
+def rejectedBatchT1 : (cap : Nat) -> (dig : Nat) -> (faultTag : Nat) -> (rb : RejectedBatches) -> RejectedBatches :=
+  fun (cap : Nat) (dig : Nat) (faultTag : Nat) (rb : RejectedBatches) => rejectedRecordFailure cap (digestOf dig) (t1BatchFault faultTag) rb
+
+def prefetchAdmitT1 : (cap : Nat) -> (dig : Nat) -> (pf : PrefetchPool) -> PrefetchOut :=
+  fun (cap : Nat) (dig : Nat) (pf : PrefetchPool) => prefetchAdmit cap (digestOf dig) pf
+
+def prefetchReleaseT1 : (dig : Nat) -> (pf : PrefetchPool) -> PrefetchPool :=
+  fun (dig : Nat) (pf : PrefetchPool) => prefetchRelease (digestOf dig) pf
+
+def decodeFrameT1 : (maxBody : Nat) -> (work : Nat) -> (bytes : Nat) -> (rawLen : Nat) -> (bodyLen : Nat) -> (chunk : Nat) -> (actual : Nat) -> Prod DecodeLedger DecodeVerdict :=
+  fun (maxBody : Nat) (work : Nat) (bytes : Nat) (rawLen : Nat) (bodyLen : Nat) (chunk : Nat) (actual : Nat) => pair (decodeFrameStep maxBody (decodeLedgerOf work bytes) (frameHeadOf rawLen bodyLen) chunk actual) (decodeVerdict maxBody (frameHeadOf rawLen bodyLen) chunk actual)
+
+def encodeVerdictT1 : (maxRpc : Nat) -> (len : Nat) -> EncodeVerdict :=
+  fun (maxRpc : Nat) (len : Nat) => encodeVerdict maxRpc len
+
+def gossipVerifyT1 : (maxBytes : Nat) -> (len : Nat) -> (srcTag : Nat) -> (srcKey : Nat) -> (authTag : Nat) -> (ks : BlsKeys) -> GossipAcceptance :=
+  fun (maxBytes : Nat) (len : Nat) (srcTag : Nat) (srcKey : Nat) (authTag : Nat) (ks : BlsKeys) => verifyGossip maxBytes len (t1GossipSource srcTag srcKey) (t1TopicAuth authTag ks)
+
+def primaryGossipT1 : (decodeOk : Flag) -> (kind : Nat) -> (f0 : Flag) -> (f1 : Flag) -> (f2 : Flag) -> (f3 : Flag) -> (f4 : Flag) -> (f5 : Flag) -> (f6 : Flag) -> PrimaryGossipVerdict :=
+  fun (decodeOk : Flag) (kind : Nat) (f0 : Flag) (f1 : Flag) (f2 : Flag) (f3 : Flag) (f4 : Flag) (f5 : Flag) (f6 : Flag) => primaryGossipVerdict decodeOk (t1PrimaryMsg kind f0 f1 f2 f3 f4 f5 f6)
+
+def workerGossipT1 : (decodeOk : Flag) -> (topicOk : Flag) -> (epochOk : Flag) -> (inCache : Flag) -> (admitted : Flag) -> WorkerGossipVerdict :=
+  fun (decodeOk : Flag) (topicOk : Flag) (epochOk : Flag) (inCache : Flag) (admitted : Flag) => workerGossipVerdict decodeOk topicOk epochOk inCache admitted

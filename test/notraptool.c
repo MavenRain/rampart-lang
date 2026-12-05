@@ -25,6 +25,7 @@ enum { WASM_OPS(NOTRAP_ENUM) };
 enum {
   MODULE_MAX = 1 << 20, /* the largest module: 1 MiB */
   GUARD_LEN = 5,        /* the instructions of the divisor guard */
+  SECTION_IMPORT = 2,
   SECTION_MEMORY = 5,
   SECTION_CODE = 10
 };
@@ -208,6 +209,8 @@ static int check_section(Reader *r) {
   if (!ok) return 0;
   r->end = r->pos + (size_t)size;
   switch (id) {
+    case SECTION_IMPORT:
+      return fail(r, "import section is not permitted");
     case SECTION_MEMORY:
       ok = check_memory(r);
       break;

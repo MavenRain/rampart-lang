@@ -1,0 +1,3 @@
+-- Host-form bounded OP_FOLD_NAT lowering (processPeerExchange).
+def exchangeTest : (tgt : Nat) -> (maxA : Nat) -> (local : Nat) -> (thr : Nat) -> (ic : IpCounts) -> (xs : Exchange) -> (d : Discovery) -> Discovery :=
+  fun (tgt : Nat) (maxA : Nat) (local : Nat) (thr : Nat) (ic : IpCounts) (xs : Exchange) (d : Discovery) => processPeerExchange (slotLimitsOf tgt 128 32 100 maxA 64 64) (peerIdOf local) (bannedPeersOf thr ic) xs d

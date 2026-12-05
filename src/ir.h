@@ -20,7 +20,8 @@
 
 typedef enum {
   IR_SCALAR_NAT,
-  IR_SCALAR_FLAG
+  IR_SCALAR_FLAG,
+  IR_SCALAR_LIST /* S13: host-form list parameter loaded in prologue */
 } IrScalar;
 
 typedef enum {
@@ -61,14 +62,18 @@ typedef struct {
 } IrBlock;
 
 typedef enum {
-  IR_STMT_SET,    /* local := expr */
-  IR_STMT_ALLOC,  /* local := address of a new block; word k := fields[k] */
-  IR_STMT_IF,     /* expr != 0: body, else: otherwise */
-  IR_STMT_SWITCH, /* run arms[expr]; a value outside 0 to arm_count - 1 runs the last arm */
-  IR_STMT_REPEAT, /* counter := expr, then run body counter times */
-  IR_STMT_WHILE,  /* counter := expr; run body while counter > 0 and local != 0,
-                     counter decreasing by 1 at each run; body sets local */
-  IR_STMT_RETURN  /* return expr */
+  IR_STMT_SET,     /* local := expr */
+  IR_STMT_ALLOC,   /* local := address of a new block; word k := fields[k] */
+  IR_STMT_IF,      /* expr != 0: body, else: otherwise */
+  IR_STMT_SWITCH,  /* run arms[expr]; a value outside 0 to arm_count - 1 runs the last arm */
+  IR_STMT_REPEAT,  /* counter := expr, then run body counter times */
+  IR_STMT_WHILE,   /* counter := expr; run body while counter > 0 and local != 0,
+                      counter decreasing by 1 at each run; body sets local */
+  IR_STMT_RETURN,  /* return expr */
+  IR_STMT_STORE,   /* S13: flat host output word local (byte 8*local) := expr */
+  IR_STMT_PUT,     /* S13: word local of block at byte address fields[0] := expr */
+  IR_STMT_CALL,    /* S13: local := call helper callee (fields[0..field_count-1]) */
+  IR_STMT_OVERFLOW /* S13: static host bound exceeded (entry: return 1; helper: set err & return 0) */
 } IrStmtKind;
 
 struct IrStmt {
@@ -82,12 +87,29 @@ struct IrStmt {
   IrBlock otherwise;
   const IrBlock *arms;
   size_t arm_count;
+  uint32_t callee;      /* S13 (CALL): helper index */
+  uint64_t callee_heap; /* S13 (CALL): heap bound of helper */
+  uint32_t callee_flag; /* S13 (CALL): 1 when helper returns scalar (reclaims scratch heap) */
+  uint32_t mark;        /* S13 (CALL with callee_flag): local saving global 0 across call */
 };
 
 /* The largest heap bound: 1 GiB of 8-byte words. */
 #define IR_HEAP_WORDS_MAX ((uint64_t)1 << 27)
 
-/* One exported entry. The body block ends in RETURN on each path. */
+/* S13 (Q-S13-2 (a)): host-form linear memory header. Bytes 0 to 255 hold up
+   to 32 flat output words; input host lists start at IR_HOST_IN_BASE, followed
+   by output host lists, followed by the per-call bump heap at heap_base. */
+#define IR_OUT_WORDS_MAX 32u
+#define IR_HOST_IN_BASE ((uint64_t)8u * IR_OUT_WORDS_MAX)
+
+typedef struct {
+  const char *family;
+  uint64_t offset;
+  uint64_t bound;
+  uint32_t elem_words;
+} IrHostList;
+
+/* One exported entry (or internal helper when in IrProgram.helpers). */
 typedef struct {
   const char *name;
   const IrScalar *params;
@@ -95,12 +117,21 @@ typedef struct {
   IrScalar result;
   uint32_t local_count; /* includes the parameters */
   IrBlock body;
-  uint64_t heap_words; /* the ALLOC words on the longest path (S3) */
+  uint64_t heap_words;  /* the peak ALLOC words on the longest path (S3/S13) */
+  int is_host;          /* 1 for host-form entries (Q-S13-2 (a)) */
+  uint32_t out_words;   /* flat header words written at bytes 0..8*out_words-1 */
+  const IrHostList *in_lists;
+  size_t in_list_count;
+  const IrHostList *out_lists;
+  size_t out_list_count;
+  uint64_t heap_base;   /* byte offset where per-call bump heap starts (0 for old-form) */
 } IrFunc;
 
 typedef struct {
   const IrFunc *funcs;
   size_t func_count;
+  const IrFunc *helpers;
+  size_t helper_count;
 } IrProgram;
 
 #endif

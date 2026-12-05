@@ -1,0 +1,348 @@
+-- Differential reference oracle for test/ir/t1-rows.txt (S13, law C1).
+-- Computes exact wire-word output lists directly via domain/domain.lang under
+-- `langc --kit eval` so gate.sh checks langc eval == node == wasmtime (0 mismatches).
+def eFlag : Flag -> Nat := fun (f : Flag) => flagIf f 1 0
+
+def eCat : List Nat -> List Nat -> List Nat :=
+  fun (a : List Nat) (b : List Nat) => fold (fun (x : Nat) (acc : List Nat) => cons x acc) b a
+
+def e1 : Nat -> List Nat := fun (a : Nat) => cons a nil
+
+def e2 : Nat -> Nat -> List Nat := fun (a : Nat) (b : Nat) => cons a (cons b nil)
+
+def e3 : Nat -> Nat -> Nat -> List Nat :=
+  fun (a : Nat) (b : Nat) (c : Nat) => cons a (cons b (cons c nil))
+
+def eSgn : Signed -> List Nat :=
+  fun (s : Signed) => elim (fun (t : Signed) => List Nat) (fun (m : Nat) => e2 0 m) (fun (m : Nat) => e2 1 m) s
+
+def eScore : Score -> List Nat :=
+  fun (s : Score) => eCat (eSgn (telcoinScoreOf s)) (eCat (eSgn (aggregateScoreOf s)) (e1 (lastUpdatedOf s)))
+
+def eRep : Reputation -> Nat := fun (r : Reputation) => elim (fun (t : Reputation) => Nat) 0 1 2 r
+
+def ePolicy : PeerPolicy -> List Nat :=
+  fun (p : PeerPolicy) => cons (eFlag (admissionAuthorizedOf p)) (cons (eFlag (retentionProtectedOf p)) (cons (eFlag (loadScoringExemptOf p)) (cons (eFlag (protocolScoringExemptOf p)) (e1 (eFlag (recordBudgetExemptOf p))))))
+
+def eActTag : PeerAction -> Nat :=
+  fun (a : PeerAction) => elim (fun (t : PeerAction) => Nat) 0 (fun (ips : IpList) => 1) 2 3 (fun (ips : IpList) => 4) a
+
+def eActIps : PeerAction -> IpList :=
+  fun (a : PeerAction) => elim (fun (t : PeerAction) => IpList) ipNil (fun (ips : IpList) => ips) ipNil ipNil (fun (ips : IpList) => ips) a
+
+def eIpList : IpList -> List Nat :=
+  fun (xs : IpList) => cons (ipLen xs) (elim (fun (t : IpList) => List Nat) nil (fun (ip : IpAddr) (rest : IpList) (ih : List Nat) => cons (ipAddrKey ip) ih) xs)
+
+def eIcLen : IpCounts -> Nat :=
+  fun (xs : IpCounts) => elim (fun (t : IpCounts) => Nat) 0 (fun (ip : IpAddr) (n : Nat) (rest : IpCounts) (ih : Nat) => natAddSat ih 1) xs
+
+def eIpCounts : IpCounts -> List Nat :=
+  fun (xs : IpCounts) => cons (eIcLen xs) (elim (fun (t : IpCounts) => List Nat) nil (fun (ip : IpAddr) (n : Nat) (rest : IpCounts) (ih : List Nat) => cons (ipAddrKey ip) (cons n ih)) xs)
+
+def eTbWords : TempBans -> List Nat :=
+  fun (xs : TempBans) => cons (tempBanLen xs) (elim (fun (t : TempBans) => List Nat) nil (fun (k : PeerId) (tk : Nat) (rest : TempBans) (ih : List Nat) => cons (peerIdKey k) (cons tk ih)) xs)
+
+def eEvicted : Evicted -> List Nat :=
+  fun (e : Evicted) => elim (fun (t : Evicted) => List Nat) (e2 0 0) (fun (k : PeerId) => e2 1 (peerIdKey k)) e
+
+def eEvTag : PeerEvent -> List Nat :=
+  fun (e : PeerEvent) => elim (fun (t : PeerEvent) => List Nat) (fun (k : PeerId) => e2 0 (peerIdKey k)) (fun (k : PeerId) => e2 1 (peerIdKey k)) (fun (k : PeerId) => e2 2 (peerIdKey k)) (fun (k : PeerId) => e2 3 (peerIdKey k)) (fun (k : PeerId) => e2 4 (peerIdKey k)) (fun (k : PeerId) => e2 5 (peerIdKey k)) e
+
+def eEqLen : EventQueue -> Nat :=
+  fun (xs : EventQueue) => elim (fun (t : EventQueue) => Nat) 0 (fun (ev : PeerEvent) (rest : EventQueue) (ih : Nat) => natAddSat ih 1) xs
+
+def eEqHead : EventQueue -> List Nat :=
+  fun (xs : EventQueue) => cons (eEqLen xs) (elim (fun (t : EventQueue) => List Nat) nil (fun (ev : PeerEvent) (rest : EventQueue) (ih : List Nat) => eEvTag ev) xs)
+
+def eShareRes : ShareResult -> Nat :=
+  fun (r : ShareResult) => elim (fun (t : ShareResult) => Nat) 0 1 2 r
+
+def eHeldWords : Held -> List Nat :=
+  fun (xs : Held) => cons (heldLen xs) (elim (fun (t : Held) => List Nat) nil (fun (c : Nat) (k : PeerId) (rest : Held) (ih : List Nat) => cons c (cons (peerIdKey k) ih)) xs)
+
+def ePermitSrc : PermitSource -> Nat :=
+  fun (r : PermitSource) => elim (fun (t : PermitSource) => Nat) 0 1 2 r
+
+def eRsvLen : Reserves -> Nat :=
+  fun (xs : Reserves) => elim (fun (t : Reserves) => Nat) 0 (fun (k : BlsPublicKey) (u : Nat) (rest : Reserves) (ih : Nat) => natAddSat ih 1) xs
+
+def eRsvWords : Reserves -> List Nat :=
+  fun (xs : Reserves) => cons (eRsvLen xs) (elim (fun (t : Reserves) => List Nat) nil (fun (k : BlsPublicKey) (u : Nat) (rest : Reserves) (ih : List Nat) => cons (blsKeyKey k) (cons u ih)) xs)
+
+def eAdmitRes : AdmitResult -> Nat :=
+  fun (r : AdmitResult) => elim (fun (t : AdmitResult) => Nat) 0 1 2 3 4 5 r
+
+def eKcWords : KeyCounts -> List Nat :=
+  fun (xs : KeyCounts) => cons (kcLen xs) (elim (fun (t : KeyCounts) => List Nat) nil (fun (k : Nat) (n : Nat) (rest : KeyCounts) (ih : List Nat) => cons k (cons n ih)) xs)
+
+def eHookRes : HookResult -> Nat :=
+  fun (r : HookResult) => elim (fun (t : HookResult) => Nat) 0 1 2 3 4 r
+
+def eConnRes : ConnectResult -> Nat :=
+  fun (r : ConnectResult) => elim (fun (t : ConnectResult) => Nat) 0 1 r
+
+def eSyncAdmit : SyncAdmit -> Nat :=
+  fun (r : SyncAdmit) => elim (fun (t : SyncAdmit) => Nat) 0 1 2 r
+
+def eKadVerdict : KadVerdict -> Nat :=
+  fun (r : KadVerdict) => elim (fun (t : KadVerdict) => Nat) 0 1 2 3 r
+
+def eKadWords : KadStore -> List Nat :=
+  fun (xs : KadStore) => cons (kadLen xs) (elim (fun (t : KadStore) => List Nat) nil (fun (en : KadEntry) (rest : KadStore) (ih : List Nat) => cons (recordKeyNat (krKeyOf (keRecordOf en))) (cons (krValueOf (keRecordOf en)) (cons (krBytesOf (keRecordOf en)) (cons (rsSignedOf (keStampOf en)) (cons (rsEffectiveOf (keStampOf en)) ih))))) xs)
+
+def ePidsWords : PeerIds -> List Nat :=
+  fun (xs : PeerIds) => cons (peerIdsLen xs) (elim (fun (t : PeerIds) => List Nat) nil (fun (k : PeerId) (rest : PeerIds) (ih : List Nat) => cons (peerIdKey k) ih) xs)
+
+def eAttLen : Attempts -> Nat :=
+  fun (xs : Attempts) => elim (fun (t : Attempts) => Nat) 0 (fun (k : PeerId) (tk : Nat) (rest : Attempts) (ih : Nat) => natAddSat ih 1) xs
+
+def eAttWords : Attempts -> List Nat :=
+  fun (xs : Attempts) => cons (eAttLen xs) (elim (fun (t : Attempts) => List Nat) nil (fun (k : PeerId) (tk : Nat) (rest : Attempts) (ih : List Nat) => cons (peerIdKey k) (cons tk ih)) xs)
+
+def eCmdV : CmdSendVerdict -> Nat :=
+  fun (r : CmdSendVerdict) => elim (fun (t : CmdSendVerdict) => Nat) 0 1 r
+
+def eCmdWords : CmdQueue -> List Nat :=
+  fun (xs : CmdQueue) => cons (cmdQueueLen xs) (elim (fun (t : CmdQueue) => List Nat) nil (fun (x : Nat) (rest : CmdQueue) (ih : List Nat) => cons x ih) xs)
+
+def eEvWords : EpochVotes -> List Nat :=
+  fun (xs : EpochVotes) => cons (epochVotesLen xs) (elim (fun (t : EpochVotes) => List Nat) nil (fun (k : EpochVoteKey) (s : Nat) (rest : EpochVotes) (ih : List Nat) => cons (blsKeyKey (evkAuthorOf k)) (cons (evkEpochOf k) (cons s ih))) xs)
+
+def eCtV : CertTallyVerdict -> Nat :=
+  fun (r : CertTallyVerdict) => elim (fun (t : CertTallyVerdict) => Nat) 0 1 2 3 r
+
+def eRbWords : RejectedBatches -> List Nat :=
+  fun (xs : RejectedBatches) => cons (rejectedLen xs) (elim (fun (t : RejectedBatches) => List Nat) nil (fun (d : Digest) (rest : RejectedBatches) (ih : List Nat) => cons (digestKeyOf d) ih) xs)
+
+def ePfV : PrefetchVerdict -> Nat :=
+  fun (r : PrefetchVerdict) => elim (fun (t : PrefetchVerdict) => Nat) 0 1 2 r
+
+def ePfWords : PrefetchPool -> List Nat :=
+  fun (xs : PrefetchPool) => cons (prefetchLen xs) (elim (fun (t : PrefetchPool) => List Nat) nil (fun (d : Digest) (rest : PrefetchPool) (ih : List Nat) => cons (digestKeyOf d) ih) xs)
+
+def eDecV : DecodeVerdict -> Nat :=
+  fun (r : DecodeVerdict) => elim (fun (t : DecodeVerdict) => Nat) 0 1 2 3 4 r
+
+def eEncV : EncodeVerdict -> Nat :=
+  fun (r : EncodeVerdict) => elim (fun (t : EncodeVerdict) => Nat) 0 1 r
+
+def eGaV : GossipAcceptance -> Nat :=
+  fun (r : GossipAcceptance) => elim (fun (t : GossipAcceptance) => Nat) 0 1 2 r
+
+def ePgV : PrimaryGossipVerdict -> Nat :=
+  fun (r : PrimaryGossipVerdict) => elim (fun (t : PrimaryGossipVerdict) => Nat) 0 1 2 3 4 5 6 7 r
+
+def eWgV : WorkerGossipVerdict -> Nat :=
+  fun (r : WorkerGossipVerdict) => elim (fun (t : WorkerGossipVerdict) => Nat) 0 1 2 3 4 r
+
+def eParams : Params := paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 1
+
+def eScoreP : ScoreParams :=
+  scoreParamsOf 1 (sgnPlus 0) (sgnPlus 100) (sgnMinus 100) 300 (sgnMinus 20) (sgnMinus 50)
+
+def ePeer7Ip : Peer :=
+  peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 10) histLoadOnly connConnected (ipCons (ipAddrOf 555) ipNil) flagNo
+
+def ePeer7 : Peer :=
+  peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 10) histLoadOnly connConnected ipNil flagNo
+
+def ePeer8 : Peer :=
+  peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 10) histLoadOnly connConnected ipNil flagNo
+
+def eRow01 : List Nat :=
+  (fun (s : Score) => cons 0 (eCat (eScore s) (e1 (eRep (scoreReputation eScoreP s))))) (scoreApplyPenalty eParams eScoreP penSevere (scoreOf (sgnPlus 0) (sgnPlus 0) 10))
+
+def eRow02 : List Nat :=
+  (fun (s : Score) => cons 0 (eCat (eScore s) (e1 (eRep (scoreReputation eScoreP s))))) (scoreApplyPenalty eParams eScoreP penFatal (scoreOf (sgnPlus 0) (sgnPlus 0) 10))
+
+def eRow03 : List Nat :=
+  (fun (s : Score) => cons 0 (eCat (eScore s) (e1 (eRep (scoreReputation eScoreP s))))) (scoreUpdateAt eParams eScoreP decaySlow 310 (scoreOf (sgnMinus 20) (sgnMinus 20) 10))
+
+def eRow04 : List Nat :=
+  (fun (s : Score) => cons 0 (eCat (eScore s) (e1 (eRep (scoreReputation eScoreP s))))) (scoreUpdateAt eParams eScoreP decaySlow 5 (scoreOf (sgnMinus 50) (sgnMinus 50) 100))
+
+def eRow05 : List Nat := cons 0 (ePolicy (policyGrant policyDefault basisValidator))
+
+def eRow06 : List Nat :=
+  e1 (eFlag (policyAppliesFlag (policyOf flagNo flagNo flagYes flagNo flagNo) (penLoad loadTimeout)))
+
+def eRow07 : List Nat :=
+  e1 (eFlag (policyAppliesFlag (policyOf flagNo flagNo flagYes flagNo flagNo) penSevere))
+
+def eRow08 : List Nat :=
+  (fun (o : StepOut) => cons 0 (cons (bannedTotalOf (apBannedOf (stepPeersOf o))) (cons (apDisconnectedOf (stepPeersOf o)) (cons (eActTag (stepActionOf o)) (cons (tableLen (apTableOf (stepPeersOf o))) (eCat (eIpCounts (bannedByIpOf (apBannedOf (stepPeersOf o)))) (eIpList (eActIps (stepActionOf o))))))))) (processPenalty eParams eScoreP policyDefault penFatal 50 (peerIdOf 7) (allPeersOf (ptCons (peerIdOf 7) ePeer7Ip ptNil) (bannedPeersOf 0 icNil) 0))
+
+def eRow09 : List Nat :=
+  (fun (b : BanState) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf b))) (cons (apDisconnectedOf (bsPeersOf b)) (cons (tableLen (apTableOf (bsPeersOf b))) (eCat (eIpCounts (bannedByIpOf (apBannedOf (bsPeersOf b)))) (eCat (eTbWords (bsTempOf b)) (eEqHead (bsEventsOf b)))))))) (reportPenalty eParams eScoreP policyDefault penFatal 2 50 (peerIdOf 1) (peerIdOf 7) (banStateOf (allPeersOf (ptCons (peerIdOf 7) ePeer7Ip ptNil) (bannedPeersOf 0 icNil) 0) tbNil quNil))
+
+def eRow10 : List Nat :=
+  (fun (o : TempInsert) => cons 0 (eCat (eEvicted (insertEvictedOf o)) (eTbWords (insertCacheOf o)))) (tempBanInsert 2 (peerIdOf 42) 100 tbNil)
+
+def eRow11 : List Nat :=
+  (fun (o : TempInsert) => cons 0 (eCat (eEvicted (insertEvictedOf o)) (eTbWords (insertCacheOf o)))) (tempBanInsert 2 (peerIdOf 99) 200 (tbCons (peerIdOf 10) 10 (tbCons (peerIdOf 20) 20 tbNil)))
+
+def eRow12 : List Nat :=
+  cons 0 (eTbWords (tempBanExpire 50 100 (tbCons (peerIdOf 10) 40 (tbCons (peerIdOf 20) 80 tbNil))))
+
+def eRow13 : List Nat :=
+  cons 0 (eTbWords (tempBanForgive (pidCons (peerIdOf 10) pidNil) (tbCons (peerIdOf 10) 40 (tbCons (peerIdOf 20) 80 tbNil))))
+
+def eRow14 : List Nat :=
+  (fun (o : ShareOut) => cons 0 (cons (shareCapOf (shareStateOf o)) (cons (sharePerPeerOf (shareStateOf o)) (cons (eShareRes (shareResultOf o)) (eHeldWords (shareHeldOf (shareStateOf o))))))) (shareReserve 101 (peerIdOf 7) (publicShareOf 2 1 heldNil))
+
+def eRow15 : List Nat :=
+  (fun (o : ShareOut) => cons 0 (cons (shareCapOf (shareStateOf o)) (cons (sharePerPeerOf (shareStateOf o)) (cons (eShareRes (shareResultOf o)) (eHeldWords (shareHeldOf (shareStateOf o))))))) (shareReserve 102 (peerIdOf 7) (publicShareOf 2 1 (heldCons 101 (peerIdOf 7) heldNil)))
+
+def eRow16 : List Nat :=
+  (fun (s : PublicShare) => cons 0 (cons (shareCapOf s) (cons (sharePerPeerOf s) (eHeldWords (shareHeldOf s))))) (shareRelease 101 (publicShareOf 2 1 (heldCons 101 (peerIdOf 7) heldNil)))
+
+def eRow17 : List Nat :=
+  (fun (o : PoolOut) => cons 0 (cons (poolPublicFreeOf (poolStateOf o)) (cons (poolPerKeyOf (poolStateOf o)) (cons (ePermitSrc (poolPermitOf o)) (eRsvWords (poolReservesOf (poolStateOf o))))))) (poolTryAcquire (blsKeyOf 77) tierCommittee (reservedPoolOf 0 2 rsvNil))
+
+def eRow18 : List Nat :=
+  (fun (o : PoolOut) => cons 0 (cons (poolPublicFreeOf (poolStateOf o)) (cons (poolPerKeyOf (poolStateOf o)) (cons (ePermitSrc (poolPermitOf o)) (eRsvWords (poolReservesOf (poolStateOf o))))))) (poolTryAcquire (blsKeyOf 77) tierPublic (reservedPoolOf 0 2 rsvNil))
+
+def eRow19 : List Nat :=
+  (fun (p : ReservedPool) => cons 0 (cons (poolPublicFreeOf p) (cons (poolPerKeyOf p) (eRsvWords (poolReservesOf p))))) (poolRelease (blsKeyOf 77) permitReserve (reservedPoolOf 0 2 (rsvCons (blsKeyOf 77) 1 rsvNil)))
+
+def eRow20 : List Nat :=
+  (fun (o : AdmitOut) => cons 0 (cons (occConnectionsOf (admitStateOf o)) (cons (eAdmitRes (admitResultOf o)) (eCat (eKcWords (occPeersOf (admitStateOf o))) (eCat (eKcWords (occAddressesOf (admitStateOf o))) (eKcWords (occPrefixesOf (admitStateOf o)))))))) (budgetAcquire (sourceLimitsOf 10 2 2 4 10) 100 10 7 (occupancyOf 0 kcNil kcNil kcNil))
+
+def eRow21 : List Nat :=
+  (fun (o : AdmitOut) => cons 0 (cons (occConnectionsOf (admitStateOf o)) (cons (eAdmitRes (admitResultOf o)) (eKcWords (occPeersOf (admitStateOf o)))))) (budgetAcquire (sourceLimitsOf 10 1 2 4 10) 100 10 7 (occupancyOf 1 (kcCons 7 1 kcNil) (kcCons 100 1 kcNil) (kcCons 10 1 kcNil)))
+
+def eHookOut : NetOut -> List Nat :=
+  fun (o : NetOut) => cons 0 (cons (shareCapOf (netShareOf (outNetOf o))) (cons (sharePerPeerOf (netShareOf (outNetOf o))) (cons (eHookRes (elim (fun (r : NetReply) => HookResult) hookOk (fun (ps : PermitSource) => hookOk) (fun (ar : AdmitResult) => hookOk) (fun (hr : HookResult) => hr) (fun (cr : ConnectResult) => hookOk) (outReplyOf o))) (eHeldWords (shareHeldOf (netShareOf (outNetOf o)))))))
+
+def eRow22 : List Nat :=
+  eHookOut (netConnHook (netConfigOf eParams eScoreP (slotLimitsOf 50 128 32 100 8 64 64) (sourceLimitsOf 128 2 2 8 128) (peerIdOf 1)) (rlCons (peerIdOf 7) (policyOf flagYes flagYes flagNo flagNo flagNo) flagYes rlNil) 10 (peerIdOf 7) (netOf (banStateOf (allPeersOf ptNil (bannedPeersOf 0 icNil) 0) tbNil quNil) (publicShareOf 1 1 (heldCons 9 (peerIdOf 99) heldNil)) (reservedPoolOf 0 0 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil))
+
+def eRow23 : List Nat :=
+  eHookOut (netConnHook (netConfigOf eParams eScoreP (slotLimitsOf 50 128 32 100 8 64 64) (sourceLimitsOf 128 2 2 8 128) (peerIdOf 1)) rlNil 10 (peerIdOf 8) (netOf (banStateOf (allPeersOf ptNil (bannedPeersOf 0 icNil) 0) (tbCons (peerIdOf 8) 50 tbNil) quNil) (publicShareOf 1 1 heldNil) (reservedPoolOf 0 0 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil))
+
+def eRow24 : List Nat :=
+  (fun (o : NetOut) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf (netBanOf (outNetOf o))))) (cons (apDisconnectedOf (bsPeersOf (netBanOf (outNetOf o)))) (cons (eConnRes (elim (fun (r : NetReply) => ConnectResult) connectOk (fun (ps : PermitSource) => connectOk) (fun (ar : AdmitResult) => connectOk) (fun (hr : HookResult) => connectOk) (fun (cr : ConnectResult) => cr) (outReplyOf o))) (cons (tableLen (apTableOf (bsPeersOf (netBanOf (outNetOf o))))) (eEqHead (bsEventsOf (netBanOf (outNetOf o))))))))) (netConnected (netConfigOf eParams eScoreP (slotLimitsOf 4 4 4 10 8 4 4) (sourceLimitsOf 128 2 2 8 128) (peerIdOf 0)) rlNil 100 (peerIdOf 7) endListener (addrIp (ipAddrOf 555)) (netOf (banStateOf (allPeersOf ptNil (bannedPeersOf 0 icNil) 0) tbNil quNil) (publicShareOf 0 0 heldNil) (reservedPoolOf 0 0 rsvNil) (occupancyOf 0 kcNil kcNil kcNil) dsNil))
+
+def eRow25 : List Nat :=
+  (fun (b : BanState) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf b))) (cons (apDisconnectedOf (bsPeersOf b)) (e1 (tableLen (apTableOf (bsPeersOf b))))))) (registerDisconnected eScoreP (slotLimitsOf 4 4 4 10 8 4 4) rlNil 100 (peerIdOf 7) (banStateOf (allPeersOf (ptCons (peerIdOf 7) ePeer7 ptNil) (bannedPeersOf 0 icNil) 0) tbNil quNil))
+
+def eRow26 : List Nat :=
+  (fun (b : BanState) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf b))) (cons (apDisconnectedOf (bsPeersOf b)) (e1 (tempBanLen (bsTempOf b)))))) (committeeUpdate eScoreP 10 100 (pidCons (peerIdOf 7) pidNil) (banStateOf (allPeersOf ptNil (bannedPeersOf 0 icNil) 0) (tbCons (peerIdOf 7) 50 tbNil) quNil))
+
+def eRow27 : List Nat :=
+  (fun (d : Discovery) => cons 0 (cons (discoveryLen d) (elim (fun (t : Discovery) => List Nat) nil (fun (k : PeerId) (as : Addrs) (rest : Discovery) (ih : List Nat) => cons (peerIdKey k) (cons (addrsLen as) (elim (fun (u : Addrs) => List Nat) nil (fun (ma : Multiaddr) (ai : AddrIp) (r2 : Addrs) (ih2 : List Nat) => cons (multiaddrKey ma) (e1 (elim (fun (z : AddrIp) => Nat) 0 (fun (ip : IpAddr) => 1) ai))) as))) d))) (processPeerExchange (slotLimitsOf 2 128 32 100 4 64 64) (peerIdOf 1) (bannedPeersOf 0 icNil) (exCons (peerIdOf 9) (adCons (multiaddrOf 77) (addrIp (ipAddrOf 555)) adNil) flagYes flagYes exNil) dsNil)
+
+def eRow28 : List Nat :=
+  (fun (b : BanState) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf b))) (cons (apDisconnectedOf (bsPeersOf b)) (cons (tableLen (apTableOf (bsPeersOf b))) (eEqHead (bsEventsOf b)))))) (pruneConnected eScoreP (slotLimitsOf 1 4 4 10 8 4 4) rlNil 100 (pidCons (peerIdOf 7) (pidCons (peerIdOf 8) pidNil)) (banStateOf (allPeersOf (ptCons (peerIdOf 7) ePeer7 (ptCons (peerIdOf 8) ePeer8 ptNil)) (bannedPeersOf 0 icNil) 0) tbNil quNil))
+
+def eRow29 : List Nat :=
+  (fun (u : HoldUse) => cons 0 (e3 (huUsedOf u) (huAtOf u) (eFlag (holdLeaseFlag (holdBudgetOf 10 20 100) (holdUseOf 0 0) 10)))) (holdDrop (holdBudgetOf 10 20 100) (holdUseOf 0 0) 10 5)
+
+def eRow30 : List Nat := e1 (frameReadBytes 4194304 (frameHeadOf 100 100) 100)
+
+def eRow31 : List Nat := e1 (frameServeUnits 4194304 (frameHeadOf 100 100) 100 flagYes)
+
+def eRow32 : List Nat :=
+  (fun (u : ClassUse) => cons 0 (e2 (cuHeldOf u) (cuMineOf u))) (classAcquire 3 (classPermitsOf classVote 10) (classUseOf 2 1))
+
+def eRow33 : List Nat :=
+  (fun (u : ClassUse) => cons 0 (e2 (cuHeldOf u) (cuMineOf u))) (classRelease (classPermitsOf classVote 10) (classUseOf 5 2))
+
+def eRow34 : List Nat :=
+  e2 0 (eSyncAdmit (syncOpeningAdmit tierCommittee 2 0 (holdBudgetOf 10 20 100) (holdUseOf 0 0) 10 (blsKeyOf 77) (reservedPoolOf 0 2 rsvNil)))
+
+def eRow35 : List Nat :=
+  e2 0 (eSyncAdmit (syncServeAdmit tierPublic 2 0 (holdBudgetOf 10 20 100) (holdUseOf 0 0) 10 (blsKeyOf 77) (reservedPoolOf 0 2 rsvNil)))
+
+def eRow36 : List Nat :=
+  (fun (u : HoldUse) => cons 0 (e2 (huUsedOf u) (huAtOf u))) (syncServeDrop (holdBudgetOf 10 20 100) (holdUseOf 5 10) 20 5)
+
+def eRow37 : List Nat := e1 (syncMildCount tierPublic syncStalled flagYes)
+
+def eRow38 : List Nat :=
+  (fun (l : AmpLedger) => cons 0 (e3 (ampWorkOf l) (ampBytesOf l) (eFlag (ampFlag 10 l)))) (ampStep (ampLedgerOf 10 100) 5 20)
+
+def eRow39 : List Nat :=
+  e1 (syncResponseBound (paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 2))
+
+def eRow40 : List Nat :=
+  e1 (eFlag (stampSupersedes (paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 1024 300 1 1800 600 4 1 1) 1000 (recordStampOf 10 10) (recordStampOf 20 20)))
+
+def eKadP : Params := paramsOf 1 128 128 50 2 2 5 1 500 4194304 24579 2 300 1 1800 600 4 1 1
+
+def eKadLim : RecordLimits := recordLimitsOf 66560 39 30
+
+def eKadInit : KadStore :=
+  ksCons (kadEntryOf (kadRecordOf (recordKeyOf 10) 88 500) (recordStampOf 60 60)) ksNil
+
+def eRow41 : List Nat :=
+  (fun (o : KadPut) => cons 0 (cons (eKadVerdict (kpVerdictOf o)) (eKadWords (kpStoreOf o)))) (kadPut eKadP eKadLim retainAll (recordKeyOf 1) (kadRecordOf (recordKeyOf 10) 99 500) (recordStampOf 10 10) ksNil)
+
+def eRow42 : List Nat :=
+  (fun (o : KadPut) => cons 0 (cons (eKadVerdict (kpVerdictOf o)) (eKadWords (kpStoreOf o)))) (kadAccept eKadP eKadLim retainAll (recordKeyOf 1) 100 (recordStampOf 50 50) (kadRecordOf (recordKeyOf 10) 99 500) eKadInit)
+
+def eRow43 : List Nat :=
+  (fun (o : KadPut) => cons 0 (cons (eKadVerdict (kpVerdictOf o)) (eKadWords (kpStoreOf o)))) (kadAccept eKadP eKadLim retainAll (recordKeyOf 1) 100 (recordStampOf 70 70) (kadRecordOf (recordKeyOf 10) 99 500) eKadInit)
+
+def eRow44 : List Nat :=
+  (fun (rx : RecordExchange) => cons 0 (cons (eFlag (rxAllow (recordLimitsOf 66560 2 30) 100 (peerIdOf 7) (recordExchangeOf pidNil atNil))) (eCat (ePidsWords (rxPendingOf rx)) (eAttWords (rxAttemptsOf rx))))) (rxRequest (recordLimitsOf 66560 2 30) 100 (peerIdOf 7) (recordExchangeOf pidNil atNil))
+
+def eRow45 : List Nat :=
+  (fun (o : CmdSendOut) => cons 0 (cons (eCmdV (csoVerdictOf o)) (eCmdWords (csoQueueOf o)))) (cmdQueueSend (netLimitsOf 1048576 2) 55 (cqCons 11 cqNil))
+
+def eRow46 : List Nat :=
+  (fun (o : CmdSendOut) => cons 0 (cons (eCmdV (csoVerdictOf o)) (eCmdWords (csoQueueOf o)))) (cmdQueueSend (netLimitsOf 1048576 2) 55 (cqCons 11 (cqCons 22 cqNil)))
+
+def eRow47 : List Nat := cons 0 (eCmdWords (cmdQueuePop (cqCons 11 (cqCons 22 cqNil))))
+
+def eRow48 : List Nat :=
+  cons 0 (eEvWords (epochVotesRecord 2 (epochVoteKeyOf (blsKeyOf 7) 1) (evCons (epochVoteKeyOf (blsKeyOf 5) 1) 1 (evCons (epochVoteKeyOf (blsKeyOf 6) 1) 2 evNil))))
+
+def eRow49 : List Nat :=
+  (fun (o : CertTallyOut) => cons 0 (cons (eCtV (ctoVerdictOf o)) (cons (certTalliesLen (ctoTalliesOf o)) (elim (fun (t : CertTallies) => List Nat) nil (fun (d : Digest) (ct : CertTally) (rest : CertTallies) (ih : List Nat) => cons (digestKeyOf d) (cons (ctSeqOf ct) (cons (ctNumberOf ct) (cons (blsKeysLen (ctSignersOf ct)) (elim (fun (u : BlsKeys) => List Nat) nil (fun (bk : BlsPublicKey) (r2 : BlsKeys) (ih2 : List Nat) => e1 (blsKeyKey bk)) (ctSignersOf ct)))))) (ctoTalliesOf o))))) (certTallyStep eParams (digestOf 99) 1 (blsKeyOf 11) ctNil)
+
+def eRow50 : List Nat :=
+  cons 0 (eRbWords (rejectedRecordFailure 2 (digestOf 55) faultInvalidDigest (rbCons (digestOf 11) (rbCons (digestOf 22) rbNil))))
+
+def eRow51 : List Nat :=
+  (fun (o : PrefetchOut) => cons 0 (cons (ePfV (pfoVerdictOf o)) (ePfWords (pfoPoolOf o)))) (prefetchAdmit 2 (digestOf 500) pfNil)
+
+def eRow52 : List Nat :=
+  cons 0 (ePfWords (prefetchRelease (digestOf 500) (pfCons (digestOf 500) (pfCons (digestOf 600) pfNil))))
+
+def eRow53 : List Nat :=
+  (fun (l : DecodeLedger) => cons 0 (e3 (decWorkOf l) (decBytesOf l) (eDecV (decodeVerdict 4194304 (frameHeadOf 100 100) 100 100)))) (decodeFrameStep 4194304 (decodeLedgerOf 0 0) (frameHeadOf 100 100) 100 100)
+
+def eRow54 : List Nat := e2 0 (eEncV (encodeVerdict 1048576 2000000))
+
+def eRow55 : List Nat :=
+  e2 0 (eGaV (verifyGossip 24579 100 (srcKey (blsKeyOf 77)) (topicRestricted (bkCons (blsKeyOf 77) bkNil))))
+
+def eRow56 : List Nat :=
+  e2 0 (eGaV (verifyGossip 24579 100 (srcKey (blsKeyOf 88)) (topicRestricted (bkCons (blsKeyOf 77) bkNil))))
+
+def eRow57 : List Nat :=
+  e2 0 (ePgV (primaryGossipVerdict flagYes (pgCert flagYes flagYes flagYes flagYes)))
+
+def eRow58 : List Nat := e2 0 (eWgV (workerGossipVerdict flagYes flagYes flagYes flagYes flagYes))
+
+def ePeer7DiscIp : Peer :=
+  peerOf (scoreOf (sgnPlus 0) (sgnPlus 0) 10) histLoadOnly (connDisconnected 10) (ipCons (ipAddrOf 555) ipNil) flagNo
+
+def eRow59 : List Nat :=
+  (fun (o : StepOut) => cons 0 (cons (bannedTotalOf (apBannedOf (stepPeersOf o))) (cons (apDisconnectedOf (stepPeersOf o)) (cons (eActTag (stepActionOf o)) (cons (tableLen (apTableOf (stepPeersOf o))) (eCat (eIpCounts (bannedByIpOf (apBannedOf (stepPeersOf o)))) (eIpList (eActIps (stepActionOf o))))))))) (processPenalty eParams eScoreP policyDefault penFatal 50 (peerIdOf 7) (allPeersOf (ptCons (peerIdOf 7) ePeer7DiscIp ptNil) (bannedPeersOf 0 icNil) 1))
+
+def eRow60 : List Nat :=
+  (fun (b : BanState) => cons 0 (cons (bannedTotalOf (apBannedOf (bsPeersOf b))) (cons (apDisconnectedOf (bsPeersOf b)) (cons (tableLen (apTableOf (bsPeersOf b))) (eCat (eIpCounts (bannedByIpOf (apBannedOf (bsPeersOf b)))) (eCat (eTbWords (bsTempOf b)) (eEqHead (bsEventsOf b)))))))) (reportPenalty eParams eScoreP policyDefault penFatal 2 50 (peerIdOf 1) (peerIdOf 7) (banStateOf (allPeersOf (ptCons (peerIdOf 7) ePeer7DiscIp ptNil) (bannedPeersOf 0 icNil) 1) tbNil quNil))
+
+def t1EvalS7a : List (List Nat) :=
+  cons eRow01 (cons eRow02 (cons eRow03 (cons eRow04 (cons eRow05 (cons eRow06 (cons eRow07 (cons eRow08 (cons eRow09 (cons eRow10 (cons eRow11 (cons eRow12 (cons eRow13 (cons eRow14 nil)))))))))))))
+
+def t1EvalS7b : List (List Nat) :=
+  cons eRow15 (cons eRow16 (cons eRow17 (cons eRow18 (cons eRow19 (cons eRow20 (cons eRow21 (cons eRow22 (cons eRow23 (cons eRow24 (cons eRow25 (cons eRow26 (cons eRow27 (cons eRow28 nil)))))))))))))
+
+def t1EvalS8 : List (List Nat) :=
+  cons eRow29 (cons eRow30 (cons eRow31 (cons eRow32 (cons eRow33 (cons eRow34 (cons eRow35 (cons eRow36 (cons eRow37 (cons eRow38 (cons eRow39 (cons eRow40 nil)))))))))))
+
+def t1EvalS9S10 : List (List Nat) :=
+  cons eRow41 (cons eRow42 (cons eRow43 (cons eRow44 (cons eRow45 (cons eRow46 (cons eRow47 (cons eRow48 (cons eRow49 (cons eRow50 (cons eRow51 (cons eRow52 (cons eRow53 (cons eRow54 (cons eRow55 (cons eRow56 (cons eRow57 (cons eRow58 (cons eRow59 (cons eRow60 nil)))))))))))))))))))

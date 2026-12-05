@@ -1,0 +1,5 @@
+-- Non-recursive Signed elim (SWITCH) and bounded host-list elim (elim_walk).
+def sgnSubLe : (a : Nat) -> (b : Nat) -> (c : Nat) -> Flag :=
+  fun (a : Nat) (b : Nat) (c : Nat) => sgnLe (sgnSub (sgnPlus a) b) (sgnPlus c)
+
+def tbCount : (t : TempBans) -> Nat := fun (t : TempBans) => tempBanLen t

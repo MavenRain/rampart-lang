@@ -14,6 +14,7 @@
 #define EVAL_DEPTH_LIMIT 2000u
 #define EVAL_FUEL_STEPS 100000000u
 #define CONV_UNDO_CAP 64u /* the def_value writes logged in one conv scope (F1) */
+#define SEAL_MAX 64u      /* S13 (Q-S13-6 (a)): max sealed helper defs during lowering */
 
 /* The core names: type formers, constructors and operations. */
 typedef enum {
@@ -104,7 +105,10 @@ typedef enum {
   OP_NAT_SUB_GALOIS,
   OP_NAT_DIV_TWO,
   OP_NAT_EQ_LE,
-  OP_NAT_EQ_PATH
+  OP_NAT_EQ_PATH,
+  /* S13 (Q-S13-6 (a)): sealed domain helper application on open args during
+     lowering; stays VAL_STUCK so lower.c emits an internal helper IR_STMT_CALL. */
+  OP_DEF_APP
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -346,6 +350,11 @@ typedef struct {
   int conv_scope;
   uint32_t conv_undo_count;
   uint32_t conv_undo[CONV_UNDO_CAP];
+  /* S13 (Q-S13-6 (a)): sealed domain helper defs active only during lower_program. */
+  uint32_t seal_def[SEAL_MAX];
+  uint32_t seal_arity[SEAL_MAX];
+  const Core *seal_body[SEAL_MAX];
+  uint32_t seal_count;
 } Machine;
 
 /* One Glue that a true key reduced. OUT is the result, a fresh copy of the
@@ -394,6 +403,11 @@ const Value *val_closure(Machine *m, ValKind kind, const char *name, const Value
 int val_is(const Value *v, Op op);
 const Env *env_push(Machine *m, const Env *env, const Value *value);
 const Value *def_value(Machine *m, uint32_t index);
+/* S13 (Q-S13-6 (a)): opt-in helper sealing for lower_program. */
+void seal_register(Machine *m, const char *const *names, size_t count);
+void seal_clear(Machine *m);
+const Value *seal_unfold(Machine *m, const Value *v);
+int val_is_closed(const Value *v, uint32_t *nodes);
 const Value *eval_core(Machine *m, const Env *env, const Core *core);
 const Value *apply_value(Machine *m, const Value *fn, const Value *arg);
 /* transp LINE PHI BASE, for JSON rule 1 (S3b). LINE is a path value in U. */

@@ -1,0 +1,7 @@
+-- Bound-overflow and bad-wire-tag no-trap rows for t1.wasm (every row must return status 1, never trap).
+tempBanInsertT1 2 99 200 at:256:101 out:2
+prefetchAdmitT1 2 500 at:256:9 out:1
+cmdSendT1 1048576 2 55 at:256:101 out:1
+exchangeT1 200 4 1 0 at:256:0 at:2312:0 at:30992:0 out:0
+connClosedT1 1 300 4 4 4 10 8 4 4 100 7 0 0 at:256:0 at:7432:1,7,0,0,0,0,10,0,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:35088:0 at:37144:0 at:38752:0 out:2
+gossipVerifyT1 24579 100 2 77 2 at:256:65 out:1

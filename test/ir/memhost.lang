@@ -1,0 +1,4 @@
+-- A host-form module exports memory, so no entry can be named memory.
+def tbCount : (t : TempBans) -> Nat := fun (t : TempBans) => tempBanLen t
+
+def memory : Nat -> Nat := fun (n : Nat) => n

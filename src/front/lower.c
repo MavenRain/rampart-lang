@@ -14,6 +14,22 @@
 #include "front/check.h"
 
 #define IR_PRINT_DEPTH_MAX 4000u
+#define LOW_WATCH_MAX 32u
+#define HELPERS_MAX 64u
+#define FOLD_NAT_HOST_MAX 256u
+#define HOST_NEST_MAX 8u
+#define HOST_OUT_LISTS_MAX 16u
+
+typedef struct {
+  uint32_t def_idx;
+  int is_flag;
+  IrFunc fn;
+} HelperEntry;
+
+typedef struct {
+  HelperEntry items[HELPERS_MAX];
+  uint32_t count;
+} HelperTab;
 
 /* A value at run time: its word, a constant or a local. */
 typedef struct {
@@ -51,6 +67,12 @@ typedef struct {
   Operand *levels; /* the operand of each de Bruijn level */
   uint32_t level_count;
   uint32_t level_cap;
+  int host;                      /* 1 when lowering a host-form entry or helper */
+  HelperTab *htab;               /* shared internal helpers table */
+  uint32_t watch[LOW_WATCH_MAX]; /* watched IH levels during family_elim probe */
+  uint32_t watch_count;
+  uint32_t watch_hit;
+  uint32_t forbid_level; /* UINT32_MAX or forbidden IH level in family_elim_app */
 } Low;
 
 static int oom(Low *l) {
@@ -326,6 +348,53 @@ static int st_while(Low *l, Buf *b, const IrExpr *count, uint32_t local, const B
   return emit(l, b, s);
 }
 
+/* S13: flat output header word WORD (byte 8*WORD) := E. */
+static int st_store(Low *l, Buf *b, uint32_t word, const IrExpr *e) {
+  IrStmt *s = stmt_expr(l, IR_STMT_STORE, e);
+  if (s != NULL)
+    s->local = word;
+  return emit(l, b, s);
+}
+
+/* S13: store word WORD at dynamic byte address ADDR + 8*WORD := E. */
+static int st_put(Low *l, Buf *b, const IrExpr *addr, uint32_t word, const IrExpr *e) {
+  const IrExpr **fields = arena_alloc(l->m->arena, sizeof *fields);
+  IrStmt *s = addr == NULL || e == NULL ? NULL : stmt_expr(l, IR_STMT_PUT, e);
+  if (fields == NULL || s == NULL)
+    return fields == NULL ? oom(l) : 0;
+  fields[0] = addr;
+  s->local = word;
+  s->fields = fields;
+  s->field_count = 1u;
+  return emit(l, b, s);
+}
+
+/* S13: static host bound exceeded (total status 1, never traps). */
+static int st_overflow(Low *l, Buf *b) {
+  return emit(l, b, stmt_new(l, IR_STMT_OVERFLOW));
+}
+
+/* S13: OUT := call helper CALLEE(ARGS[0..ARGC-1]). */
+static int st_call(Low *l, Buf *b, uint32_t callee, uint64_t callee_heap, int is_flag, const Operand *args,
+                   uint32_t argc, Operand *out) {
+  const IrExpr **fields = arena_alloc(l->m->arena, ((size_t)argc + 1u) * sizeof *fields);
+  IrStmt *s = stmt_new(l, IR_STMT_CALL);
+  uint32_t i;
+  if (fields == NULL || s == NULL)
+    return fields == NULL ? oom(l) : 0;
+  for (i = 0; i < argc; i++)
+    fields[i] = args[i].w;
+  s->local = local_new(l);
+  s->fields = fields;
+  s->field_count = argc;
+  s->callee = callee;
+  s->callee_heap = callee_heap;
+  s->callee_flag = is_flag ? 1u : 0u;
+  s->mark = is_flag ? local_new(l) : 0u;
+  *out = operand(ex_local(l, s->local));
+  return emit(l, b, s);
+}
+
 /* A new block [TAG, the word of each of the N operands]. */
 static int block_ops(Low *l, Buf *b, uint64_t tag, const Operand *ops, uint32_t n, Operand *out) {
   const IrExpr **fields = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *fields);
@@ -495,6 +564,29 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
     expr_print(s->expr, out, 0);
     fputs("\n", out);
     return;
+  case IR_STMT_STORE:
+    fprintf(out, "out[%u] := ", (unsigned)s->local);
+    expr_print(s->expr, out, 0);
+    fputs("\n", out);
+    return;
+  case IR_STMT_PUT:
+    fputs("put(", out);
+    expr_print(s->fields[0], out, 0);
+    fprintf(out, ", %u) := ", (unsigned)s->local);
+    expr_print(s->expr, out, 0);
+    fputs("\n", out);
+    return;
+  case IR_STMT_CALL:
+    fprintf(out, "l%u := call h%u(", (unsigned)s->local, (unsigned)s->callee);
+    for (i = 0; i < s->field_count; i++) {
+      fputs(i == 0 ? "" : ", ", out);
+      expr_print(s->fields[i], out, 0);
+    }
+    fputs(")\n", out);
+    return;
+  case IR_STMT_OVERFLOW:
+    fputs("overflow\n", out);
+    return;
   }
 }
 
@@ -514,6 +606,8 @@ static const char *scalar_word(IrScalar s) {
     return "nat";
   case IR_SCALAR_FLAG:
     return "flag";
+  case IR_SCALAR_LIST:
+    return "list";
   }
   return "?";
 }
@@ -521,13 +615,39 @@ static const char *scalar_word(IrScalar s) {
 void ir_print(const IrProgram *prog, FILE *out) {
   size_t i;
   size_t k;
+  for (i = 0; i < prog->helper_count; i++) {
+    const IrFunc *fn = &prog->helpers[i];
+    fprintf(out, "helper h%zu %s (", i, fn->name);
+    for (k = 0; k < fn->param_count; k++)
+      fprintf(out, "%s%s", k == 0 ? "" : ", ", scalar_word(fn->params[k]));
+    fprintf(out, ") -> %s, %u locals, %llu heap words\n", scalar_word(fn->result), (unsigned)fn->local_count,
+            (unsigned long long)fn->heap_words);
+    block_print(&fn->body, out, 1u);
+  }
   for (i = 0; i < prog->func_count; i++) {
     const IrFunc *fn = &prog->funcs[i];
     fprintf(out, "func %s (", fn->name);
     for (k = 0; k < fn->param_count; k++)
       fprintf(out, "%s%s", k == 0 ? "" : ", ", scalar_word(fn->params[k]));
-    fprintf(out, ") -> %s, %u locals, %u heap words\n", scalar_word(fn->result), (unsigned)fn->local_count,
-            (unsigned)fn->heap_words);
+    if (!fn->is_host) {
+      fprintf(out, ") -> %s, %u locals, %u heap words\n", scalar_word(fn->result), (unsigned)fn->local_count,
+              (unsigned)fn->heap_words);
+    } else {
+      fprintf(out, ") -> %s, %u locals, %llu heap words, host out=%u heap_base=%llu", scalar_word(fn->result),
+              (unsigned)fn->local_count, (unsigned long long)fn->heap_words, (unsigned)fn->out_words,
+              (unsigned long long)fn->heap_base);
+      for (k = 0; k < fn->in_list_count; k++) {
+        fprintf(out, " in[%zu]=%s@%llu:%llu*%u", k, fn->in_lists[k].family,
+                (unsigned long long)fn->in_lists[k].offset, (unsigned long long)fn->in_lists[k].bound,
+                (unsigned)fn->in_lists[k].elem_words);
+      }
+      for (k = 0; k < fn->out_list_count; k++) {
+        fprintf(out, " out[%zu]=%s@%llu:%llu*%u", k, fn->out_lists[k].family,
+                (unsigned long long)fn->out_lists[k].offset, (unsigned long long)fn->out_lists[k].bound,
+                (unsigned)fn->out_lists[k].elem_words);
+      }
+      fputs("\n", out);
+    }
     block_print(&fn->body, out, 1u);
   }
 }
@@ -681,6 +801,8 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_NAT_EQ_LE:
   case OP_NAT_EQ_PATH:
     return refuse(l, "a law base rule");
+  case OP_DEF_APP:
+    return internal(l, "a canonical sealed helper");
   }
   return internal(l, "an unknown operation");
 }
@@ -933,10 +1055,11 @@ static int walk_step(Low *l, Buf *b, const Walk *w, uint32_t k) {
   return chain_push(l, b, w, operand(cur)) && set(l, b, w->cur, field_op(l, cur, k).w);
 }
 
-/* The spine walk of X. A node with tag I has the recursive field REC[I] (or
-   NO_REC). A node with a recursive field goes on the chain. The walk stops
-   at a node without one (CUR). The cell of the last node comes first. */
-static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk *w) {
+/* The spine walk of X with bounded loop fuel FUEL. A node with tag I has the
+   recursive field REC[I] (or NO_REC). A node with a recursive field goes on
+   the chain. The walk stops at a node without one (CUR), or when FUEL ends
+   (with CONT != 0). The cell of the last node comes first. */
+static int walk_fuel(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, uint64_t fuel, Walk *w) {
   IrBlock *arms = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *arms);
   Buf body = buf_under(b);
   Buf arm;
@@ -953,7 +1076,11 @@ static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk
   return set(l, b, w->rev, ex_const(l, 0)) && set(l, b, w->count, ex_const(l, 0)) && set(l, b, w->cur, x.w) &&
          set(l, b, w->cont, ex_const(l, 1)) &&
          st_switch(l, &body, ex_load(l, ex_local(l, w->cur), 0), arms, n) &&
-         st_while(l, b, ex_const(l, SPINE_FUEL), w->cont, &body);
+         st_while(l, b, ex_const(l, fuel), w->cont, &body);
+}
+
+static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk *w) {
+  return walk_fuel(l, b, x, rec, n, SPINE_FUEL, w);
 }
 
 /* The start of a pass over the chain of W: NODE := field 0 of the cell. */
@@ -1246,17 +1373,634 @@ static int not_option(Low *l, Buf *b, const Value *v, Operand *out) {
   return v->inst == CARRIER_LIST ? list_filter(l, b, v, out) : internal(l, "a filter over a sum");
 }
 
-/* ACC := Z, then ACC := STEP ACC, N times. */
+/* S13 (Q-S13-3 (a)): static capacity bounds for the 23 Rampart cons-list carriers. */
+typedef struct {
+  const char *name;
+  uint64_t bound;
+} ListBound;
+
+static const ListBound LIST_BOUNDS[] = {
+  {"IpList", 16u},        {"PrefetchPool", 8u},    {"TempBans", 100u},
+  {"CmdQueue", 100u},     {"Held", 128u},          {"Reserves", 64u},
+  {"BlsKeys", 64u},       {"KeyCounts", 128u},     {"IpCounts", 128u},
+  {"PeerIds", 128u},      {"Roles", 128u},         {"Addrs", 8u},
+  {"RecordKeys", 64u},    {"Attempts", 64u},       {"GapSteps", 64u},
+  {"EventQueue", 128u},   {"KadStore", 1024u},     {"EpochVotes", 1024u},
+  {"RejectedBatches", 1024u}, {"PeerTable", 128u}, {"Discovery", 128u},
+  {"Exchange", 128u},     {"CertTallies", 64u}
+};
+
+/* S13 (Q-S13-1 (a), Q-S13-2 (a)): Rampart domain result families eligible as
+   host-form Wasm entries. Keeps examples and old test/ir programs unchanged. */
+static const char *const HOST_RESULTS[] = {
+  "Score", "Reputation", "PeerPolicy", "AllPeers", "StepOut", "TempInsert",
+  "TempBans", "BanState", "PublicShare", "ShareOut", "ReservedPool", "PoolOut",
+  "Occupancy", "AdmitOut", "Discovery", "NetOut", "NetReply", "HookResult",
+  "ConnectResult", "AdmitResult", "PermitSource", "ShareResult", "HoldUse",
+  "ClassUse", "SyncAdmit", "SyncOutcome", "AmpLedger", "KadPut", "KadStore",
+  "RecordFreshness", "KadVerdict", "RecordExchange", "CmdQueue", "CmdSendOut",
+  "CmdSendVerdict", "EpochVotes", "CertTallies", "CertTallyOut",
+  "CertTallyVerdict", "RejectedBatches", "PrefetchPool", "PrefetchOut",
+  "PrefetchVerdict", "DecodeLedger", "DecodeVerdict", "EncodeVerdict",
+  "GossipAcceptance", "PrimaryGossipVerdict", "WorkerGossipVerdict"
+};
+
+/* S13 (Q-S13-6 (a)): shared first-order Rampart domain helpers lowered once
+   into IrProgram.helpers and called via IR_STMT_CALL. */
+static const char *const HELPER_DEFS[] = {
+  "scoreApplyPenalty", "scoreUpdateAt", "sgnDecay", "sgnScale", "sgnSub",
+  "sgnClamp", "tableGet", "tablePut", "apBanAdd", "apBanRemove",
+  "ipBanned", "ipsAnyBanned", "peerBanned", "isBanned",
+  "tempBanInsert", "tempBanExpire", "tempBanRemove", "tempBanHas",
+  "processPenalty", "reportPenalty", "disconnectPeer", "rolePrivileged",
+  "peerIdMember", "pruneExempt", "pruneInsert", "pruneSort",
+  "pruneDisconnected", "pruneBanned", "prunedBanned", "reserveFree", "kcGet",
+  "addrsValidUnbanned", "exchangeEligible", "exchangeNext", "discoveryPut",
+  "toUnbannedAt", "bannedRemove", "bannedClearIps", "committeeMember",
+  "kadHas", "kadGet", "kadSet", "kadPut",
+  "epochVoteSeen", "epochVotesLen", "epochVotesMaxSeq", "epochVotesMinSeq",
+  "epochVotesEvictMin", "certTalliesMinSeq", "certTalliesEvictMin",
+  "rejectedRemove", "rejectedTrim"
+};
+
+static uint64_t family_bound(const Machine *m, uint32_t fam_idx) {
+  const char *name;
+  size_t i;
+  if (fam_idx >= m->family_count)
+    return 0u;
+  name = m->families[fam_idx].name;
+  for (i = 0; i < sizeof LIST_BOUNDS / sizeof LIST_BOUNDS[0]; i++) {
+    if (strcmp(name, LIST_BOUNDS[i].name) == 0)
+      return LIST_BOUNDS[i].bound;
+  }
+  return 0u;
+}
+
+static int is_host_list_family(const Machine *m, uint32_t fam_idx) {
+  const FamilyInfo *fam;
+  const CtorInfo *c0;
+  const CtorInfo *c1;
+  uint32_t k;
+  if (family_bound(m, fam_idx) == 0u)
+    return 0;
+  fam = &m->families[fam_idx];
+  if (fam->param_count != 0u || fam->index_count != 0u || fam->block_count != 1u || fam->ctor_count != 2u)
+    return 0;
+  c0 = &m->ctors[fam->first_ctor];
+  c1 = &m->ctors[fam->first_ctor + 1u];
+  if (c0->field_count != 0u || c0->interval_count != 0u || c1->interval_count != 0u || c1->field_count < 2u)
+    return 0;
+  for (k = 0; k + 1u < c1->field_count; k++)
+    if (c1->fields[k].recursive || c1->fields[k].dependent)
+      return 0;
+  return c1->fields[c1->field_count - 1u].recursive != 0;
+}
+
+static int is_host_result_name(const char *name) {
+  size_t i;
+  if (name == NULL)
+    return 0;
+  for (i = 0; i < sizeof HOST_RESULTS / sizeof HOST_RESULTS[0]; i++) {
+    if (strcmp(name, HOST_RESULTS[i]) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+/* The heap bound (S3/S13): kept and peak ALLOC words on the longest path. */
+static uint64_t heap_add(uint64_t a, uint64_t b) {
+  return a + b > IR_HEAP_WORDS_MAX ? IR_HEAP_WORDS_MAX + 1u : a + b;
+}
+
+static uint64_t heap_times(uint64_t count, uint64_t words) {
+  return words != 0 && count > IR_HEAP_WORDS_MAX / words ? IR_HEAP_WORDS_MAX + 1u : count * words;
+}
+
+static int heap_seq(const IrBlock *b, uint64_t *kept, uint64_t *peak);
+
+static int heap_stmt(const IrStmt *s, uint64_t *kept, uint64_t *peak) {
+  uint64_t kx = 0;
+  uint64_t px = 0;
+  uint64_t ky = 0;
+  uint64_t py = 0;
+  uint64_t n = 0;
+  size_t k;
+  int ok = 1;
+  *kept = 0;
+  *peak = 0;
+  switch (s->kind) {
+    case IR_STMT_SET:
+    case IR_STMT_STORE:
+    case IR_STMT_PUT:
+    case IR_STMT_RETURN:
+    case IR_STMT_OVERFLOW:
+      return 1;
+    case IR_STMT_ALLOC:
+      *kept = heap_add(0, s->field_count);
+      *peak = *kept;
+      return 1;
+    case IR_STMT_CALL:
+      *peak = heap_add(0, s->callee_heap);
+      *kept = s->callee_flag != 0u ? 0u : *peak;
+      return 1;
+    case IR_STMT_IF:
+      ok = heap_seq(&s->body, &kx, &px) && heap_seq(&s->otherwise, &ky, &py);
+      *kept = kx > ky ? kx : ky;
+      *peak = px > py ? px : py;
+      return ok;
+    case IR_STMT_SWITCH:
+      for (k = 0; k < s->arm_count && ok; k++) {
+        ok = heap_seq(&s->arms[k], &ky, &py);
+        kx = ky > kx ? ky : kx;
+        px = py > px ? py : px;
+      }
+      *kept = kx;
+      *peak = px;
+      return ok;
+    case IR_STMT_REPEAT:
+    case IR_STMT_WHILE:
+      ok = heap_seq(&s->body, &kx, &px) && (px == 0 || s->expr->kind == IR_EXPR_CONST);
+      n = s->expr->kind == IR_EXPR_CONST ? s->expr->value : 0;
+      *kept = heap_times(n, kx);
+      *peak = n == 0 ? 0 : heap_add(heap_times(n - 1u, kx), px);
+      return ok;
+  }
+  return 0;
+}
+
+static int heap_seq(const IrBlock *b, uint64_t *kept, uint64_t *peak) {
+  uint64_t k = 0;
+  uint64_t p = 0;
+  uint64_t at = 0;
+  size_t i;
+  int ok = 1;
+  *kept = 0;
+  *peak = 0;
+  for (i = 0; i < b->count && ok; i++) {
+    ok = heap_stmt(b->items[i], &k, &p);
+    at = heap_add(*kept, p);
+    *peak = at > *peak ? at : *peak;
+    *kept = heap_add(*kept, k);
+  }
+  return ok;
+}
+
+static int heap_block(const IrBlock *b, uint64_t *out) {
+  uint64_t kept = 0;
+  return heap_seq(b, &kept, out);
+}
+
+/* ACC := Z, then ACC := STEP ACC, N times. In host-form (Q-S13-4 (a)), a
+   runtime count whose body allocates is guarded by FOLD_NAT_HOST_MAX and
+   lowered to a bounded WHILE (status 1 on overflow, no trap). */
 static int fold_nat(Low *l, Buf *b, const Value *v, Operand *out) {
   Operand n;
   Operand a;
   Slot acc = slot_new(l);
   Buf in = buf_under(b);
   Buf body = buf_under(&in);
+  IrBlock body_blk;
+  uint64_t bk = 0;
+  uint64_t bp = 0;
   *out = slot_get(l, acc);
   a = slot_get(l, acc);
-  return lower(l, b, v->args[2], &n) && lower_into(l, &in, v->args[1], acc) && apply_into(l, &body, v->args[0], &a, 1, acc) &&
-         st_repeat(l, &in, n.w, &body) && splice(l, b, &in);
+  if (!lower(l, b, v->args[2], &n) || !lower_into(l, &in, v->args[1], acc) ||
+      !apply_into(l, &body, v->args[0], &a, 1, acc))
+    return 0;
+  body_blk = block_of(&body);
+  if (l->host && n.w->kind != IR_EXPR_CONST && heap_seq(&body_blk, &bk, &bp) && bp > 0u) {
+    uint32_t left = local_new(l);
+    const IrExpr *na = atom(l, &in, n.w);
+    Buf over = buf_under(&in);
+    Buf okb = buf_under(&in);
+    if (na == NULL || !st_overflow(l, &over) ||
+        !st_if(l, &in, ex_bin(l, IR_OP_LE, ex_const(l, FOLD_NAT_HOST_MAX + 1u), na), &over, &okb) ||
+        !set(l, &in, left, na) ||
+        !set(l, &body, left, ex_bin(l, IR_OP_SUB, ex_local(l, left), ex_const(l, 1u))) ||
+        !st_while(l, &in, ex_const(l, FOLD_NAT_HOST_MAX), left, &body))
+      return 0;
+    return splice(l, b, &in);
+  }
+  return st_repeat(l, &in, n.w, &body) && splice(l, b, &in);
+}
+
+/* S13: paramorphic family elim switch. When WANT_REC is 0, lowers non-recursive
+   arms (base case); when WANT_REC is 1, lowers recursive arms passing both the
+   original recursive tail field AND ACC (ih) immediately after it. */
+static int elim_switch(Low *l, Buf *b, const IrExpr *node, const Value *v, const uint32_t *rec, int want_rec,
+                       Slot acc) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  const CtorInfo *c;
+  Operand *args;
+  Buf arm;
+  uint32_t i;
+  uint32_t k;
+  uint32_t n;
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    if ((rec[i] != NO_REC) == (want_rec != 0)) {
+      c = &l->m->ctors[fam->first_ctor + i];
+      args = arena_alloc(l->m->arena, ((size_t)c->field_count + 2u) * sizeof *args);
+      if (args == NULL)
+        return oom(l);
+      n = 0u;
+      for (k = 0; k < c->field_count; k++) {
+        if (!field_at(l, &arm, node, k, &args[n++]))
+          return 0;
+        if (k == rec[i])
+          args[n++] = slot_get(l, acc);
+      }
+      if (!apply_into(l, &arm, v->args[1u + i], args, n, acc))
+        return 0;
+    }
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(l, b, ex_load(l, node, 0), arms, fam->ctor_count);
+}
+
+/* S13: spine walk + paramorphic upward fold for OP_ELIM. In host-form, registered
+   list families use bounded fuel (bound + 1) and IR_STMT_OVERFLOW on exceed. */
+static int elim_walk(Low *l, Buf *b, const Value *v, Operand x, const uint32_t *rec, Slot acc) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  uint64_t bound = l->host ? family_bound(l->m, v->field - 1u) : 0u;
+  uint64_t fuel = bound != 0u ? bound + 1u : SPINE_FUEL;
+  const IrExpr *node;
+  Walk w;
+  Buf stop = buf_under(b);
+  Buf go = buf_under(b);
+  Buf in = buf_under(b);
+  Buf body = buf_under(b);
+  uint32_t left;
+  if (!walk_fuel(l, b, x, rec, fam->ctor_count, fuel, &w))
+    return 0;
+  if (bound != 0u && (!st_overflow(l, &stop) || !st_if(l, b, ex_local(l, w.cont), &stop, &go)))
+    return 0;
+  if (!elim_switch(l, &in, ex_local(l, w.cur), v, rec, 0, acc) || !splice(l, b, &in) ||
+      !chain_node(l, &body, &w, &node) || !elim_switch(l, &body, node, v, rec, 1, acc))
+    return 0;
+  if (bound == 0u)
+    return chain_end(l, b, &w, &body);
+  left = local_new(l);
+  return set(l, b, left, ex_local(l, w.count)) &&
+         set(l, &body, w.rev, field_op(l, ex_local(l, w.rev), 1).w) &&
+         set(l, &body, left, ex_bin(l, IR_OP_SUB, ex_local(l, left), ex_const(l, 1u))) &&
+         st_while(l, b, ex_const(l, fuel), left, &body);
+}
+
+/* S13: lowers stuck OP_ELIM on non-mutual, non-indexed, non-path families with
+   <= 1 recursive field per ctor and non-Pi motive; probes whether IH is used so
+   non-recursive elims emit a direct SWITCH with zero spine walk. */
+static int family_elim(Low *l, Buf *b, const Value *v, Operand *out) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  uint32_t *rec = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *rec);
+  const CtorInfo *c;
+  const Value *var;
+  const Value *type;
+  Operand *args;
+  Operand x;
+  Slot res;
+  Buf arm;
+  uint32_t i;
+  uint32_t k;
+  uint32_t n;
+  uint32_t ih;
+  uint32_t slot;
+  uint32_t hit = 0u;
+  int ok;
+  if (arms == NULL || rec == NULL)
+    return oom(l);
+  if (fam->block_count > 1u || fam->index_count != 0u || v->argc != fam->ctor_count + 2u)
+    return refuse(l, "an elim, KMap, Fin or Glue operation");
+  for (i = 0; i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec[i] = NO_REC;
+    if (c->interval_count != 0u)
+      return refuse(l, "an elim, KMap, Fin or Glue operation");
+    for (k = 0; k < c->field_count; k++) {
+      if (c->fields[k].recursive && rec[i] != NO_REC)
+        return diag_fail(l->m->diag, "REFUSE_RUNTIME_TREE", l->m->def,
+                         "a recursive fold over a tree at run time (HOST-LIMIT)");
+      if (c->fields[k].recursive)
+        rec[i] = k;
+    }
+  }
+  var = fresh(l, operand(ex_const(l, 0)));
+  type = var == NULL ? NULL : apply_value(l->m, v->args[0], var);
+  if (!got(l, type))
+    return 0;
+  if (type->kind == VAL_PI)
+    return refuse(l, "an elim, KMap, Fin or Glue operation");
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  if (!lower(l, b, v->args[v->argc - 1u], &x))
+    return 0;
+  for (i = 0; i < fam->ctor_count && hit == 0u; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    arm = buf_under(b);
+    args = arena_alloc(l->m->arena, ((size_t)c->field_count + 2u) * sizeof *args);
+    if (args == NULL)
+      return oom(l);
+    if (rec[i] != NO_REC && l->watch_count == LOW_WATCH_MAX)
+      return refuse(l, "an elim, KMap, Fin or Glue operation");
+    n = 0u;
+    ih = NO_REC;
+    for (k = 0; k < c->field_count; k++) {
+      if (!field_at(l, &arm, x.w, k, &args[n++]))
+        return 0;
+      if (k == rec[i]) {
+        ih = n;
+        args[n++] = operand(ex_const(l, 0));
+      }
+    }
+    slot = l->watch_count;
+    if (ih != NO_REC) {
+      l->watch[slot] = l->level_count + ih;
+      l->watch_hit &= ~((uint32_t)1u << slot);
+      l->watch_count++;
+    }
+    ok = apply_into(l, &arm, v->args[1u + i], args, n, res);
+    if (ih != NO_REC) {
+      l->watch_count--;
+      hit = (l->watch_hit >> slot) & 1u;
+    }
+    if (!ok)
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  if (hit != 0u)
+    return elim_walk(l, b, v, x, rec, res);
+  return st_switch(l, b, ex_load(l, x.w, 0), arms, fam->ctor_count);
+}
+
+/* S13 adds runtime elim lowering for named families. */
+static int lower_elim(Low *l, Buf *b, const Value *v, Operand *out) {
+  if (v->field != 0u)
+    return family_elim(l, b, v, out);
+  return refuse(l, "an elim, KMap, Fin or Glue operation");
+}
+
+/* S13 (Q-S13-4 (a)): host-form tail-applied Pi-motive elim (pruneWalk).
+   Uncurries ((elim (fun t => A1 -> ... -> Ak -> R) base step xs) a1 ... ak)
+   into a bounded head-to-tail WHILE loop updating accumulator locals in place
+   with zero closures. Falls back to closure() if not in tail form. */
+static int family_elim_app(Low *l, Buf *b, const Value *v, Operand *out) {
+  const Value *app_args[16];
+  uint32_t app_argc = 0u;
+  const Value *hd = v;
+  const FamilyInfo *fam;
+  uint64_t bound;
+  uint32_t *rec;
+  const CtorInfo *c;
+  const Value *var;
+  const Value *type;
+  Operand x;
+  uint32_t acc_loc[16];
+  uint32_t cur;
+  uint32_t cont;
+  Slot res;
+  Buf body;
+  Buf stop;
+  Buf go;
+  IrBlock *arms;
+  uint32_t i;
+  uint32_t j;
+  uint32_t k;
+  if (!l->host)
+    return closure(l);
+  while (hd != NULL && hd->kind == VAL_APP && app_argc < 16u) {
+    app_args[app_argc++] = hd->arg;
+    hd = hd->dom;
+  }
+  if (hd == NULL || hd->kind != VAL_STUCK || hd->op != OP_ELIM || hd->field == 0u || app_argc == 0u)
+    return closure(l);
+  /* Reverse collected args into application order a0, a1, ..., a_{k-1}. */
+  for (i = 0u; i < app_argc / 2u; i++) {
+    const Value *tmp = app_args[i];
+    app_args[i] = app_args[app_argc - 1u - i];
+    app_args[app_argc - 1u - i] = tmp;
+  }
+  fam = &l->m->families[hd->field - 1u];
+  bound = family_bound(l->m, hd->field - 1u);
+  if (bound == 0u || fam->block_count > 1u || fam->index_count != 0u || hd->argc != fam->ctor_count + 2u)
+    return closure(l);
+  rec = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *rec);
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (rec == NULL || arms == NULL)
+    return oom(l);
+  for (i = 0; i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec[i] = NO_REC;
+    if (c->interval_count != 0u)
+      return closure(l);
+    for (k = 0; k < c->field_count; k++) {
+      if (c->fields[k].recursive && rec[i] != NO_REC)
+        return closure(l);
+      if (c->fields[k].recursive)
+        rec[i] = k;
+    }
+  }
+  var = fresh(l, operand(ex_const(l, 0)));
+  type = var == NULL ? NULL : apply_value(l->m, hd->args[0], var);
+  for (j = 0; j < app_argc && type != NULL; j++) {
+    if (type->kind != VAL_PI)
+      return closure(l);
+    type = closure_apply(l->m, type, fresh(l, operand(ex_const(l, 0))));
+  }
+  if (!got(l, type) || type->kind == VAL_PI)
+    return closure(l);
+  if (!lower(l, b, hd->args[hd->argc - 1u], &x))
+    return 0;
+  for (j = 0; j < app_argc; j++) {
+    Operand init;
+    acc_loc[j] = local_new(l);
+    if (!lower(l, b, app_args[j], &init) || !set(l, b, acc_loc[j], init.w))
+      return 0;
+  }
+  cur = local_new(l);
+  cont = local_new(l);
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  if (!set(l, b, cur, x.w) || !set(l, b, cont, ex_const(l, 1u)))
+    return 0;
+  body = buf_under(b);
+  for (i = 0; i < fam->ctor_count; i++) {
+    Buf arm = buf_under(&body);
+    c = &l->m->ctors[fam->first_ctor + i];
+    if (rec[i] == NO_REC) {
+      Operand *bargs = arena_alloc(l->m->arena, ((size_t)c->field_count + app_argc + 1u) * sizeof *bargs);
+      uint32_t n = 0u;
+      if (bargs == NULL)
+        return oom(l);
+      for (k = 0; k < c->field_count; k++)
+        if (!field_at(l, &arm, ex_local(l, cur), k, &bargs[n++]))
+          return 0;
+      for (j = 0; j < app_argc; j++)
+        bargs[n++] = operand(ex_local(l, acc_loc[j]));
+      if (!apply_into(l, &arm, hd->args[1u + i], bargs, n, res) || !set(l, &arm, cont, ex_const(l, 0u)))
+        return 0;
+    } else {
+      Operand rest_op;
+      const Value *step_val = hd->args[1u + i];
+      uint32_t ih_level;
+      const Value *ih_var;
+      const Value *next_args[16];
+      uint32_t next_argc = 0u;
+      const Value *shd;
+      uint32_t tmp_loc[16];
+      uint32_t old_forbid;
+      rest_op.w = NULL;
+      for (k = 0; k < c->field_count && step_val != NULL; k++) {
+        Operand fop;
+        const Value *fv;
+        if (!field_at(l, &arm, ex_local(l, cur), k, &fop))
+          return 0;
+        if (k == rec[i])
+          rest_op = fop;
+        fv = fresh(l, fop);
+        step_val = fv == NULL ? NULL : apply_value(l->m, step_val, fv);
+        if (k == rec[i] && step_val != NULL) {
+          ih_level = l->level_count;
+          ih_var = fresh(l, operand(ex_const(l, 0)));
+          step_val = ih_var == NULL ? NULL : apply_value(l->m, step_val, ih_var);
+        }
+      }
+      for (j = 0; j < app_argc && step_val != NULL; j++) {
+        const Value *av = fresh(l, operand(ex_local(l, acc_loc[j])));
+        step_val = av == NULL ? NULL : apply_value(l->m, step_val, av);
+      }
+      if (!got(l, step_val))
+        return 0;
+      shd = step_val;
+      while (shd != NULL && shd->kind == VAL_APP && next_argc < 16u) {
+        next_args[next_argc++] = shd->arg;
+        shd = shd->dom;
+      }
+      if (shd == NULL || shd->kind != VAL_VAR || shd->nat != ih_level || next_argc != app_argc)
+        return closure(l);
+      for (j = 0u; j < next_argc / 2u; j++) {
+        const Value *tmp = next_args[j];
+        next_args[j] = next_args[next_argc - 1u - j];
+        next_args[next_argc - 1u - j] = tmp;
+      }
+      old_forbid = l->forbid_level;
+      l->forbid_level = ih_level;
+      for (j = 0; j < app_argc; j++) {
+        Operand nv;
+        tmp_loc[j] = local_new(l);
+        if (!lower(l, &arm, next_args[j], &nv) || !set(l, &arm, tmp_loc[j], nv.w)) {
+          l->forbid_level = old_forbid;
+          return 0;
+        }
+      }
+      l->forbid_level = old_forbid;
+      for (j = 0; j < app_argc; j++)
+        if (!set(l, &arm, acc_loc[j], ex_local(l, tmp_loc[j])))
+          return 0;
+      if (!set(l, &arm, cur, rest_op.w))
+        return 0;
+    }
+    arms[i] = block_of(&arm);
+  }
+  stop = buf_under(b);
+  go = buf_under(b);
+  return st_switch(l, &body, ex_load(l, ex_local(l, cur), 0), arms, fam->ctor_count) &&
+         st_while(l, b, ex_const(l, bound + 1u), cont, &body) && st_overflow(l, &stop) &&
+         st_if(l, b, ex_local(l, cont), &stop, &go);
+}
+
+/* S13 (Q-S13-6 (a)): lowers a sealed domain helper application OP_DEF_APP into
+   a shared internal helper function + IR_STMT_CALL. */
+static int helper_is_first_order(Machine *m, uint32_t def_idx, uint32_t arity, int *out_is_flag) {
+  const Value *t = m->defs[def_idx].type;
+  uint32_t i;
+  for (i = 0; i < arity; i++) {
+    if (t == NULL || t->kind != VAL_PI)
+      return 0;
+    if (t->dom == NULL || t->dom->kind == VAL_UNIV || t->dom->kind == VAL_PI)
+      return 0;
+    t = closure_apply(m, t, val_var(m, i));
+  }
+  if (t == NULL)
+    return 0;
+  *out_is_flag = val_is(t, OP_NAT) || val_is(t, OP_FLAG);
+  return 1;
+}
+
+static int helper_call(Low *l, Buf *b, const Value *v, Operand *out) {
+  uint32_t def_idx = v->inst;
+  uint32_t argc = v->argc;
+  int is_flag = 0;
+  Operand *op_args;
+  uint32_t i;
+  uint32_t h;
+  if (!l->host || l->htab == NULL || !helper_is_first_order(l->m, def_idx, argc, &is_flag)) {
+    const Value *unfolded = seal_unfold(l->m, v);
+    return got(l, unfolded) && lower(l, b, unfolded, out);
+  }
+  op_args = arena_alloc(l->m->arena, ((size_t)argc + 1u) * sizeof *op_args);
+  if (op_args == NULL)
+    return oom(l);
+  for (i = 0; i < argc; i++) {
+    if (!lower(l, b, v->args[i], &op_args[i]))
+      return 0;
+  }
+  for (h = 0; h < l->htab->count; h++) {
+    if (l->htab->items[h].def_idx == def_idx)
+      return st_call(l, b, h, l->htab->items[h].fn.heap_words, l->htab->items[h].is_flag, op_args, argc, out);
+  }
+  if (l->htab->count >= HELPERS_MAX) {
+    const Value *unfolded = seal_unfold(l->m, v);
+    return got(l, unfolded) && lower(l, b, unfolded, out);
+  }
+  {
+    Low hl;
+    Buf hbody = buf_under(NULL);
+    IrScalar *hparams = arena_alloc(l->m->arena, ((size_t)argc + 1u) * sizeof *hparams);
+    const Value **hvars = arena_alloc(l->m->arena, ((size_t)argc + 1u) * sizeof *hvars);
+    const Value *app_val;
+    const Value *unfolded;
+    Operand hr;
+    uint64_t hwords = 0u;
+    IrFunc *hfn;
+    if (hparams == NULL || hvars == NULL)
+      return oom(l);
+    memset(&hl, 0, sizeof hl);
+    hl.m = l->m;
+    hl.local_count = argc;
+    hl.host = 1;
+    hl.htab = l->htab;
+    hl.forbid_level = UINT32_MAX;
+    for (i = 0; i < argc; i++) {
+      hparams[i] = IR_SCALAR_NAT;
+      hvars[i] = fresh(&hl, operand(ex_local(&hl, i)));
+      if (hvars[i] == NULL)
+        return 0;
+    }
+    app_val = val_op(l->m, VAL_STUCK, OP_DEF_APP, def_idx, 0, hvars, argc);
+    unfolded = app_val == NULL ? NULL : seal_unfold(l->m, app_val);
+    if (!got(&hl, unfolded) || !lower(&hl, &hbody, unfolded, &hr) ||
+        !emit(&hl, &hbody, stmt_expr(&hl, IR_STMT_RETURN, hr.w)))
+      return 0;
+    h = l->htab->count++;
+    l->htab->items[h].def_idx = def_idx;
+    l->htab->items[h].is_flag = is_flag;
+    hfn = &l->htab->items[h].fn;
+    memset(hfn, 0, sizeof *hfn);
+    hfn->name = l->m->defs[def_idx].name;
+    hfn->params = hparams;
+    hfn->param_count = argc;
+    hfn->result = IR_SCALAR_NAT;
+    hfn->local_count = hl.local_count;
+    hfn->body = block_of(&hbody);
+    if (!heap_block(&hfn->body, &hwords) || hwords > IR_HEAP_WORDS_MAX)
+      return diag_fail(l->m->diag, "REFUSE_LOWER", l->m->def, "heap use has no static bound");
+    hfn->heap_words = hwords;
+    return st_call(l, b, h, hwords, is_flag, op_args, argc, out);
+  }
 }
 
 /* An eliminator on a variable. */
@@ -1351,6 +2095,7 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FM_LEN:
     return refuse(l, "len (the op count of a FreeMon trace at run time)");
   case OP_ELIM:
+    return lower_elim(l, b, v, out);
   case OP_KMAP:
   case OP_KMAP_OF:
   case OP_KMAP_GET:
@@ -1374,11 +2119,14 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_NAT_EQ_LE:
   case OP_NAT_EQ_PATH:
     return refuse(l, "a law base rule");
+  case OP_DEF_APP:
+    return helper_call(l, b, v, out);
   }
   return internal(l, "an unknown operation");
 }
 
 static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
+  uint32_t k;
   switch (v->kind) {
   case VAL_NAT:
     return give(l, out, v->nat);
@@ -1392,11 +2140,18 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
   case VAL_PAPP:
     return internal(l, "a stuck cubical operation");
   case VAL_LAM:
-  case VAL_APP:
     return closure(l);
+  case VAL_APP:
+    return family_elim_app(l, b, v, out);
   case VAL_VAR:
+    if (v->nat == l->forbid_level)
+      return closure(l);
     if (v->nat >= l->level_count)
       return internal(l, "a variable without an operand");
+    for (k = 0; k < l->watch_count; k++) {
+      if (l->watch[k] == v->nat)
+        l->watch_hit |= (uint32_t)1u << k;
+    }
     *out = l->levels[v->nat];
     return 1;
   case VAL_OP:
@@ -1421,67 +2176,780 @@ static int lower(Low *l, Buf *b, const Value *v, Operand *out) {
   return ok && (!memo_kind(v) || memo_put(l, b, v, *out));
 }
 
-/* The heap bound (S3): the ALLOC words on the longest path of a block.
-   An IF or a SWITCH takes its largest branch. A REPEAT or a WHILE with a
-   constant count takes the count times its body. The bound stops at
-   IR_HEAP_WORDS_MAX + 1. 0 (no static bound) when an ALLOC is under a
-   REPEAT or a WHILE with a run-time count. */
-static uint64_t heap_add(uint64_t a, uint64_t b) {
-  return a + b > IR_HEAP_WORDS_MAX ? IR_HEAP_WORDS_MAX + 1u : a + b;
+/* --- S13 Host-Form Linear-Memory Wire Layout (Q-S13-2 (a), Q-S13-3 (a)) --- */
+
+static const Value *field_type_val(Machine *m, const FieldInfo *f) {
+  if (f->dependent || f->recursive || f->path)
+    return NULL;
+  return eval_core(m, NULL, f->type);
 }
 
-static uint64_t heap_times(uint64_t count, uint64_t words) {
-  return words != 0 && count > IR_HEAP_WORDS_MAX / words ? IR_HEAP_WORDS_MAX + 1u : count * words;
+static int host_inline_words(Machine *m, const Value *t, unsigned depth, uint32_t *out_w);
+
+static int host_elem_words(Machine *m, uint32_t fam_idx, unsigned depth, uint32_t *out_w) {
+  const FamilyInfo *fam = &m->families[fam_idx];
+  const CtorInfo *c1 = &m->ctors[fam->first_ctor + 1u];
+  uint32_t total = 0u;
+  uint32_t k;
+  for (k = 0; k + 1u < c1->field_count; k++) {
+    const Value *ft = field_type_val(m, &c1->fields[k]);
+    uint32_t fw = 0u;
+    if (ft == NULL || !host_inline_words(m, ft, depth + 1u, &fw))
+      return 0;
+    total += fw;
+  }
+  *out_w = total;
+  return 1;
 }
 
-static int heap_block(const IrBlock *b, uint64_t *out);
-
-static int heap_stmt(const IrStmt *s, uint64_t *out) {
-  uint64_t x = 0;
-  uint64_t y = 0;
-  size_t k;
-  int ok = 1;
-  *out = 0;
-  switch (s->kind) {
-    case IR_STMT_SET:
-    case IR_STMT_RETURN:
+/* Inline word width of type T inside a wire buffer (including nested lists). */
+static int host_inline_words(Machine *m, const Value *t, unsigned depth, uint32_t *out_w) {
+  if (t == NULL || depth > HOST_NEST_MAX)
+    return 0;
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG)) {
+    *out_w = 1u;
+    return 1;
+  }
+  if (val_is(t, OP_UNIT)) {
+    *out_w = 0u;
+    return 1;
+  }
+  if (val_is(t, OP_WIDE)) {
+    *out_w = 2u;
+    return 1;
+  }
+  if (val_is(t, OP_PROD) && t->argc == 2u) {
+    uint32_t a = 0u;
+    uint32_t b = 0u;
+    if (!host_inline_words(m, t->args[0], depth + 1u, &a) || !host_inline_words(m, t->args[1], depth + 1u, &b))
+      return 0;
+    *out_w = a + b;
+    return 1;
+  }
+  if (val_is(t, OP_OPTION) && t->argc == 1u) {
+    uint32_t a = 0u;
+    if (!host_inline_words(m, t->args[0], depth + 1u, &a))
+      return 0;
+    *out_w = 1u + a;
+    return 1;
+  }
+  if (val_is(t, OP_SUM) && t->argc == 2u) {
+    uint32_t a = 0u;
+    uint32_t b = 0u;
+    if (!host_inline_words(m, t->args[0], depth + 1u, &a) || !host_inline_words(m, t->args[1], depth + 1u, &b))
+      return 0;
+    *out_w = 1u + (a > b ? a : b);
+    return 1;
+  }
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &m->families[fam_idx];
+    uint32_t c;
+    uint32_t max_arm = 0u;
+    if (is_host_list_family(m, fam_idx)) {
+      uint64_t bound = family_bound(m, fam_idx);
+      uint32_t ew = 0u;
+      if (!host_elem_words(m, fam_idx, depth + 1u, &ew))
+        return 0;
+      *out_w = (uint32_t)(1u + bound * ew);
       return 1;
-    case IR_STMT_ALLOC:
-      *out = heap_add(0, s->field_count);
-      return 1;
-    case IR_STMT_IF:
-      ok = heap_block(&s->body, &x) && heap_block(&s->otherwise, &y);
-      *out = x > y ? x : y;
-      return ok;
-    case IR_STMT_SWITCH:
-      for (k = 0; k < s->arm_count && ok; k++) {
-        ok = heap_block(&s->arms[k], &y);
-        x = y > x ? y : x;
+    }
+    if (fam->param_count != 0u || fam->index_count != 0u || fam->block_count != 1u || fam->ctor_count == 0u)
+      return 0;
+    for (c = 0; c < fam->ctor_count; c++) {
+      const CtorInfo *ci = &m->ctors[fam->first_ctor + c];
+      uint32_t arm = 0u;
+      uint32_t k;
+      if (ci->interval_count != 0u)
+        return 0;
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(m, &ci->fields[k]);
+        uint32_t fw = 0u;
+        if (ft == NULL || !host_inline_words(m, ft, depth + 1u, &fw))
+          return 0;
+        arm += fw;
       }
-      *out = x;
-      return ok;
-    case IR_STMT_REPEAT:
-    case IR_STMT_WHILE:
-      ok = heap_block(&s->body, &x) && (x == 0 || s->expr->kind == IR_EXPR_CONST);
-      *out = s->expr->kind == IR_EXPR_CONST ? heap_times(s->expr->value, x) : 0;
-      return ok;
+      if (arm > max_arm)
+        max_arm = arm;
+    }
+    *out_w = (fam->ctor_count > 1u ? 1u : 0u) + max_arm;
+    return 1;
   }
   return 0;
 }
 
-static int heap_block(const IrBlock *b, uint64_t *out) {
-  uint64_t x = 0;
-  size_t i;
-  int ok = 1;
-  *out = 0;
-  for (i = 0; i < b->count && ok; i++) {
-    ok = heap_stmt(b->items[i], &x);
-    *out = heap_add(*out, x);
+/* 1 when T contains any LIST_BOUNDS family anywhere inside. */
+static int type_has_list(Machine *m, const Value *t, unsigned depth) {
+  if (t == NULL || depth > HOST_NEST_MAX)
+    return 0;
+  if (val_is(t, OP_PROD) && t->argc == 2u)
+    return type_has_list(m, t->args[0], depth + 1u) || type_has_list(m, t->args[1], depth + 1u);
+  if (val_is(t, OP_OPTION) && t->argc == 1u)
+    return type_has_list(m, t->args[0], depth + 1u);
+  if (val_is(t, OP_SUM) && t->argc == 2u)
+    return type_has_list(m, t->args[0], depth + 1u) || type_has_list(m, t->args[1], depth + 1u);
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &m->families[fam_idx];
+    uint32_t c;
+    if (is_host_list_family(m, fam_idx))
+      return 1;
+    for (c = 0; c < fam->ctor_count; c++) {
+      const CtorInfo *ci = &m->ctors[fam->first_ctor + c];
+      uint32_t k;
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(m, &ci->fields[k]);
+        if (ft != NULL && type_has_list(m, ft, depth + 1u))
+          return 1;
+      }
+    }
   }
-  return ok;
+  return 0;
 }
 
-/* The entry INDEX, applied to a variable for each parameter. */
+/* Plans flat out_words (bytes 0..255) and out_lists (after input lists) for
+   result type T. Supports 1-ctor records, Prod, direct lists, flat sums/scalars,
+   and multi-ctor sums with <= 1 matching list family per arm (e.g. PeerAction). */
+static int host_plan_out(Machine *m, const Value *t, uint32_t *flat_words, IrHostList *out_lists,
+                         size_t *out_list_count, uint64_t *cursor, unsigned depth) {
+  if (t == NULL || depth > HOST_NEST_MAX)
+    return 0;
+  if (!type_has_list(m, t, 0u)) {
+    uint32_t w = 0u;
+    if (!host_inline_words(m, t, 0u, &w) || *flat_words + w > IR_OUT_WORDS_MAX)
+      return 0;
+    *flat_words += w;
+    return 1;
+  }
+  if (val_is(t, OP_PROD) && t->argc == 2u) {
+    return host_plan_out(m, t->args[0], flat_words, out_lists, out_list_count, cursor, depth + 1u) &&
+           host_plan_out(m, t->args[1], flat_words, out_lists, out_list_count, cursor, depth + 1u);
+  }
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &m->families[fam_idx];
+    if (is_host_list_family(m, fam_idx)) {
+      uint64_t bound = family_bound(m, fam_idx);
+      uint32_t ew = 0u;
+      if (*out_list_count >= HOST_OUT_LISTS_MAX || !host_elem_words(m, fam_idx, 0u, &ew))
+        return 0;
+      out_lists[*out_list_count].family = fam->name;
+      out_lists[*out_list_count].offset = *cursor;
+      out_lists[*out_list_count].bound = bound;
+      out_lists[*out_list_count].elem_words = ew;
+      (*out_list_count)++;
+      *cursor += 8u * (1u + bound * (uint64_t)ew);
+      return 1;
+    }
+    if (fam->param_count != 0u || fam->index_count != 0u || fam->block_count != 1u || fam->ctor_count == 0u)
+      return 0;
+    if (fam->ctor_count == 1u) {
+      const CtorInfo *ci = &m->ctors[fam->first_ctor];
+      uint32_t k;
+      if (ci->interval_count != 0u)
+        return 0;
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(m, &ci->fields[k]);
+        if (ft == NULL || !host_plan_out(m, ft, flat_words, out_lists, out_list_count, cursor, depth + 1u))
+          return 0;
+      }
+      return 1;
+    }
+    /* Multi-ctor family with at most 1 list field per arm (all same list family). */
+    {
+      uint32_t list_fam = UINT32_MAX;
+      uint32_t max_flat = 0u;
+      uint32_t c;
+      for (c = 0; c < fam->ctor_count; c++) {
+        const CtorInfo *ci = &m->ctors[fam->first_ctor + c];
+        uint32_t arm_flat = 0u;
+        uint32_t arm_lists = 0u;
+        uint32_t k;
+        if (ci->interval_count != 0u)
+          return 0;
+        for (k = 0; k < ci->field_count; k++) {
+          const Value *ft = field_type_val(m, &ci->fields[k]);
+          if (ft == NULL)
+            return 0;
+          if (val_is(ft, OP_FAMILY) && is_host_list_family(m, ft->inst)) {
+            arm_lists++;
+            if (arm_lists > 1u || (list_fam != UINT32_MAX && list_fam != ft->inst))
+              return 0;
+            list_fam = ft->inst;
+          } else if (!type_has_list(m, ft, 0u)) {
+            uint32_t fw = 0u;
+            if (!host_inline_words(m, ft, 0u, &fw))
+              return 0;
+            arm_flat += fw;
+          } else {
+            return 0;
+          }
+        }
+        if (arm_flat > max_flat)
+          max_flat = arm_flat;
+      }
+      if (list_fam == UINT32_MAX || *flat_words + 1u + max_flat > IR_OUT_WORDS_MAX ||
+          *out_list_count >= HOST_OUT_LISTS_MAX)
+        return 0;
+      *flat_words += 1u + max_flat;
+      {
+        uint64_t bound = family_bound(m, list_fam);
+        uint32_t ew = 0u;
+        if (!host_elem_words(m, list_fam, 0u, &ew))
+          return 0;
+        out_lists[*out_list_count].family = m->families[list_fam].name;
+        out_lists[*out_list_count].offset = *cursor;
+        out_lists[*out_list_count].bound = bound;
+        out_lists[*out_list_count].elem_words = ew;
+        (*out_list_count)++;
+        *cursor += 8u * (1u + bound * (uint64_t)ew);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static int host_store_word(Low *l, Buf *b, const IrExpr *base_addr, uint32_t word_off, const IrExpr *val) {
+  return base_addr == NULL ? st_store(l, b, word_off, val) : st_put(l, b, base_addr, word_off, val);
+}
+
+static int host_write_mem(Low *l, Buf *b, const Value *t, Operand val_op, const IrExpr *base_addr, uint32_t word_off,
+                          unsigned depth);
+
+/* Writes a bounded list value VAL_OP of family FAM_IDX into linear memory at
+   byte address LIST_ADDR (count at word 0, elements at words 1..). */
+static int host_write_list_at(Low *l, Buf *b, uint32_t fam_idx, Operand val_op, const IrExpr *list_addr,
+                              unsigned depth) {
+  const FamilyInfo *fam = &l->m->families[fam_idx];
+  const CtorInfo *c1 = &l->m->ctors[fam->first_ctor + 1u];
+  uint64_t bound = family_bound(l->m, fam_idx);
+  uint32_t ew = 0u;
+  const IrExpr *la = atom(l, b, list_addr);
+  uint32_t cur = local_new(l);
+  uint32_t ptr = local_new(l);
+  uint32_t cnt = local_new(l);
+  uint32_t cont = local_new(l);
+  Buf body = buf_under(b);
+  Buf a0 = buf_under(&body);
+  Buf a1 = buf_under(&body);
+  IrBlock *arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+  Buf stop = buf_under(b);
+  Buf go = buf_under(b);
+  uint32_t off = 0u;
+  uint32_t k;
+  if (la == NULL || arms == NULL || !host_elem_words(l->m, fam_idx, depth, &ew))
+    return arms == NULL ? oom(l) : 0;
+  if (!set(l, b, cur, val_op.w) || !set(l, b, ptr, ex_bin(l, IR_OP_ADD, la, ex_const(l, 8u))) ||
+      !set(l, b, cnt, ex_const(l, 0u)) || !set(l, b, cont, ex_const(l, 1u)))
+    return 0;
+  if (!set(l, &a0, cont, ex_const(l, 0u)))
+    return 0;
+  for (k = 0; k + 1u < c1->field_count; k++) {
+    const Value *ft = field_type_val(l->m, &c1->fields[k]);
+    Operand fop;
+    uint32_t fw = 0u;
+    if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) ||
+        !field_at(l, &a1, ex_local(l, cur), k, &fop) ||
+        !host_write_mem(l, &a1, ft, fop, ex_local(l, ptr), off, depth + 1u))
+      return 0;
+    off += fw;
+  }
+  if (!set(l, &a1, cur, field_op(l, ex_local(l, cur), c1->field_count - 1u).w) ||
+      !set(l, &a1, ptr, ex_bin(l, IR_OP_ADD, ex_local(l, ptr), ex_const(l, 8u * (uint64_t)ew))) ||
+      !set(l, &a1, cnt, ex_bin(l, IR_OP_ADD, ex_local(l, cnt), ex_const(l, 1u))))
+    return 0;
+  arms[0] = block_of(&a0);
+  arms[1] = block_of(&a1);
+  return st_switch(l, &body, ex_load(l, ex_local(l, cur), 0), arms, 2u) &&
+         st_while(l, b, ex_const(l, bound), cont, &body) && st_overflow(l, &stop) &&
+         st_if(l, b, ex_load(l, ex_local(l, cur), 0), &stop, &go) && st_put(l, b, la, 0u, ex_local(l, cnt));
+}
+
+/* Serializes inline value VAL_OP of type T to BASE_ADDR (or flat header when
+   BASE_ADDR == NULL) starting at WORD_OFF. */
+static int host_write_mem(Low *l, Buf *b, const Value *t, Operand val_op, const IrExpr *base_addr, uint32_t word_off,
+                          unsigned depth) {
+  const IrExpr *ba = base_addr == NULL ? NULL : atom(l, b, base_addr);
+  const IrExpr *va = atom(l, b, val_op.w);
+  uint32_t total = 0u;
+  if (va == NULL || (base_addr != NULL && ba == NULL) || depth > HOST_NEST_MAX)
+    return 0;
+  if (val_is(t, OP_NAT) || val_is(t, OP_FLAG))
+    return host_store_word(l, b, ba, word_off, va);
+  if (val_is(t, OP_UNIT))
+    return 1;
+  if (val_is(t, OP_WIDE)) {
+    return host_store_word(l, b, ba, word_off, field_op(l, va, 0).w) &&
+           host_store_word(l, b, ba, word_off + 1u, field_op(l, va, 1).w);
+  }
+  if (val_is(t, OP_PROD) && t->argc == 2u) {
+    uint32_t aw = 0u;
+    Operand f0;
+    Operand f1;
+    if (!host_inline_words(l->m, t->args[0], depth + 1u, &aw))
+      return 0;
+    return field_at(l, b, va, 0, &f0) && host_write_mem(l, b, t->args[0], f0, ba, word_off, depth + 1u) &&
+           field_at(l, b, va, 1, &f1) && host_write_mem(l, b, t->args[1], f1, ba, word_off + aw, depth + 1u);
+  }
+  if (val_is(t, OP_OPTION) && t->argc == 1u) {
+    uint32_t pw = 0u;
+    const IrExpr *tag = atom(l, b, ex_load(l, va, 0));
+    Buf a0 = buf_under(b);
+    Buf a1 = buf_under(b);
+    Operand p;
+    uint32_t z;
+    if (tag == NULL || !host_inline_words(l->m, t->args[0], depth + 1u, &pw) ||
+        !host_store_word(l, b, ba, word_off, tag))
+      return 0;
+    for (z = 0; z < pw; z++)
+      if (!host_store_word(l, &a0, ba, word_off + 1u + z, ex_const(l, 0u)))
+        return 0;
+    if (!field_at(l, &a1, va, 0, &p) || !host_write_mem(l, &a1, t->args[0], p, ba, word_off + 1u, depth + 1u))
+      return 0;
+    return two_arms(l, b, operand(va), &a0, &a1);
+  }
+  if (val_is(t, OP_SUM) && t->argc == 2u) {
+    uint32_t aw = 0u;
+    uint32_t bw = 0u;
+    uint32_t mw;
+    const IrExpr *tag = atom(l, b, ex_load(l, va, 0));
+    Buf a0 = buf_under(b);
+    Buf a1 = buf_under(b);
+    Operand p;
+    uint32_t z;
+    if (tag == NULL || !host_inline_words(l->m, t->args[0], depth + 1u, &aw) ||
+        !host_inline_words(l->m, t->args[1], depth + 1u, &bw) || !host_store_word(l, b, ba, word_off, tag))
+      return 0;
+    mw = aw > bw ? aw : bw;
+    if (!field_at(l, &a0, va, 0, &p) || !host_write_mem(l, &a0, t->args[0], p, ba, word_off + 1u, depth + 1u))
+      return 0;
+    for (z = aw; z < mw; z++)
+      if (!host_store_word(l, &a0, ba, word_off + 1u + z, ex_const(l, 0u)))
+        return 0;
+    if (!field_at(l, &a1, va, 0, &p) || !host_write_mem(l, &a1, t->args[1], p, ba, word_off + 1u, depth + 1u))
+      return 0;
+    for (z = bw; z < mw; z++)
+      if (!host_store_word(l, &a1, ba, word_off + 1u + z, ex_const(l, 0u)))
+        return 0;
+    return two_arms(l, b, operand(va), &a0, &a1);
+  }
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &l->m->families[fam_idx];
+    if (is_host_list_family(l->m, fam_idx)) {
+      const IrExpr *addr = ba == NULL ? ex_const(l, 8u * (uint64_t)word_off)
+                                      : ex_bin(l, IR_OP_ADD, ba, ex_const(l, 8u * (uint64_t)word_off));
+      return host_write_list_at(l, b, fam_idx, operand(va), addr, depth + 1u);
+    }
+    if (!host_inline_words(l->m, t, depth, &total))
+      return 0;
+    if (fam->ctor_count == 1u) {
+      const CtorInfo *ci = &l->m->ctors[fam->first_ctor];
+      uint32_t off = word_off;
+      uint32_t k;
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(l->m, &ci->fields[k]);
+        Operand fop;
+        uint32_t fw = 0u;
+        if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) || !field_at(l, b, va, k, &fop) ||
+            !host_write_mem(l, b, ft, fop, ba, off, depth + 1u))
+          return 0;
+        off += fw;
+      }
+      return 1;
+    }
+    {
+      const IrExpr *tag = atom(l, b, ex_load(l, va, 0));
+      IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+      uint32_t c;
+      if (tag == NULL || arms == NULL || !host_store_word(l, b, ba, word_off, tag))
+        return arms == NULL ? oom(l) : 0;
+      for (c = 0; c < fam->ctor_count; c++) {
+        const CtorInfo *ci = &l->m->ctors[fam->first_ctor + c];
+        Buf arm = buf_under(b);
+        uint32_t off = word_off + 1u;
+        uint32_t k;
+        for (k = 0; k < ci->field_count; k++) {
+          const Value *ft = field_type_val(l->m, &ci->fields[k]);
+          Operand fop;
+          uint32_t fw = 0u;
+          if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) || !field_at(l, &arm, va, k, &fop) ||
+              !host_write_mem(l, &arm, ft, fop, ba, off, depth + 1u))
+            return 0;
+          off += fw;
+        }
+        while (off < word_off + total) {
+          if (!host_store_word(l, &arm, ba, off++, ex_const(l, 0u)))
+            return 0;
+        }
+        arms[c] = block_of(&arm);
+      }
+      return st_switch(l, b, tag, arms, fam->ctor_count);
+    }
+  }
+  return 0;
+}
+
+/* Top-level host-form result writer: flat parts go to out_words header (0..255),
+   bounded lists go to out_lists[j].offset. */
+static int host_write_top(Low *l, Buf *b, const Value *t, Operand val_op, uint32_t *flat_cur,
+                          const IrHostList *out_lists, size_t *list_cur, unsigned depth) {
+  const IrExpr *va = atom(l, b, val_op.w);
+  if (va == NULL || depth > HOST_NEST_MAX)
+    return 0;
+  if (!type_has_list(l->m, t, 0u)) {
+    uint32_t w = 0u;
+    if (!host_inline_words(l->m, t, 0u, &w) || !host_write_mem(l, b, t, operand(va), NULL, *flat_cur, 0u))
+      return 0;
+    *flat_cur += w;
+    return 1;
+  }
+  if (val_is(t, OP_PROD) && t->argc == 2u) {
+    Operand f0;
+    Operand f1;
+    return field_at(l, b, va, 0, &f0) &&
+           host_write_top(l, b, t->args[0], f0, flat_cur, out_lists, list_cur, depth + 1u) &&
+           field_at(l, b, va, 1, &f1) &&
+           host_write_top(l, b, t->args[1], f1, flat_cur, out_lists, list_cur, depth + 1u);
+  }
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &l->m->families[fam_idx];
+    if (is_host_list_family(l->m, fam_idx)) {
+      uint64_t off = out_lists[(*list_cur)++].offset;
+      return host_write_list_at(l, b, fam_idx, operand(va), ex_const(l, off), 0u);
+    }
+    if (fam->ctor_count == 1u) {
+      const CtorInfo *ci = &l->m->ctors[fam->first_ctor];
+      uint32_t k;
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(l->m, &ci->fields[k]);
+        Operand fop;
+        if (ft == NULL || !field_at(l, b, va, k, &fop) ||
+            !host_write_top(l, b, ft, fop, flat_cur, out_lists, list_cur, depth + 1u))
+          return 0;
+      }
+      return 1;
+    }
+    /* Multi-ctor sum with <= 1 list field per arm (e.g. PeerAction). */
+    {
+      uint32_t max_flat = 0u;
+      uint32_t c;
+      uint64_t list_off = out_lists[(*list_cur)++].offset;
+      const IrExpr *tag = atom(l, b, ex_load(l, va, 0));
+      IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+      if (tag == NULL || arms == NULL || !st_store(l, b, *flat_cur, tag))
+        return arms == NULL ? oom(l) : 0;
+      for (c = 0; c < fam->ctor_count; c++) {
+        const CtorInfo *ci = &l->m->ctors[fam->first_ctor + c];
+        uint32_t af = 0u;
+        uint32_t k;
+        for (k = 0; k < ci->field_count; k++) {
+          const Value *ft = field_type_val(l->m, &ci->fields[k]);
+          if (ft != NULL && !(val_is(ft, OP_FAMILY) && is_host_list_family(l->m, ft->inst))) {
+            uint32_t fw = 0u;
+            if (!host_inline_words(l->m, ft, 0u, &fw))
+              return 0;
+            af += fw;
+          }
+        }
+        if (af > max_flat)
+          max_flat = af;
+      }
+      for (c = 0; c < fam->ctor_count; c++) {
+        const CtorInfo *ci = &l->m->ctors[fam->first_ctor + c];
+        Buf arm = buf_under(b);
+        uint32_t foff = *flat_cur + 1u;
+        int wrote_list = 0;
+        uint32_t k;
+        for (k = 0; k < ci->field_count; k++) {
+          const Value *ft = field_type_val(l->m, &ci->fields[k]);
+          Operand fop;
+          if (ft == NULL || !field_at(l, &arm, va, k, &fop))
+            return 0;
+          if (val_is(ft, OP_FAMILY) && is_host_list_family(l->m, ft->inst)) {
+            if (!host_write_list_at(l, &arm, ft->inst, fop, ex_const(l, list_off), 0u))
+              return 0;
+            wrote_list = 1;
+          } else {
+            uint32_t fw = 0u;
+            if (!host_inline_words(l->m, ft, 0u, &fw) ||
+                !host_write_mem(l, &arm, ft, fop, NULL, foff, 0u))
+              return 0;
+            foff += fw;
+          }
+        }
+        while (foff < *flat_cur + 1u + max_flat) {
+          if (!st_store(l, &arm, foff++, ex_const(l, 0u)))
+            return 0;
+        }
+        if (!wrote_list && !st_put(l, &arm, ex_const(l, list_off), 0u, ex_const(l, 0u)))
+          return 0;
+        arms[c] = block_of(&arm);
+      }
+      *flat_cur += 1u + max_flat;
+      return st_switch(l, b, tag, arms, fam->ctor_count);
+    }
+  }
+  return 0;
+}
+
+/* Deserializes inline value of type T from linear memory at BASE_ADDR + 8*WORD_OFF.
+   Bounded lists are built back-to-front so element order is preserved in one pass. */
+static int host_read_val(Low *l, Buf *b, const Value *t, const IrExpr *base_addr, uint32_t word_off, unsigned depth,
+                         Operand *out) {
+  const IrExpr *ba = atom(l, b, base_addr);
+  if (ba == NULL || depth > HOST_NEST_MAX)
+    return 0;
+  if (val_is(t, OP_NAT)) {
+    const IrExpr *v = atom(l, b, ex_load(l, ba, word_off));
+    *out = operand(v);
+    return v != NULL;
+  }
+  if (val_is(t, OP_FLAG)) {
+    const IrExpr *v = atom(l, b, ex_bin(l, IR_OP_LE, ex_const(l, 1u), ex_load(l, ba, word_off)));
+    *out = operand(v);
+    return v != NULL;
+  }
+  if (val_is(t, OP_UNIT))
+    return give(l, out, 0u);
+  if (val_is(t, OP_WIDE)) {
+    Operand ops[2];
+    ops[0] = operand(atom(l, b, ex_load(l, ba, word_off)));
+    ops[1] = operand(atom(l, b, ex_load(l, ba, word_off + 1u)));
+    return ops[0].w != NULL && ops[1].w != NULL && block_ops(l, b, 0u, ops, 2u, out);
+  }
+  if (val_is(t, OP_PROD) && t->argc == 2u) {
+    uint32_t aw = 0u;
+    Operand ops[2];
+    if (!host_inline_words(l->m, t->args[0], depth + 1u, &aw))
+      return 0;
+    return host_read_val(l, b, t->args[0], ba, word_off, depth + 1u, &ops[0]) &&
+           host_read_val(l, b, t->args[1], ba, word_off + aw, depth + 1u, &ops[1]) &&
+           block_ops(l, b, 0u, ops, 2u, out);
+  }
+  if (val_is(t, OP_OPTION) && t->argc == 1u) {
+    const IrExpr *tag = atom(l, b, ex_load(l, ba, word_off));
+    Buf over = buf_under(b);
+    Buf okb = buf_under(b);
+    Buf a0 = buf_under(b);
+    Buf a1 = buf_under(b);
+    IrBlock *arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    Slot res = slot_new(l);
+    Operand v0;
+    Operand p;
+    Operand v1;
+    if (tag == NULL || arms == NULL)
+      return arms == NULL ? oom(l) : 0;
+    *out = slot_get(l, res);
+    if (!st_overflow(l, &over) || !st_if(l, b, ex_bin(l, IR_OP_LE, ex_const(l, 2u), tag), &over, &okb) ||
+        !block_ops(l, &a0, 0u, NULL, 0u, &v0) || !store(l, &a0, res, v0) ||
+        !host_read_val(l, &a1, t->args[0], ba, word_off + 1u, depth + 1u, &p) ||
+        !block_ops(l, &a1, 1u, &p, 1u, &v1) || !store(l, &a1, res, v1))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    return st_switch(l, b, tag, arms, 2u);
+  }
+  if (val_is(t, OP_SUM) && t->argc == 2u) {
+    const IrExpr *tag = atom(l, b, ex_load(l, ba, word_off));
+    Buf over = buf_under(b);
+    Buf okb = buf_under(b);
+    Buf a0 = buf_under(b);
+    Buf a1 = buf_under(b);
+    IrBlock *arms = arena_alloc(l->m->arena, 2u * sizeof *arms);
+    Slot res = slot_new(l);
+    Operand p0;
+    Operand v0;
+    Operand p1;
+    Operand v1;
+    if (tag == NULL || arms == NULL)
+      return arms == NULL ? oom(l) : 0;
+    *out = slot_get(l, res);
+    if (!st_overflow(l, &over) || !st_if(l, b, ex_bin(l, IR_OP_LE, ex_const(l, 2u), tag), &over, &okb) ||
+        !host_read_val(l, &a0, t->args[0], ba, word_off + 1u, depth + 1u, &p0) ||
+        !block_ops(l, &a0, 0u, &p0, 1u, &v0) || !store(l, &a0, res, v0) ||
+        !host_read_val(l, &a1, t->args[1], ba, word_off + 1u, depth + 1u, &p1) ||
+        !block_ops(l, &a1, 1u, &p1, 1u, &v1) || !store(l, &a1, res, v1))
+      return 0;
+    arms[0] = block_of(&a0);
+    arms[1] = block_of(&a1);
+    return st_switch(l, b, tag, arms, 2u);
+  }
+  if (val_is(t, OP_FAMILY)) {
+    uint32_t fam_idx = t->inst;
+    const FamilyInfo *fam = &l->m->families[fam_idx];
+    if (is_host_list_family(l->m, fam_idx)) {
+      const CtorInfo *c1 = &l->m->ctors[fam->first_ctor + 1u];
+      uint64_t bound = family_bound(l->m, fam_idx);
+      uint32_t ew = 0u;
+      const IrExpr *cnt = atom(l, b, ex_load(l, ba, word_off));
+      Buf over = buf_under(b);
+      Buf okb = buf_under(b);
+      Slot acc = slot_new(l);
+      Operand nil_op;
+      uint32_t idx = local_new(l);
+      Buf body = buf_under(b);
+      const IrExpr *data_base;
+      const IrExpr *elem_addr;
+      Operand *fops = arena_alloc(l->m->arena, ((size_t)c1->field_count + 1u) * sizeof *fops);
+      Operand cons_op;
+      uint32_t foff = 0u;
+      uint32_t k;
+      if (cnt == NULL || fops == NULL || !host_elem_words(l->m, fam_idx, depth, &ew))
+        return fops == NULL ? oom(l) : 0;
+      *out = slot_get(l, acc);
+      if (!st_overflow(l, &over) ||
+          !st_if(l, b, ex_bin(l, IR_OP_LE, ex_const(l, bound + 1u), cnt), &over, &okb) ||
+          !block_ops(l, b, 0u, NULL, 0u, &nil_op) || !store(l, b, acc, nil_op) || !set(l, b, idx, cnt))
+        return 0;
+      data_base = atom(l, b, ex_bin(l, IR_OP_ADD, ba, ex_const(l, 8u * ((uint64_t)word_off + 1u))));
+      if (data_base == NULL ||
+          !set(l, &body, idx, ex_bin(l, IR_OP_SUB, ex_local(l, idx), ex_const(l, 1u))))
+        return 0;
+      elem_addr = atom(
+          l, &body,
+          ex_bin(l, IR_OP_ADD, data_base, ex_bin(l, IR_OP_MUL, ex_local(l, idx), ex_const(l, 8u * (uint64_t)ew))));
+      if (elem_addr == NULL)
+        return 0;
+      for (k = 0; k + 1u < c1->field_count; k++) {
+        const Value *ft = field_type_val(l->m, &c1->fields[k]);
+        uint32_t fw = 0u;
+        if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) ||
+            !host_read_val(l, &body, ft, elem_addr, foff, depth + 1u, &fops[k]))
+          return 0;
+        foff += fw;
+      }
+      fops[c1->field_count - 1u] = slot_get(l, acc);
+      return block_ops(l, &body, 1u, fops, c1->field_count, &cons_op) && store(l, &body, acc, cons_op) &&
+             st_while(l, b, ex_const(l, bound), idx, &body);
+    }
+    if (fam->ctor_count == 1u) {
+      const CtorInfo *ci = &l->m->ctors[fam->first_ctor];
+      Operand *fops = arena_alloc(l->m->arena, ((size_t)ci->field_count + 1u) * sizeof *fops);
+      uint32_t off = word_off;
+      uint32_t k;
+      if (fops == NULL)
+        return oom(l);
+      for (k = 0; k < ci->field_count; k++) {
+        const Value *ft = field_type_val(l->m, &ci->fields[k]);
+        uint32_t fw = 0u;
+        if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) ||
+            !host_read_val(l, b, ft, ba, off, depth + 1u, &fops[k]))
+          return 0;
+        off += fw;
+      }
+      return block_ops(l, b, 0u, fops, ci->field_count, out);
+    }
+    {
+      const IrExpr *tag = atom(l, b, ex_load(l, ba, word_off));
+      Buf over = buf_under(b);
+      Buf okb = buf_under(b);
+      IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+      Slot res = slot_new(l);
+      uint32_t c;
+      if (tag == NULL || arms == NULL)
+        return arms == NULL ? oom(l) : 0;
+      *out = slot_get(l, res);
+      if (!st_overflow(l, &over) ||
+          !st_if(l, b, ex_bin(l, IR_OP_LE, ex_const(l, fam->ctor_count), tag), &over, &okb))
+        return 0;
+      for (c = 0; c < fam->ctor_count; c++) {
+        const CtorInfo *ci = &l->m->ctors[fam->first_ctor + c];
+        Buf arm = buf_under(b);
+        Operand *fops = arena_alloc(l->m->arena, ((size_t)ci->field_count + 1u) * sizeof *fops);
+        Operand blk;
+        uint32_t off = word_off + 1u;
+        uint32_t k;
+        if (fops == NULL)
+          return oom(l);
+        for (k = 0; k < ci->field_count; k++) {
+          const Value *ft = field_type_val(l->m, &ci->fields[k]);
+          uint32_t fw = 0u;
+          if (ft == NULL || !host_inline_words(l->m, ft, depth + 1u, &fw) ||
+              !host_read_val(l, &arm, ft, ba, off, depth + 1u, &fops[k]))
+            return 0;
+          off += fw;
+        }
+        if (!block_ops(l, &arm, c, fops, ci->field_count, &blk) || !store(l, &arm, res, blk))
+          return 0;
+        arms[c] = block_of(&arm);
+      }
+      return st_switch(l, b, tag, arms, fam->ctor_count);
+    }
+  }
+  return 0;
+}
+
+typedef struct {
+  uint32_t total_params;
+  uint32_t scalar_count;
+  uint32_t list_count;
+  int param_kind[ENTRY_PARAMS_MAX];     /* 0 = Nat, 1 = Flag, 2 = List */
+  uint32_t param_fam[ENTRY_PARAMS_MAX]; /* for List params: family index */
+  const Value *ret_type;
+  uint32_t out_words;
+  IrHostList in_lists[ENTRY_PARAMS_MAX];
+  IrHostList out_lists[HOST_OUT_LISTS_MAX];
+  size_t out_list_count;
+  uint64_t heap_base;
+} HostEntry;
+
+/* 1 when TYPE is a host-form entry: 0..64 Nat/Flag/LIST_BOUNDS params, and
+   either a HOST_RESULTS domain family result OR (>= 1 list param and a
+   Nat/Flag result). Old-form scalar entries return 0 here. */
+static int host_entry_of(Machine *m, const Value *type, HostEntry *he) {
+  const Value *t = type;
+  uint64_t cursor = IR_HOST_IN_BASE;
+  memset(he, 0, sizeof *he);
+  while (t != NULL && t->kind == VAL_PI && he->total_params < ENTRY_PARAMS_MAX) {
+    if (val_is(t->dom, OP_NAT)) {
+      he->param_kind[he->total_params] = 0;
+      he->scalar_count++;
+    } else if (val_is(t->dom, OP_FLAG)) {
+      he->param_kind[he->total_params] = 1;
+      he->scalar_count++;
+    } else if (val_is(t->dom, OP_FAMILY) && is_host_list_family(m, t->dom->inst)) {
+      uint32_t fi = t->dom->inst;
+      uint64_t bound = family_bound(m, fi);
+      uint32_t ew = 0u;
+      if (!host_elem_words(m, fi, 0u, &ew))
+        return 0;
+      he->param_kind[he->total_params] = 2;
+      he->param_fam[he->total_params] = fi;
+      he->in_lists[he->list_count].family = m->families[fi].name;
+      he->in_lists[he->list_count].offset = cursor;
+      he->in_lists[he->list_count].bound = bound;
+      he->in_lists[he->list_count].elem_words = ew;
+      he->list_count++;
+      cursor += 8u * (1u + bound * (uint64_t)ew);
+    } else {
+      return 0;
+    }
+    t = closure_apply(m, t, val_var(m, he->total_params));
+    he->total_params++;
+  }
+  if (t == NULL || t->kind == VAL_PI)
+    return 0;
+  if (val_is(t, OP_FAMILY) && is_host_result_name(m->families[t->inst].name)) {
+    /* Eligible host-form domain result. */
+  } else if (val_is(t, OP_PROD) && t->argc == 2u && val_is(t->args[0], OP_FAMILY) &&
+             is_host_result_name(m->families[t->args[0]->inst].name)) {
+    /* Compound host-form step result (carrier x verdict/flag). */
+  } else if (he->list_count > 0u && (val_is(t, OP_NAT) || val_is(t, OP_FLAG))) {
+    /* Host-list query returning a scalar Nat/Flag in out[0]. */
+  } else {
+    return 0;
+  }
+  he->ret_type = t;
+  if (!host_plan_out(m, t, &he->out_words, he->out_lists, &he->out_list_count, &cursor, 0u))
+    return 0;
+  he->heap_base = cursor;
+  return 1;
+}
+
+/* The old-form scalar entry INDEX, applied to a variable for each parameter. */
 static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   Low l;
   Buf body = buf_under(NULL);
@@ -1491,8 +2959,10 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   Operand r;
   uint32_t k;
   memset(&l, 0, sizeof l);
+  memset(fn, 0, sizeof *fn);
   l.m = m;
   l.local_count = e->param_count;
+  l.forbid_level = UINT32_MAX;
   m->def = m->defs[index].name;
   m->fuel = EVAL_FUEL_STEPS;
   if (params == NULL)
@@ -1517,23 +2987,136 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   return 1;
 }
 
+/* S13 host-form entry INDEX: scalar params map to Wasm locals 0..scalar_count-1,
+   list params deserialize from linear memory into prologue locals, result writes
+   to out[0..out_words-1] and out_lists[], returns status 0 (or 1 on overflow). */
+static int lower_host_entry(Machine *m, uint32_t index, const HostEntry *he, HelperTab *htab, IrFunc *fn) {
+  Low l;
+  Buf body = buf_under(NULL);
+  IrScalar *params = arena_alloc(m->arena, ((size_t)he->scalar_count + 1u) * sizeof *params);
+  IrHostList *in_lists = he->list_count > 0u ? arena_alloc(m->arena, he->list_count * sizeof *in_lists) : NULL;
+  IrHostList *out_lists = he->out_list_count > 0u ? arena_alloc(m->arena, he->out_list_count * sizeof *out_lists) : NULL;
+  const Value *v;
+  const Value *x;
+  Operand r;
+  uint32_t k;
+  uint32_t sc = 0u;
+  uint32_t lc = 0u;
+  uint32_t flat_cur = 0u;
+  size_t list_cur = 0u;
+  memset(&l, 0, sizeof l);
+  memset(fn, 0, sizeof *fn);
+  l.m = m;
+  l.local_count = he->scalar_count;
+  l.host = 1;
+  l.htab = htab;
+  l.forbid_level = UINT32_MAX;
+  m->def = m->defs[index].name;
+  m->fuel = EVAL_FUEL_STEPS;
+  if (params == NULL || (he->list_count > 0u && in_lists == NULL) || (he->out_list_count > 0u && out_lists == NULL))
+    return oom(&l);
+  for (k = 0; k < he->list_count; k++)
+    in_lists[k] = he->in_lists[k];
+  for (k = 0; k < he->out_list_count; k++)
+    out_lists[k] = he->out_lists[k];
+  v = def_value(m, index);
+  for (k = 0; k < he->total_params && v != NULL; k++) {
+    if (he->param_kind[k] == 2) {
+      const Value *lt = val_make(m, OP_FAMILY, he->param_fam[k], 0, NULL, NULL, NULL);
+      Operand lop;
+      if (lt == NULL || !host_read_val(&l, &body, lt, ex_const(&l, in_lists[lc].offset), 0u, 0u, &lop))
+        return 0;
+      lc++;
+      x = fresh(&l, lop);
+    } else {
+      params[sc] = he->param_kind[k] == 1 ? IR_SCALAR_FLAG : IR_SCALAR_NAT;
+      x = fresh(&l, operand(ex_local(&l, sc)));
+      sc++;
+    }
+    v = x == NULL ? NULL : apply_value(m, v, x);
+  }
+  if (!got(&l, v) || !lower(&l, &body, v, &r) ||
+      !host_write_top(&l, &body, he->ret_type, r, &flat_cur, out_lists, &list_cur, 0u) ||
+      !emit(&l, &body, stmt_expr(&l, IR_STMT_RETURN, ex_const(&l, 0u))))
+    return 0;
+  fn->name = m->defs[index].name;
+  fn->params = params;
+  fn->param_count = he->scalar_count;
+  fn->result = IR_SCALAR_NAT;
+  fn->local_count = l.local_count;
+  fn->body = block_of(&body);
+  fn->is_host = 1;
+  fn->out_words = he->out_words;
+  fn->in_lists = in_lists;
+  fn->in_list_count = he->list_count;
+  fn->out_lists = out_lists;
+  fn->out_list_count = he->out_list_count;
+  fn->heap_base = he->heap_base;
+  if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
+    return diag_fail(m->diag, "REFUSE_LOWER", m->def, "heap use has no static bound");
+  return 1;
+}
+
 int lower_program(Machine *m, IrProgram *prog) {
   IrFunc *funcs = arena_alloc(m->arena, ((size_t)m->def_count + 1u) * sizeof *funcs);
+  HelperTab *htab = arena_alloc(m->arena, sizeof *htab);
   Entry e;
-  size_t n = 0;
+  HostEntry he;
+  size_t n = 0u;
+  int any_host = 0;
   uint32_t i;
-  int entry;
+  size_t k;
+  memset(prog, 0, sizeof *prog);
   prog->funcs = funcs;
-  prog->func_count = 0;
-  if (funcs == NULL)
+  if (funcs == NULL || htab == NULL)
     return diag_fail(m->diag, "OOM", m->def, "out of memory");
+  memset(htab, 0, sizeof *htab);
+  /* Pre-scan: enable helper sealing only if any host-form entry exists. */
   for (i = 0; i < m->def_count; i++) {
     m->fuel = EVAL_FUEL_STEPS;
-    entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e) && !e.result_option;
-    if (entry && !lower_entry(m, i, &e, &funcs[n]))
+    if (m->defs[i].origin == ORIGIN_PROGRAM &&
+        !(entry_of(m, m->defs[i].type, &e) && !e.result_option) &&
+        host_entry_of(m, m->defs[i].type, &he)) {
+      any_host = 1;
+      break;
+    }
+  }
+  if (any_host)
+    seal_register(m, HELPER_DEFS, sizeof HELPER_DEFS / sizeof HELPER_DEFS[0]);
+  for (i = 0; i < m->def_count; i++) {
+    int ok = 1;
+    m->fuel = EVAL_FUEL_STEPS;
+    if (m->defs[i].origin != ORIGIN_PROGRAM)
+      continue;
+    if (entry_of(m, m->defs[i].type, &e) && !e.result_option) {
+      ok = lower_entry(m, i, &e, &funcs[n]);
+      n++;
+    } else if (host_entry_of(m, m->defs[i].type, &he)) {
+      ok = lower_host_entry(m, i, &he, htab, &funcs[n]);
+      n++;
+    }
+    if (!ok) {
+      seal_clear(m);
       return 0;
-    n += entry ? 1u : 0u;
+    }
+  }
+  seal_clear(m);
+  if (any_host) {
+    for (k = 0; k < n; k++) {
+      if (strcmp(funcs[k].name, "memory") == 0)
+        return diag_fail(m->diag, "REFUSE_LOWER", "memory",
+                         "a host-form module exports memory, so no entry can be named memory");
+    }
   }
   prog->func_count = n;
+  if (htab->count > 0u) {
+    IrFunc *helpers = arena_alloc(m->arena, (size_t)htab->count * sizeof *helpers);
+    if (helpers == NULL)
+      return diag_fail(m->diag, "OOM", m->def, "out of memory");
+    for (i = 0; i < htab->count; i++)
+      helpers[i] = htab->items[i].fn;
+    prog->helpers = helpers;
+    prog->helper_count = htab->count;
+  }
   return 1;
 }

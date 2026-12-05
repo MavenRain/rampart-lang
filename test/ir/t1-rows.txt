@@ -1,0 +1,60 @@
+scorePenaltyT1 1800 1 300 2 0 0 0 0 0 10 out:6
+scorePenaltyT1 1800 1 300 3 0 0 0 0 0 10 out:6
+scoreDecayT1 1800 1 300 0 310 1 20 1 20 10 out:6
+scoreDecayT1 1800 1 300 0 5 1 50 1 50 100 out:6
+policyGrantT1 0 0 0 0 0 2 out:5
+policyAppliesT1 0 0 1 0 0 4 0
+policyAppliesT1 0 0 1 0 0 2 0
+processPenaltyT1 1800 1 300 0 0 0 0 0 3 0 50 7 0 0 at:256:1,7,0,0,0,0,10,0,1,0,1,555,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:27912:0 out:3 mem:29968:1 mem:57624:1 mem:59680:1
+reportPenaltyT1 1800 1 300 0 0 0 0 0 3 0 2 50 1 7 0 0 at:256:1,7,0,0,0,0,10,0,1,0,1,555,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:27912:0 at:29968:0 at:31576:0 out:2 mem:33632:1 mem:61288:1 mem:63344:3 mem:64952:3
+tempBanInsertT1 2 42 100 at:256:0 out:2 mem:1864:3
+tempBanInsertT1 2 99 200 at:256:2,10,10,20,20 out:2 mem:1864:5
+tempBanExpireT1 50 100 at:256:2,10,40,20,80 out:0 mem:1864:3
+tempBanForgiveT1 at:256:1,10 at:1288:2,10,40,20,80 out:0 mem:2896:3
+shareReserveT1 2 1 101 7 at:256:0 out:3 mem:2312:3
+shareReserveT1 2 1 102 7 at:256:1,101,7 out:3 mem:2312:3
+shareReleaseT1 2 1 101 at:256:1,101,7 out:2 mem:2312:1
+poolAcquireT1 0 2 77 1 at:256:0 out:3 mem:1288:3
+poolAcquireT1 0 2 77 0 at:256:0 out:3 mem:1288:1
+poolReleaseT1 0 2 77 1 at:256:1,77,1 out:2 mem:1288:3
+budgetAcquireT1 10 2 2 4 10 100 10 7 0 at:256:0 at:2312:0 at:4368:0 out:2 mem:6424:3 mem:8480:3 mem:10536:3
+budgetAcquireT1 10 1 2 4 10 100 10 7 1 at:256:1,7,1 at:2312:1,100,1 at:4368:1,10,1 out:2 mem:6424:3
+connHookT1 1 300 1 10 7 0 0 1 1 at:256:1,7,1,1,0,0,0,1 at:7432:0 at:35088:0 at:37144:0 at:38752:0 at:40808:1,9,99 out:3 mem:42864:3
+connHookT1 1 300 1 10 8 0 0 1 1 at:256:0 at:7432:0 at:35088:0 at:37144:1,8,50 at:38752:0 at:40808:0 out:3 mem:42864:1
+connConnectedT1 1 300 4 4 4 10 8 4 4 100 7 1 1 555 0 0 at:256:0 at:7432:0 at:35088:0 at:37144:0 at:38752:0 out:3 mem:40808:1 mem:72128:3
+connClosedT1 1 300 4 4 4 10 8 4 4 100 7 0 0 at:256:0 at:7432:1,7,0,0,0,0,10,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:35088:0 at:37144:0 at:38752:0 out:2 mem:40808:1
+committeeUpdateT1 1 300 10 100 0 0 at:256:1,7 at:1288:0 at:28944:0 at:31000:1,7,50 at:32608:0 out:2 mem:64376:1
+exchangeT1 2 4 1 0 at:256:0 at:2312:1,9,1,77,1,555,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1 at:30992:0 out:0 mem:57624:5
+pruneT1 1 300 1 4 4 10 8 4 4 100 0 0 at:256:0 at:7432:2,7,8 at:8464:2,7,0,0,0,0,10,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,0,0,0,10,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:36120:0 at:38176:0 at:39784:0 out:2 mem:41840:1 mem:73160:3
+holdStepT1 10 20 100 0 0 10 5 out:3
+frameReadT1 4194304 100 100 100
+frameServeT1 4194304 100 100 100 1
+classAcquireT1 0 10 3 2 1 out:2
+classReleaseT1 0 10 5 2 out:2
+syncOpeningAdmitT1 1 2 0 10 20 100 0 0 10 77 0 2 at:256:0 out:1
+syncServeAdmitT1 0 2 0 10 20 100 0 0 10 77 0 2 at:256:0 out:1
+syncServeDropT1 10 20 100 5 10 20 5 out:2
+syncMildCountT1 0 3 1
+ampStepT1 10 100 5 20 10 out:3
+syncBoundT1 500 2
+stampSupersedesT1 300 1 1000 10 10 20 20
+kadPutT1 2 300 1 66560 39 30 0 10 1 10 99 500 10 10 at:256:0 at:776:0 out:1 mem:41744:6
+kadAcceptT1 2 300 1 66560 39 30 0 10 1 100 10 99 500 50 50 at:256:0 at:776:1,10,88,500,60,60 out:1 mem:41744:6
+kadAcceptT1 2 300 1 66560 39 30 0 10 1 100 10 99 500 70 70 at:256:0 at:776:1,10,88,500,60,60 out:1 mem:41744:6
+rxRequestT1 66560 2 30 100 7 at:256:0 at:1288:0 out:1 mem:2320:2 mem:3352:3
+cmdSendT1 1048576 2 55 at:256:1,11 out:1 mem:1064:3
+cmdSendT1 1048576 2 55 at:256:2,11,22 out:1 mem:1064:3
+cmdPopT1 at:256:2,11,22 out:0 mem:1064:2
+epochVotesT1 2 7 1 at:256:2,5,1,1,6,1,2 out:0 mem:24840:7
+certTallyT1 4 99 1 11 at:256:0 out:1 mem:35080:6
+rejectedBatchT1 2 55 0 at:256:2,11,22 out:0 mem:8456:3
+prefetchAdmitT1 2 500 at:256:0 out:1 mem:328:2
+prefetchReleaseT1 500 at:256:2,500,600 out:0 mem:328:2
+decodeFrameT1 4194304 0 0 100 100 100 100 out:3
+encodeVerdictT1 1048576 2000000 out:1
+gossipVerifyT1 24579 100 2 77 2 at:256:1,77 out:1
+gossipVerifyT1 24579 100 2 88 2 at:256:1,77 out:1
+primaryGossipT1 1 0 1 1 1 1 0 0 0 out:1
+workerGossipT1 1 1 1 1 1 out:1
+processPenaltyT1 1800 1 300 0 0 0 0 0 3 0 50 7 0 1 at:256:1,7,0,0,0,0,10,0,4,10,1,555,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:27912:0 out:3 mem:29968:1 mem:57624:3 mem:59680:2
+reportPenaltyT1 1800 1 300 0 0 0 0 0 3 0 2 50 1 7 0 1 at:256:1,7,0,0,0,0,10,0,4,10,1,555,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 at:27912:0 at:29968:0 at:31576:0 out:2 mem:33632:1 mem:61288:3 mem:63344:3 mem:64952:3

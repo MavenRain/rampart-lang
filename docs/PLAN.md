@@ -52,7 +52,7 @@ base rules R1 to R10, kernel `Flag` eliminator, `src/lia.c` and
 of 64 defs in `domain/domain.lang`, 5 law files rewired with 895
 proved binders dropped and 12 residue premises in OI-35, OI-9 and
 OI-32 closed). The S11b gate passes (section 10, S11b gate counts).
-Now: S12 DONE (2026-12-04): refusal codes (`src/front/codes.{h,c}`
+S12 DONE (2026-12-04): refusal codes (`src/front/codes.{h,c}`
 matching all 22 `REFUSE_` codes in `src/`, all 10 section 7 codes with
 concrete fix hints, `REFUSE_TIME` migrated to `REFUSE_CLOCK`,
 `REFUSE_PIN` via `--pins FILE` in `src/pinmap.{h,c}`), `langc check
@@ -62,7 +62,20 @@ goldens and 4 fix rows in `test/json/`), and `langc fmt`
 (`src/front/fmt.{h,c}`, `--check`, `fronttool dump`/`fix`, 9 `.canon`
 goldens and witnesses in `test/fmt/`, 338 repo files idempotent and AST
 round-trip verified). The S12 gate passes (section 10, S12 gate counts).
-Next: S13 (section 14).
+Now: S13 DONE (2026-12-05): T1 lowering to one total, zero-import,
+no-trap Wasm module (`domain/t1.lang`, 47 exported Mealy-step entries
+covering S7 to S10 and all five section 8.5 demo scenarios plus
+`"memory"`, 216,496 bytes, 1261 pages, deterministic and `--runtime`
+byte-identical), stateless host-form linear-memory ABI frozen in
+`docs/T1-ABI.md` (`src/ir.h`, `src/front/{core.h,eval.c,check.h,lower.c}`,
+`src/wasm.c`, zero edits to `domain/domain.lang` `6f470ac7`), static
+`SECTION_IMPORT` rejection in `test/notraptool.c` (`test/notrap/bad/import.wat`),
+5 IR unit fixtures (`test/ir/{elim,hostlist,prunewalk,foldbound,memhost}.lang`),
+and 60-row triple differential (`langc eval` == `node` == `wasmtime`,
+0 mismatches, 0 traps, law C1) plus 6 bound/tag overflow checks via
+`test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}`.
+The S13 gate passes (section 10, S13 gate counts).
+Next: S14 (section 14).
 
 ## 1. Rulings and questions
 
@@ -184,6 +197,12 @@ Next: S13 (section 14).
 | 2026-12-04 | Q-S12-6 (a): Keep all existing `PATH_END`/`TYPE_MISMATCH` rows in `test/check/expect.txt` and law-only `REFUSE_LAW` (`check.c`) unchanged; add direct placeholders (`unprovedBound`/`assumeBound` -> `REFUSE_BOUND`, `sorry`/`admit`/`admitLaw` -> `REFUSE_LAW`), and in `check --json` emit both `code` and `refusal_code` (classifying failed `Path Flag (natLe|wideLe|sgnLe ...) flagYes` proofs as `REFUSE_BOUND` and other failed `Path` defs as `REFUSE_LAW`). | USER, S12 |
 | 2026-12-04 | Q-S12-7 (a): `langc [--kit] check --json [--pins FILE] PROG` outputs one RFC 8785 JCS line (`src/{jsonin,jcs,jsonout,report}.{h,c}`) with `schema_version: 1`, `diagnostics` (`code`, `refusal_code`, `def`, `span`, `message`, `hint`, `fix`), `progress` (`parsed`, `typed`, `laws_discharged`, `laws_total`), and S15 T2 `properties` (`schema_version`, `law_counts`, `cited_spans`, `properties`). | USER, S12 |
 | 2026-12-04 | Q-S12-8 (a): Port `langc [--kit] fmt PROG [--check]` (`src/front/fmt.{h,c}`) adapted to rampart-lang's AST without rewriting `domain/domain.lang`, `examples/` or `test/law/` in place (preserving the 24 `lia_extract_def` goldens); gate verifies idempotence, `--check`, and `fronttool dump` AST round-trip across all accepted repo `.lang` files plus `langc check` round-trip on `examples/*.lang` and `test/law/retain.lang`. | USER, S12 |
+| 2026-12-05 | Q-S13-1 (a): Build one `domain/t1.lang` via `langc --kit build` exporting per-subsystem T1 entries covering all S7, S8, S9 and S10 Mealy steps (47 entries covering all 10 law mechanisms and all 5 section 8.5 demo scenarios). | USER, S13 |
+| 2026-12-05 | Q-S13-2 (a): Stateless host-form linear-memory ABI: out-words `0..31` at bytes `0..255`, input lists at byte `256+`, output lists immediately after input lists in identical `[count, elem_0..elem_{B-1}]` wire format, bump heap reset to `heap_base` per call, return `i64` status `0` (ok) or `1` (bound/tag exceeded), zero Wasm imports; old-form scalar entries stay unchanged. | USER, S13 |
+| 2026-12-05 | Q-S13-3 (a): Dual-tier exact pinned `LIST_BOUNDS` for all 23 recursive domain cons-lists (`KadStore`/`EpochVotes`/`RejectedBatches` = 1024; `TempBans`/`CmdQueue` = 100; `Held`/`PeerTable`/`Discovery`/`Exchange`/`KeyCounts`/`IpCounts`/`PeerIds`/`Roles`/`EventQueue` = 128; `Reserves`/`BlsKeys`/`CertTallies`/`RecordKeys`/`Attempts`/`GapSteps` = 64; `IpList` = 16; `PrefetchPool`/`Addrs` = 8). | USER, S13 |
+| 2026-12-05 | Q-S13-4 (a): Keep `domain/domain.lang` unchanged (`6f470ac7`, 5128 lines); add host-form-only lowering in `src/front/lower.c` for tail-applied Pi-motive `elim` (`family_elim_app` for `pruneWalk`) and bounded host-form `OP_FOLD_NAT` (`FOLD_NAT_HOST_MAX = 256` for `processPeerExchange`), keeping all 7 existing old-form IR refusals unchanged. | USER, S13 |
+| 2026-12-05 | Q-S13-5 (a): Extend `test/run-wasm.mjs` (no new harness file) with host-form linear-memory I/O (`at:B:W,...`, `out:N`, `mem:B:N`) and `--wasmtime`; run the S13 triple differential (`langc --kit eval` == `node` == `wasmtime`, law C1, 0 traps, 0 mismatches); extend `test/notraptool.c` to reject `SECTION_IMPORT` (`test/notrap/bad/import.wat`). | USER, S13 |
+| 2026-12-05 | Q-S13-6 (a): Add `IR_STMT_CALL` + `IrProgram.helpers` (`HELPER_DEFS` sealed only during `lower_program` on host-form modules, with scratch-heap reclamation on scalar/flag helpers); keep `langc abi` printing one entry name per line; print host-form byte offsets in `langc ir`; freeze the wire ABI in `docs/T1-ABI.md`. | USER, S13 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2109,6 +2128,28 @@ review/domain/path regressions passed, pin tests 32 passed. 679.13 s
 real, max RSS 3.81 GiB (`guard.lang` standalone: 26.49 s, max RSS
 1.47 GiB <= 4 GiB), exit 0.
 
+S13 gate counts (full `make check`, `RAMPART_TN` unset so pins
+SKIPPED). `make build check-clang` 0 warnings. Examples 31/0, parse
+refusals 17, check refusals 236, kit-only refusals 12, kit-ok checks
+2, clock hint 1, evals 2244, `law files: 5 checked`, `lia: 24
+reproduced`, builds 1, ir 31 lowered, ir refusals 8 (+1:
+`test/ir/memhost.lang`), ir lowerings 7 (+4: `elim.lang`,
+`hostlist.lang`, `prunewalk.lang`, `foldbound.lang`), notrap modules
+4, notrap bad rows 8 (+1: `test/notrap/bad/import.wat`), `spine evals:
+10 checked`, wasm 35 modules valid, differential 1898/0 (plus
+`wasmtime` check on `entries.wasm`), `t1 wasm: 1 module (47 entries,
+4 ir mods), differential: 60 rows (eval=node=wasmtime, 0 mismatches),
+overflow: 6 checked` (`domain/t1.lang` builds to 216,496 bytes, 1261
+pages, deterministic and `--runtime` byte-identical, `wasm-validate`
+and `notraptool` pass), `refusal codes: 22 matched`, `check --pins: 5
+checked`, `json rows: 26 checked (section 7: 10 of 10, fixes: 4)`,
+`fmt idempotent: 345 passed` (+7 new `.lang` files), `round trip: 345
+passed`, `check round trip: 32 passed`, `refused: 20 checked`, `fmt
+rows: 11 passed`, `fmt --check: 10 passed`, gate 0 failures,
+review/domain/path regressions passed, pin tests 32 passed. 689.81 s
+real, max RSS 2.59 GiB (`guard.lang` standalone: 24.46 s, max RSS
+1.74 GiB <= 4 GiB), exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2304,7 +2345,7 @@ lines (row 24).
 | S11a | Trace laws with no kernel change (Q-S11-1 (a)): a Mealy adapter for each carrier, `mealyInv` and `mealyInvAll` (Q-S11-2 (a), Q-S11-3 (a), UN-1 (a)); the trace laws of O1 (records) and E3 (Q-S9-5 (a)), of O1 (queues), D1 (codecs) and A2 (Q-S10-6 (a)) and of D1 (amp); the netStep lift of the S7 laws A1 and E1 with one law for each input (Q-S7-20, Q-S11-10 (b), Q-S11-11 (a)) and a share-scoped Mealy adapter for the E1 trace scope; the trace law of D3, which carries the premise `CommitteeBound p` and does not read it (Q-S8-5 (a), Q-S8-25 (a), UN-5 (a)); an initial law for each empty carrier; `discoveryLawTraceCap` and `scoreLawTraceFloor` dropped (OI-34); 229 defs, no `src/` change | DONE |
 | S11b | Premise discharge (Q-S0-8 (a)): counterexample search over 32 premises and 10 base rules at edge values (0 counterexamples, control caught); 10 law-only kernel base rules R1 to R10 and the kernel `Flag` eliminator (Q-S11-5 (a), Q-S11-6 (a), Q-S11b-4 (a)); `src/lia.c` and `langc lia` discharging 24 premises (24 goldens in `test/lia/`) plus `flagElim` for `FlagElim` in an appended `-- S11` block of `domain/domain.lang` (64 defs: `flagElim`, H0 to H13, 7 shared residue statements, 18 moved proved statements, 24 `NAMEProof` defs; Q-S11-8 (a)); 5 law files rewired (374 defs, 895 proved binders dropped, 6 `AmpBound*` binders replaced with `NatMulSatMerge`, 24 copy/alias/moved statement defs removed); 12 residue premises stay as arguments (OI-35, Q-S11-7 (a), Q-S11b-2 (a)); OI-9 and OI-32 closed (Q-S11-9 (a)) | DONE |
 | S12 | Refusal codes, `check --json`, `langc fmt` (Q-S12-1 to Q-S12-8 (a)): `src/front/codes.{h,c}` catalog matching all 22 `REFUSE_` codes in `src/` with concrete fix hints for all 10 section 7 codes; lexer/parser/checker hooks (`REFUSE_CLOCK` migration, `REFUSE_FLOAT`, `REFUSE_FORGE`, `REFUSE_BASE`, `REFUSE_FOREIGN`, `REFUSE_BOUND`, `REFUSE_LAW`, spans, mechanical fixes) and `src/pinmap.{h,c}` (`--pins FILE` for `REFUSE_PIN`, scoped domain references and duplicate-row rejection); `langc check --json` (RFC 8785 JCS via `src/{jsonin,jcs,jsonout,report}.{h,c}`, `schema_version: 1`, progress counts, S15 T2 `properties` section, 26 goldens + 4 fixes in `test/json/`); `langc fmt` (`src/front/fmt.{h,c}`, `--check`, `fronttool dump`/`fix`, 9 `.canon` goldens + witnesses in `test/fmt/`, 338 repo files idempotent and AST round-trip verified) | DONE |
-| S13 | T1 lowering to one Wasm module | |
+| S13 | T1 lowering to one Wasm module (Q-S13-1 to Q-S13-6 (a)): host-form IR and Wasm backend (`src/ir.h`, `src/front/{core.h,eval.c,check.h,lower.c}`, `src/wasm.c`) with 23-carrier `LIST_BOUNDS`, depth-1/depth-2 linear-memory list I/O, paramorphic `family_elim`, host-form tail-applied `family_elim_app` (`pruneWalk`), bounded host-form `fold_nat` (`FOLD_NAT_HOST_MAX = 256`, `processPeerExchange`), `IR_STMT_CALL` + `IrProgram.helpers` with scalar-helper heap reclamation, and two-pass local-slot reuse; zero edits to `domain/domain.lang` (`6f470ac7`); one total zero-import no-trap module `domain/t1.lang` (47 entries across S7 to S10 + `"memory"`, 216,496 bytes, 1261 pages) with ABI frozen in `docs/T1-ABI.md`; `SECTION_IMPORT` rejection in `test/notraptool.c` (`test/notrap/bad/import.wat`); 5 IR fixtures and 60-row triple differential (`langc eval` == `node` == `wasmtime`, 0 mismatches, 0 traps, law C1) + 6 overflow checks via `test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}` | DONE |
 | S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
 | S15 | T2 JSON report (Q-S0-17) | |
 | S16 | `langc mcp` and `SKILL.md` | |

@@ -36,7 +36,8 @@ static const char *const OP_NAMES[] = {
   [OP_NAT_LE_TRANS] = "natLeTrans", [OP_NAT_LE_TOTAL] = "natLeTotal",
   [OP_NAT_ADD_LCOMM] = "natAddLComm", [OP_NAT_ADD_SUB_MAX] = "natAddSubMax",
   [OP_NAT_SUB_GALOIS] = "natSubGalois", [OP_NAT_DIV_TWO] = "natDivTwo",
-  [OP_NAT_EQ_LE] = "natEqLe", [OP_NAT_EQ_PATH] = "natEqPath"
+  [OP_NAT_EQ_LE] = "natEqLe", [OP_NAT_EQ_PATH] = "natEqPath",
+  [OP_DEF_APP] = "?"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -64,7 +65,7 @@ static const unsigned char OP_ARITY[] = {
   [OP_NAT_LE_REFL] = 1, [OP_NAT_LE_ZERO] = 1, [OP_NAT_LE_TRANS] = 5,
   [OP_NAT_LE_TOTAL] = 3, [OP_NAT_ADD_LCOMM] = 3, [OP_NAT_ADD_SUB_MAX] = 2,
   [OP_NAT_SUB_GALOIS] = 3, [OP_NAT_DIV_TWO] = 1, [OP_NAT_EQ_LE] = 2,
-  [OP_NAT_EQ_PATH] = 3
+  [OP_NAT_EQ_PATH] = 3, [OP_DEF_APP] = VARIES
 };
 
 typedef enum {
@@ -617,13 +618,115 @@ static const Value *list_tail(Machine *m, const Value *tail, Op op, uint32_t ins
   return val_is(tail, OP_NIL) ? tail : internal(m, "a list that does not end in nil");
 }
 
+/* S13 (Q-S13-6 (a)): 1 when V contains no free variables or stuck neutrals. */
+int val_is_closed(const Value *v, uint32_t *nodes) {
+  uint32_t i;
+  if (v == NULL || *nodes >= 2048u)
+    return 0;
+  (*nodes)++;
+  switch (v->kind) {
+  case VAL_NAT:
+  case VAL_UNIV:
+  case VAL_IVAL:
+    return 1;
+  case VAL_OP:
+    for (i = 0; i < v->argc; i++)
+      if (!val_is_closed(v->args[i], nodes))
+        return 0;
+    return 1;
+  case VAL_LAM:
+  case VAL_PI:
+  case VAL_SIGMA:
+  case VAL_VAR:
+  case VAL_APP:
+  case VAL_STUCK:
+  case VAL_PLAM:
+  case VAL_PATHP:
+  case VAL_PAPP:
+    return 0;
+  }
+  return 0;
+}
+
+void seal_register(Machine *m, const char *const *names, size_t count) {
+  size_t i;
+  uint32_t d;
+  m->seal_count = 0u;
+  for (i = 0; i < count && m->seal_count < SEAL_MAX; i++) {
+    for (d = 0; d < m->def_count; d++) {
+      const Core *body;
+      uint32_t arity = 0u;
+      if (m->defs[d].name == NULL || strcmp(m->defs[d].name, names[i]) != 0)
+        continue;
+      body = m->defs[d].body;
+      while (body != NULL && body->kind == CORE_LAM) {
+        arity++;
+        body = body->b;
+      }
+      if (arity == 0u || body == NULL)
+        break;
+      m->seal_def[m->seal_count] = d;
+      m->seal_arity[m->seal_count] = arity;
+      m->seal_body[m->seal_count] = body;
+      m->seal_count++;
+      break;
+    }
+  }
+}
+
+void seal_clear(Machine *m) {
+  m->seal_count = 0u;
+}
+
+static const Value *seal_apply(Machine *m, const Value *fn, const Value *arg) {
+  const Value **args;
+  const Env *e = fn->env;
+  uint32_t k = 0u;
+  uint32_t i;
+  uint32_t n;
+  uint32_t nodes = 0u;
+  int closed;
+  while (k < m->seal_count && m->seal_body[k] != fn->body)
+    k++;
+  if (k == m->seal_count)
+    return closure_apply(m, fn, arg);
+  n = m->seal_arity[k];
+  args = arena_alloc(m->arena, (size_t)n * sizeof *args);
+  if (args == NULL) {
+    oom(m);
+    return NULL;
+  }
+  args[n - 1u] = arg;
+  closed = val_is_closed(arg, &nodes);
+  for (i = n - 1u; i > 0u; i--) {
+    if (e == NULL)
+      return internal(m, "a sealed def closure without its arguments");
+    args[i - 1u] = e->value;
+    closed = closed && val_is_closed(e->value, &nodes);
+    e = e->next;
+  }
+  if (closed)
+    return closure_apply(m, fn, arg);
+  return val_op(m, VAL_STUCK, OP_DEF_APP, m->seal_def[k], 0, args, n);
+}
+
+const Value *seal_unfold(Machine *m, const Value *v) {
+  const Value *f = def_value(m, v->inst);
+  uint32_t i;
+  for (i = 0u; f != NULL && i + 1u < v->argc; i++)
+    f = apply_value(m, f, v->args[i]);
+  if (f == NULL || v->argc == 0u)
+    return f;
+  return f->kind == VAL_LAM ? closure_apply(m, f, v->args[v->argc - 1u]) : apply_value(m, f, v->args[v->argc - 1u]);
+}
+
 const Value *apply_value(Machine *m, const Value *fn, const Value *arg) {
   Value *v;
   if (fn == NULL || arg == NULL)
     return NULL;
   switch (fn->kind) {
   case VAL_LAM:
-    return closure_apply(m, fn, arg);
+    return m->seal_count > 0u && fn->tag == CLOS_CORE ? seal_apply(m, fn, arg) : closure_apply(m, fn, arg);
   case VAL_VAR:
   case VAL_APP:
   case VAL_STUCK:
@@ -2118,6 +2221,7 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_NAT_DIV_TWO:
   case OP_NAT_EQ_LE:
   case OP_NAT_EQ_PATH:
+  case OP_DEF_APP:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -3084,6 +3188,7 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_NAT_DIV_TWO:
   case OP_NAT_EQ_LE:
   case OP_NAT_EQ_PATH:
+  case OP_DEF_APP:
     return val_op(m, VAL_STUCK, op, inst, field, a, n);
   case OP_FM_LEN:
     return fm_len(m, a, n);

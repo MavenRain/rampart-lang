@@ -1,0 +1,3 @@
+-- Host-form tail-applied Pi-motive elim lowering (pruneWalk in pruneConnected).
+def pruneTest : (tgt : Nat) -> (tcap : Nat) -> (tick : Nat) -> (thr : Nat) -> (disc : Nat) -> (r : Roles) -> (ks : PeerIds) -> (pt : PeerTable) -> (ic : IpCounts) -> (tb : TempBans) -> (eq : EventQueue) -> BanState :=
+  fun (tgt : Nat) (tcap : Nat) (tick : Nat) (thr : Nat) (disc : Nat) (r : Roles) (ks : PeerIds) (pt : PeerTable) (ic : IpCounts) (tb : TempBans) (eq : EventQueue) => pruneConnected (scoreParamsOf 1 (sgnPlus 0) (sgnPlus 100) (sgnMinus 100) 300 (sgnMinus 20) (sgnMinus 50)) (slotLimitsOf tgt 128 32 tcap 8 64 64) r tick ks (banStateOf (allPeersOf pt (bannedPeersOf thr ic) disc) tb eq)

@@ -269,6 +269,7 @@ ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
 ir_refused flag-elim.lang "REFUSE_LOWER: flagElimBad: the Wasm host does not lower an elim, KMap"
+ir_refused memhost.lang "REFUSE_LOWER: memory: a host-form module exports memory"
 echo "ir refusals: $irrefusals checked"
 
 # The IR lowerings (S3): `langc
@@ -291,6 +292,10 @@ cmp -s "$tmp/natops.lang.ir" test/ir/natops.ir || { echo "FAIL natops.lang: the 
 ir_lowered block.lang
 cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR text is not test/ir/block.ir"; fail=$((fail + 1)); }
 ir_lowered wide.lang
+ir_lowered elim.lang
+ir_lowered hostlist.lang
+ir_lowered prunewalk.lang
+ir_lowered foldbound.lang
 echo "ir lowerings: $irlowered lowered"
 
 # The writer (S3): `langc --kit build
@@ -428,6 +433,95 @@ echo "differential: $cases cases, $mismatches mismatches"
 # not trap.
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "4" ] || { echo "FAIL wasm pick 2 4 9: want 4, got $got"; fail=$((fail + 1)); }
+got_wt=$(node test/run-wasm.mjs --wasmtime "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
+[ "$got_wt" = "4" ] || { echo "FAIL wasmtime pick 2 4 9: want 4, got $got_wt"; fail=$((fail + 1)); }
+
+# S13 (Q-S13-1 to Q-S13-6 (a)): host-form IR unit modules and T1 single-module
+# build (domain/t1.lang), static notrap/zero-import verification, determinism,
+# and triple differential oracle (langc eval == node == wasmtime, law C1).
+t1_ir_mods=0
+for mod in elim hostlist prunewalk foldbound; do
+  status=0
+  build/langc --kit build "test/ir/$mod.lang" -o "$tmp/$mod.wasm" 2>"$tmp/err" || status=$?
+  build/langc --kit build "test/ir/$mod.lang" -o "$tmp/$mod.rt.wasm" --runtime 2>>"$tmp/err" || status=$?
+  if [ "$status" -eq 0 ] && cmp -s "$tmp/$mod.wasm" "$tmp/$mod.rt.wasm" &&
+     wasm-validate "$tmp/$mod.wasm" 2>>"$tmp/err" && build/notraptool "$tmp/$mod.wasm" 2>>"$tmp/err"; then
+    t1_ir_mods=$((t1_ir_mods + 1))
+  else
+    echo "FAIL s13 ir wasm $mod: exit $status: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+t1_chk=$(build/langc --kit check domain/t1.lang 2>&1) || status=$?
+[ "$status:$t1_chk" = "0:ok" ] || { echo "FAIL t1 check: exit $status: $t1_chk"; fail=$((fail + 1)); }
+status=0
+build/langc --kit build domain/t1.lang -o "$tmp/t1.wasm" 2>"$tmp/err" || status=$?
+build/langc --kit build domain/t1.lang -o "$tmp/t1.rt.wasm" --runtime 2>>"$tmp/err" || status=$?
+build/langc --kit build domain/t1.lang -o "$tmp/t1.b2.wasm" 2>>"$tmp/err" || status=$?
+t1_abi=$(build/langc --kit abi domain/t1.lang 2>>"$tmp/err" | wc -l | tr -d ' ')
+t1_valid=0
+if [ "$status" -eq 0 ] && cmp -s "$tmp/t1.wasm" "$tmp/t1.rt.wasm" && cmp -s "$tmp/t1.wasm" "$tmp/t1.b2.wasm" &&
+   [ "$t1_abi" -eq 47 ] && wasm-validate "$tmp/t1.wasm" 2>>"$tmp/err" &&
+   build/notraptool "$tmp/t1.wasm" 2>>"$tmp/err" &&
+   wasm-objdump -x "$tmp/t1.wasm" 2>/dev/null | rg -q -F ' - memory[0] -> "memory"'; then
+  t1_valid=1
+else
+  echo "FAIL t1 build/validate/notrap: exit $status abi=$t1_abi: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+fi
+t1_eval_chk=$(build/langc --kit check test/ir/t1-eval.lang 2>&1) || true
+[ "$t1_eval_chk" = "ok" ] || { echo "FAIL t1-eval check: $t1_eval_chk"; fail=$((fail + 1)); }
+: >"$tmp/t1.eval.raw"
+for batch in t1EvalS7a t1EvalS7b t1EvalS8 t1EvalS9S10; do
+  build/langc --kit eval test/ir/t1-eval.lang "$batch" >>"$tmp/t1.eval.raw" 2>>"$tmp/err" || {
+    echo "FAIL t1 eval $batch: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  }
+done
+awk '{
+  n = split($0, chunks, "nil")
+  for (i = 1; i <= n; i++) {
+    s = chunks[i]
+    gsub(/[^0-9]+/, " ", s)
+    gsub(/^ +| +$/, "", s)
+    if (s != "") print s
+  }
+}' "$tmp/t1.eval.raw" >"$tmp/t1.eval"
+node test/run-wasm.mjs "$tmp/t1.wasm" - <test/ir/t1-rows.txt >"$tmp/t1.node" 2>"$tmp/err" || {
+  echo "FAIL t1 node: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
+node test/run-wasm.mjs --wasmtime "$tmp/t1.wasm" - <test/ir/t1-rows.txt >"$tmp/t1.wt" 2>"$tmp/err" || {
+  echo "FAIL t1 wasmtime: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
+t1_rows=$(wc -l <test/ir/t1-rows.txt | tr -d ' ')
+t1_mismatch=0
+if ! cmp -s "$tmp/t1.eval" "$tmp/t1.node"; then
+  echo "FAIL t1 differential eval vs node"
+  t1_mismatch=$((t1_mismatch + 1))
+  fail=$((fail + 1))
+fi
+if ! cmp -s "$tmp/t1.node" "$tmp/t1.wt"; then
+  echo "FAIL t1 differential node vs wasmtime"
+  t1_mismatch=$((t1_mismatch + 1))
+  fail=$((fail + 1))
+fi
+t1_traps=$(cat "$tmp/t1.node" "$tmp/t1.wt" | rg -c -x -F trap || echo 0)
+[ "$t1_traps" -eq 0 ] || { echo "FAIL t1 trap: $t1_traps traps (R0)"; fail=$((fail + 1)); }
+rg -v '^--' test/ir/t1-overflow.txt >"$tmp/t1.ov.in"
+node test/run-wasm.mjs "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.node" 2>"$tmp/err" || {
+  echo "FAIL t1 overflow node: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
+node test/run-wasm.mjs --wasmtime "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.wt" 2>"$tmp/err" || {
+  echo "FAIL t1 overflow wasmtime: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
+t1_ov=$(wc -l <"$tmp/t1.ov.in" | tr -d ' ')
+t1_ov_ok=$(rg -c -x -F 1 "$tmp/t1.ov.node" || echo 0)
+if [ "$t1_ov_ok" -ne "$t1_ov" ] || ! cmp -s "$tmp/t1.ov.node" "$tmp/t1.ov.wt"; then
+  echo "FAIL t1 overflow: want $t1_ov x status 1 on node and wasmtime, got $t1_ov_ok"
+  fail=$((fail + 1))
+fi
+echo "t1 wasm: $t1_valid module ($t1_abi entries, $t1_ir_mods ir mods), differential: $t1_rows rows (eval=node=wasmtime, $t1_mismatch mismatches), overflow: $t1_ov checked"
 
 status=0
 build/langc 2>/dev/null || status=$?
@@ -588,7 +682,7 @@ differ_dump() {
 fmt_idemp=0
 fmt_trips=0
 fmt_refused=0
-for f in domain/domain.lang examples/*.lang test/*/*.lang; do
+for f in domain/*.lang examples/*.lang test/*/*.lang; do
   status=0
   build/langc fmt "$f" >"$tmp/fmt1.lang" 2>"$tmp/fmt.err" || status=$?
   listed=0
