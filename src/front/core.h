@@ -322,6 +322,7 @@ typedef struct {
   Arena *arena;
   Diag *diag;
   const char *def; /* the current definition, for diagnostics */
+  Span def_span;   /* the current declaration span, for check --json (S12) */
   DefInfo *defs;
   uint32_t def_count;
   uint32_t def_cap;

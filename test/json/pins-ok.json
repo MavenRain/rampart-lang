@@ -1,0 +1,1 @@
+{"diagnostics":[],"progress":{"laws_discharged":0,"laws_total":0,"parsed":1,"typed":1},"properties":{"cited_spans":[{"name":"AllPeers::process_penalty","span":"crates/network-libp2p/src/peers/all_peers.rs:311-354","status":"SAME"}],"law_counts":{"assumed":2,"at_target":2,"discharged":0,"external":3},"properties":[],"schema_version":1},"schema_version":1}

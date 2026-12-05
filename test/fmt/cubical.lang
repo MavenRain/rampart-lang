@@ -1,0 +1,3 @@
+def p : (A : Type 0) -> (a : A) -> Path A a a := fun (A : Type 0) (a : A) => fun (i : I) => (refl @ ((~i /\ i) \/ (~i)))
+def tube : (A : Type 0) -> (a : A) -> (i : I) -> A := fun (A : Type 0) (a : A) (i : I) => hcomp A (~i \/ i) (fun (j : I) => [~i->a,i->a]) a
+def empty : (A : Type 0) -> (a : A) -> A := fun (A : Type 0) (a : A) => hcomp A i0 (fun (j : I) => []) a

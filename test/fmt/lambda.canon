@@ -1,0 +1,3 @@
+def id : (x : Unit) -> (y : Unit) -> Unit := fun (a : Unit) (b : Unit) c => a
+
+def bare : Unit -> Unit -> Unit := fun x y => x

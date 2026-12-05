@@ -1,0 +1,1 @@
+def x : Type 0 := Nat

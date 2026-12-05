@@ -1,0 +1,3 @@
+-- REFUSE_FOREIGN (S12, Q-S12-3 (a)): raw constructor on opaque carrier PeerId.
+def bad : (A : Type 0) -> A -> PeerId :=
+  fun (A : Type 0) (a : A) => peerIdOf a

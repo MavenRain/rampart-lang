@@ -1,0 +1,2 @@
+def bad : PeerId -> Unit :=
+  fun (p : PeerId) => elim (fun (q : PeerId) => Unit) (fun k => unit) p

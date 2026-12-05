@@ -3,6 +3,9 @@
 #include <string.h>
 
 #include "front/check.h"
+#include "front/codes.h"
+#include "front/fmt.h"
+#include "front/front.h"
 #include "front/lexer.h"
 #include "front/parser.h"
 
@@ -173,19 +176,317 @@ static int internal_print_refused(const char *type, const char *body) {
   return ok;
 }
 
-int main(void) {
+/* Scoped AST dump (`fronttool dump FILE`) and single-span edit (`fronttool
+   fix FILE FIXFILE`), ported from permit-lang 279f3c2 test/fronttool.c. */
+static const char *const TERM_KINDS[] = {
+  "var", "nat", "app", "lam", "pi", "sigma", "univ",
+  "papp", "ineg", "imeet", "ijoin", "system", "branch"
+};
+
+static const char *const DECL_KINDS[] = {"def", "axiom", "family", "cofamily"};
+
+typedef struct Scope Scope;
+struct Scope {
+  const char *name;
+  const Scope *up;
+};
+
+static void dump_var(const char *name, const Scope *scope) {
+  size_t k = 0;
+  for (; scope != NULL && strcmp(scope->name, name) != 0; scope = scope->up) k++;
+  if (scope == NULL) printf(" global");
+  else printf(" #%zu", k);
+}
+
+static void dump_term(const char *role, const Term *t, int depth, const Scope *scope) {
+  if (t == NULL) return;
+  int binds = t->kind == TERM_LAM || t->kind == TERM_PI || t->kind == TERM_SIGMA;
+  printf("%*s%s %s", depth * 2, "", role, TERM_KINDS[t->kind]);
+  if (t->name != NULL) printf(" %s", t->name);
+  if (t->kind == TERM_VAR && t->name != NULL) dump_var(t->name, scope);
+  if (t->kind == TERM_NAT || t->kind == TERM_UNIV) printf(" %llu", (unsigned long long)t->nat);
+  putchar('\n');
+  Scope inner = {t->name, scope};
+  dump_term("left", t->left, depth + 1, scope);
+  dump_term("right", t->right, depth + 1, binds && t->name != NULL ? &inner : scope);
+}
+
+static const Scope *dump_fields(const char *role, const Field *fields, size_t count, int depth, const Scope *scope,
+                                Scope *nodes) {
+  size_t i;
+  for (i = 0; i < count; i++) {
+    const char *name = fields[i].name == NULL ? "_" : fields[i].name;
+    printf("%*s%s %s%s\n", depth * 2, "", role, name, fields[i].history ? " history" : "");
+    dump_term("type", fields[i].type, depth + 1, scope);
+    nodes[i].name = name;
+    nodes[i].up = scope;
+    scope = &nodes[i];
+  }
+  return scope;
+}
+
+static int dump(const char *file) {
+  static char text[SOURCE_MAX_BYTES + 1u];
+  FILE *in = fopen(file, "rb");
+  if (in == NULL) {
+    fprintf(stderr, "fronttool: cannot read %s\n", file);
+    return 2;
+  }
+  size_t len = fread(text, 1, sizeof text, in);
+  fclose(in);
+  if (len > SOURCE_MAX_BYTES) {
+    fprintf(stderr, "fronttool: %s is too large\n", file);
+    return 2;
+  }
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  arena_init(&arena, (size_t)1 << 27);
+  diag_init(&diag);
+  int ok = lex_source(&arena, file, text, len, &tokens, &diag)
+    && parse_source(&arena, file, ORIGIN_PROGRAM, &tokens, &decls, &diag);
+  if (!ok) diag_print(&diag, stderr);
+  size_t i, j;
+  for (i = 0; ok && i < decls.count; i++) {
+    const Decl *d = &decls.items[i];
+    size_t total = d->param_count;
+    for (j = 0; j < d->ctor_count; j++) total += d->ctors[j].field_count;
+    Scope *nodes = total == 0 ? NULL : arena_alloc(&arena, total * sizeof *nodes);
+    if (total != 0 && nodes == NULL) {
+      fputs("fronttool: no memory for the scope\n", stderr);
+      arena_release(&arena);
+      return 2;
+    }
+    printf("%s %s%s%s%s%s block %zu %zu\n", DECL_KINDS[d->kind], d->name, d->is_rec ? " rec" : "",
+           d->is_state ? " state" : "", d->is_sealed ? " sealed" : "",
+           d->is_law ? " law" : "", d->block_first, d->block_count);
+    const Scope *top = dump_fields("param", d->params, d->param_count, 1, NULL, nodes);
+    size_t used = d->param_count;
+    dump_term("index", d->index, 1, top);
+    dump_term("type", d->type, 1, top);
+    dump_term("body", d->body, 1, top);
+    for (j = 0; j < d->ctor_count; j++) {
+      const Ctor *c = &d->ctors[j];
+      printf("  ctor %s\n", c->name);
+      const Scope *in_ctor = dump_fields("field", c->fields, c->field_count, 2, top, nodes + used);
+      used += c->field_count;
+      dump_term("result", c->result, 2, in_ctor);
+      dump_term("boundary", c->boundary, 2, in_ctor);
+    }
+  }
+  arena_release(&arena);
+  return ok ? 0 : 1;
+}
+
+static int fix_load(const char *file, char *text, size_t size, size_t *len) {
+  FILE *in = fopen(file, "rb");
+  if (in == NULL) {
+    fprintf(stderr, "fronttool: cannot read %s\n", file);
+    return 0;
+  }
+  *len = fread(text, 1, size, in);
+  fclose(in);
+  if (*len == size) {
+    fprintf(stderr, "fronttool: %s is too large\n", file);
+    return 0;
+  }
+  return 1;
+}
+
+static int fix_offset(const char *text, size_t len, long line, long col, size_t *at) {
+  long l = 1, c = 1;
+  size_t i;
+  for (i = 0; i < len && (l != line || c != col); i++) {
+    if (l == line && text[i] == '\n') return 0;
+    int newline = text[i] == '\n';
+    l += newline;
+    c = newline ? 1 : c + 1;
+  }
+  *at = i;
+  return l == line && c == col;
+}
+
+static int fix(const char *file, const char *fixfile) {
+  static char text[1 << 20];
+  static char edit[1 << 20];
+  size_t len, edit_len, from, to;
+  long line, col, end_line, end_col;
+  int head = 0;
+  if (!fix_load(file, text, sizeof text, &len) || !fix_load(fixfile, edit, sizeof edit, &edit_len)) return 2;
+  edit[edit_len] = '\0';
+  if (sscanf(edit, "%ld %ld %ld %ld%n", &line, &col, &end_line, &end_col, &head) != 4
+      || edit[head] != '\n' || memchr(edit, '\n', (size_t)head) != NULL) {
+    fprintf(stderr, "fronttool: %s: line 1 is not LINE COL END_LINE END_COL\n", fixfile);
+    return 2;
+  }
+  if (!fix_offset(text, len, line, col, &from) || !fix_offset(text, len, end_line, end_col, &to) || to < from) {
+    fprintf(stderr, "fronttool: %s: the span is outside %s or ends before it starts\n", fixfile, file);
+    return 2;
+  }
+  size_t at = (size_t)head + 1u;
+  size_t count = edit_len - at;
+  if (count > 0 && edit[edit_len - 1] == '\n') count--;
+  fwrite(text, 1, from, stdout);
+  fwrite(edit + at, 1, count, stdout);
+  fwrite(text + to, 1, len - to, stdout);
+  return 0;
+}
+
+static int fmt_limit(const char *kind, size_t count, const char *want) {
+  static char source[SOURCE_MAX_BYTES + 1u];
+  size_t at = 0;
+  if (strcmp(kind, "size") == 0) {
+    const char *tail = "\ndef n:Nat:=0\n";
+    at = SOURCE_MAX_BYTES - strlen(tail);
+    memset(source, 'a', at);
+    source[0] = '-';
+    source[1] = '-';
+    memcpy(source + at, tail, strlen(tail) + 1u);
+  } else {
+    int sigma = strcmp(kind, "sigma") == 0;
+    int lambda = strcmp(kind, "lambda") == 0;
+    at += (size_t)snprintf(source + at, sizeof source - at, "def deep : Type 0 := %s", lambda ? "fun (" : sigma ? "" : "(");
+    for (size_t i = 0; i < count; i++)
+      at += (size_t)snprintf(source + at, sizeof source - at, sigma ? "Sigma (x%zu : Nat) " : "x%zu ", i);
+    snprintf(source + at, sizeof source - at, "%s", sigma ? "Nat\n" : lambda ? ": Nat) => x0\n" : ": Nat) -> Nat\n");
+  }
+  Arena arena;
+  Diag diag;
+  TokenList toks = {0};
+  DeclList decls = {0};
+  FmtText out;
+  arena_init(&arena, (size_t)1 << 29);
+  diag_init(&diag);
+  fmt_text_init(&out, &arena);
+  int ok = lex_source(&arena, "fmt-limit", source, strlen(source), &toks, &diag)
+    && parse_source(&arena, "fmt-limit", ORIGIN_PROGRAM, &toks, &decls, &diag)
+    && fmt_program(&out, decls.items, decls.count, &toks);
+  if (ok) {
+    int valid = fmt_validate(&out, "fmt-limit", &diag);
+    ok = want == NULL ? valid && !diag.set : !valid && diag.set && strcmp(diag.code, want) == 0;
+  }
+  if (!ok) fprintf(stderr, "FAIL fmt %s limit: want %s, got %s\n", kind,
+                   want == NULL ? "accepted" : want, diag.code == NULL ? "accepted" : diag.code);
+  arena_release(&arena);
+  return ok;
+}
+
+static int diag_fix_reset(void) {
+  Diag diag;
+  Span span;
+  int ok;
+  memset(&span, 0, sizeof span);
+  diag_init(&diag);
+  diag_fix(&diag, span, "x");
+  diag_fail(&diag, "TYPE_MISMATCH", NULL, "first");
+  ok = diag.fix_set == 1;
+  diag.set = 0;
+  diag_fail(&diag, "HIT_INDEX", NULL, "second");
+  ok = ok && diag.fix_set == 0 && strcmp(diag.code, "HIT_INDEX") == 0;
+  if (!ok) fprintf(stderr, "FAIL diag fix reset: fix_set %d, code %s\n", diag.fix_set, diag.code);
+  return ok;
+}
+
+static int signature_fixes(void) {
+  const char *prelude = "def isSet : Type 0 -> Type 0 := fun A => Unit\n"
+    "def Constitution : Type 0 := Unit\n";
+  const char *slots[] = {"act", "outcomeSet", "menu"};
+  int passed = 1;
+  for (size_t i = 0; i < sizeof slots / sizeof slots[0]; i++) {
+    Arena arena;
+    Diag diag;
+    TokenList tokens = {0};
+    DeclList decls = {0};
+    Machine machine;
+    char source[1024], fixed[2048];
+    size_t from = 0, to = 0;
+    snprintf(source, sizeof source, "def Member : Type 0 := Unit\n"
+      "def Choice : Type 0 := Unit\ndef Group : Type 0 := Unit\n"
+      "def Outcome : Type 0 := Unit\ndef %s : Nat := 0\n", slots[i]);
+    arena_init(&arena, (size_t)1 << 24);
+    diag_init(&diag);
+    int ok = lex_source(&arena, "prelude", prelude, strlen(prelude), &tokens, &diag)
+      && parse_source(&arena, "prelude", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+      && lex_source(&arena, "program", source, strlen(source), &tokens, &diag)
+      && parse_source(&arena, "program", ORIGIN_PROGRAM, &tokens, &decls, &diag);
+    ok = ok && !check_program(&arena, &decls, &machine, &diag, CHECK_KIT)
+      && diag.code != NULL && strcmp(diag.code, "REFUSE_SIG") == 0 && diag.fix_set
+      && fix_offset(source, strlen(source), diag.fix_span.line, diag.fix_span.col, &from)
+      && fix_offset(source, strlen(source), diag.fix_span.end_line, diag.fix_span.end_col, &to)
+      && to >= from;
+    if (ok) {
+      snprintf(fixed, sizeof fixed, "%.*s%s%s", (int)from, source, diag.fix, source + to);
+      ok = checked_in(prelude, fixed, ORIGIN_PROGRAM, CHECK_KIT, "TYPE_MISMATCH");
+    }
+    if (!ok) fprintf(stderr, "FAIL signature fix: %s\n", slots[i]);
+    passed &= ok;
+    arena_release(&arena);
+  }
+  return passed;
+}
+
+static int codes_check(void) {
+  static const char *const SEC7[10] = {
+    "REFUSE_PARTIAL", "REFUSE_DATA", "REFUSE_BASE", "REFUSE_FOREIGN", "REFUSE_PIN",
+    "REFUSE_CLOCK", "REFUSE_FLOAT", "REFUSE_BOUND", "REFUSE_LAW", "REFUSE_FORGE"
+  };
   int ok = 1;
+  size_t i;
+  size_t sec7 = 0;
+  for (i = 0; i < code_count(); i++) {
+    const CodeRow *row = code_at(i);
+    ok &= row != NULL && row->code != NULL && row->hint != NULL && row->hint[0] != '\0';
+    sec7 += row != NULL && row->is_section7 ? 1u : 0u;
+  }
+  ok &= sec7 == 10u;
+  for (i = 0; i < 10u; i++) {
+    const CodeRow *row = code_find(SEC7[i]);
+    ok &= row != NULL && row->is_section7 == 1 && row->hint != NULL && row->hint[0] != '\0';
+  }
+  ok &= strcmp(code_refusal_class("REFUSE_KIT", 0, 0), "REFUSE_BASE") == 0;
+  ok &= strcmp(code_refusal_class("PATH_END", 1, 1), "REFUSE_BOUND") == 0;
+  ok &= strcmp(code_refusal_class("PATH_END", 0, 1), "REFUSE_LAW") == 0;
+  ok &= code_refusal_class("LEX_CHAR", 0, 0) == NULL;
+  ok &= code_hint("LEX_CHAR", NULL) != NULL;
+  if (!ok) fputs("FAIL codes catalog checks\n", stderr);
+  return ok;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "dump") == 0) return dump(argv[2]);
+  if (argc == 4 && strcmp(argv[1], "fix") == 0) return fix(argv[2], argv[3]);
+  if (argc != 1) {
+    fputs("usage: fronttool [dump FILE | fix FILE FIXFILE]\n", stderr);
+    return 2;
+  }
+  int ok = 1;
+  ok &= fmt_limit("sigma", 400u, NULL);
+  ok &= fmt_limit("sigma", 510u, "PARSE_DEPTH");
+  ok &= fmt_limit("pi", 1001u, "PARSE_DEPTH");
+  ok &= fmt_limit("lambda", 1001u, "PARSE_DEPTH");
+  ok &= fmt_limit("size", 0u, "FMT_SIZE");
+  ok &= diag_fix_reset();
+  ok &= signature_fixes();
+  ok &= codes_check();
   ok &= checked_fixture("test/ir/lazy.lang");
   ok &= checked_fixture("test/ir/proof-trap.lang");
   /* Diagnostics can print binders while constructor slots are still unnamed. */
   ok &= domain("state State := makeState (value : fun (x : Nat) => x)", "TYPE_MISMATCH");
-  /* Time words are forbidden in local scopes as well as declarations. */
-  ok &= domain("def bad : (now : Nat) -> Nat := fun x => x", "REFUSE_TIME");
-  ok &= domain("def bad : Nat -> Nat := fun clock => clock", "REFUSE_TIME");
-  ok &= domain("def bad : Nat -> Nat := fun time => 0", "REFUSE_TIME");
-  ok &= domain("def bad : Path Nat 0 0 := fun (block : I) => 0", "REFUSE_TIME");
-  ok &= domain("family Test (timestamp : Type 0) := makeTest (payload : timestamp)", "REFUSE_TIME");
-  ok &= domain("def bad : Path Nat 0 0 := fun epoch => 0", "REFUSE_TIME");
+  /* Wall-clock words are forbidden in local scopes as well as declarations (Q-S12-1 (a)). */
+  ok &= domain("def bad : (now : Nat) -> Nat := fun x => x", "REFUSE_CLOCK");
+  ok &= domain("def bad : Nat -> Nat := fun clock => clock", "REFUSE_CLOCK");
+  ok &= domain("def bad : Nat -> Nat := fun time => 0", "REFUSE_CLOCK");
+  ok &= domain("def bad : Path Nat 0 0 := fun (block : I) => 0", "REFUSE_CLOCK");
+  ok &= domain("family Test (timestamp : Type 0) := makeTest (payload : timestamp)", "REFUSE_CLOCK");
+  ok &= domain("def bad : Path Nat 0 0 := fun epoch => 0", "REFUSE_CLOCK");
+  ok &= domain("def bad : Type 0 := Instant", "REFUSE_CLOCK");
+  ok &= domain("def bad : Type 0 := f64", "REFUSE_FLOAT");
+  ok &= domain("def bad : Nat := 1.5", "REFUSE_FLOAT");
+  ok &= domain("def bad : Unit -> Unit := fun x => forgeSig x", "REFUSE_FORGE");
+  ok &= domain("def bad : Type 0 := consensus", "REFUSE_BASE");
+  ok &= domain("def bad : Path Unit unit unit := unprovedBound", "REFUSE_BOUND");
+  ok &= domain("def bad : Path Unit unit unit := sorry", "REFUSE_LAW");
   /* Counting an open higher cell must preserve its path boundaries. */
   ok &= len_roundtrip(
     "(r : FreeMon Unit) -> (p : Path (FreeMon Unit) (fmUnit Unit) r) -> Path Nat 0 (len Unit r)",

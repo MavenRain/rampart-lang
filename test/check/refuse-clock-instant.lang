@@ -1,0 +1,2 @@
+-- REFUSE_CLOCK (S12, Q-S12-1 (a)): Instant is a wall-clock word.
+def bad : Type 0 := Instant

@@ -1,0 +1,3 @@
+-- REFUSE_FOREIGN (S12, Q-S12-3 (a)): fold on opaque carrier PeerId.
+def bad : PeerId -> Unit :=
+  fun (p : PeerId) => fold (fun k => unit) p

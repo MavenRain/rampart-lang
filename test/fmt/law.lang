@@ -1,0 +1,3 @@
+law def longLaw : (a : Nat) -> (b : Nat) -> (c : Flag) -> Path Flag (natLe a a) flagYes := fun (a : Nat) (b : Nat) (c : Flag) => elim (fun (f : Flag) => Path Flag (natLe a a) flagYes) (natLeRefl a) (natLeRefl a) c
+def rec loop : Nat -> Nat := fun (x : Nat) => x
+family WideFam := wf0 | wf1 (x1 : Nat) | wf2 (x2 : Nat) | wf3 (x3 : Nat) | wf4 (x4 : Nat) | wf5 (x5 : Nat)

@@ -5,13 +5,14 @@ TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
-FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c
+FRONT = src/front/base.c src/front/codes.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/fmt.c src/front/lower.c
 TARGET = src/wasm.c
 PINS = src/pins.c src/sha256.c
+REPORT = src/pinmap.c src/jsonin.c src/jcs.c src/jsonout.c src/report.c
 LIA = src/lia.c
-SRC = src/main.c $(FRONT) $(TARGET) $(PINS) $(LIA)
+SRC = src/main.c $(FRONT) $(TARGET) $(PINS) $(REPORT) $(LIA)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
-PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/fmt.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
 PIN_TOOL = test/pintool.c $(PINS)
 HEADERS = $(wildcard src/*.h src/front/*.h)

@@ -1,0 +1,2 @@
+-- REFUSE_BOUND (S12, Q-S12-6 (a)): undischarged arithmetic bound obligation.
+def bad : Path Unit unit unit := unprovedBound

@@ -1,0 +1,3 @@
+-- REFUSE_FOREIGN (S12, Q-S12-3 (a)): elim on opaque carrier PeerId.
+def bad : PeerId -> Unit :=
+  fun (p : PeerId) => elim (fun (q : PeerId) => Unit) (fun k => unit) p

@@ -1,0 +1,2 @@
+state State := makeState (x : Nat)
+state State := makeState2 (y : Nat)

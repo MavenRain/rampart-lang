@@ -1,0 +1,5 @@
+-- Positive guest test (S12, Q-S12-3 (a)): domain equalities on opaque carriers pass in guest mode.
+def okPeer : PeerId -> PeerId -> Sum Unit Unit := peerIdEq
+def okIp : IpAddr -> IpAddr -> Sum Unit Unit := ipAddrEq
+def okMulti : Multiaddr -> Multiaddr -> Sum Unit Unit := multiaddrEq
+def okBls : BlsPublicKey -> BlsPublicKey -> Sum Unit Unit := blsKeyEq

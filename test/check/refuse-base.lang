@@ -1,0 +1,2 @@
+-- REFUSE_BASE (S12, Q-S12-2 (a)): consensus is outside the pinned base table.
+def bad : Type 0 := consensus

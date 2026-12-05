@@ -1,0 +1,3 @@
+-- REFUSE_FOREIGN (S12, Q-S12-3 (a)): raw key projection on opaque carrier PeerId.
+def bad : (A : Type 0) -> (A -> Unit) -> PeerId -> Unit :=
+  fun (A : Type 0) (f : A -> Unit) (p : PeerId) => f (peerIdKey p)

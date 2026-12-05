@@ -26,7 +26,28 @@ typedef enum {
 
 /* Checks the domain declarations, then the program, into M, in mode MODE.
    Returns 1, or 0 after a diagnostic. */
+/* The progress counts and refusal context of `langc check --json` (S12). */
+typedef struct {
+  int parsed;
+  int typed;
+  int laws_discharged;
+  int laws_total;
+  int fail_in_bound; /* failing def has Path Flag (natLe|wideLe|sgnLe ...) flagYes type */
+  int fail_in_law;   /* failing def has Path/PathP codomain */
+  size_t stop;       /* decl index where check stopped (decls->count on ok) */
+} CheckProgress;
+
 int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, CheckMode mode);
+/* check_program, then the progress counts of `langc check --json` (S12):
+   parsed and typed count the program decls (a block counts each sort),
+   laws_discharged the typed program defs whose type ends in a Path, and
+   laws_total adds untyped program defs from the failing decl onward whose
+   syntactic codomain head is Path or PathP. */
+int check_program_progress(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, CheckMode mode, CheckProgress *progress);
+/* 1 when the checked type T evaluates to a Path/PathP codomain. */
+int check_type_is_law(Machine *m, const Value *t);
+/* 1 when the syntactic type T has a Path or PathP codomain head. */
+int check_syntax_is_law(const Term *t);
 /* Returns 1 when TYPE is the type of an entry. */
 int entry_of(Machine *m, const Value *type, Entry *out);
 /* Evaluates the definition NAME on ARGS and prints the result. Returns 0, 1

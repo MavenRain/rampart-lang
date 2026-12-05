@@ -1,0 +1,3 @@
+def law1 : Path Unit unit unit := refl
+def broken : Type 0 := f64
+def law2 : Path Unit unit unit := refl

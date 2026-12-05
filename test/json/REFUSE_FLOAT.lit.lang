@@ -1,0 +1,1 @@
+def bad : Unit := 1.5

@@ -1,0 +1,1 @@
+def bad : PeerId -> PeerId -> Sum Unit Unit := peerIdEq

@@ -1,0 +1,6 @@
+-- leading comment   
+def a : Unit := -- inside comment  
+  unit -- inline trailing
+-- second decl comment
+def b : Unit := a
+-- file tail comment   

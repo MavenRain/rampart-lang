@@ -1,0 +1,2 @@
+-- REFUSE_FLOAT (S12, Q-S12-5 (a)): decimal floating-point literal.
+def bad : Unit := 1.5

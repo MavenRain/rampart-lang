@@ -60,6 +60,14 @@ while read -r file code; do
 done <test/check/expect.txt
 echo "kit-only refusals: $kit_only checked"
 
+# Positive guest check row (S12, Q-S12-3 (a): opaque carrier domain equalities pass in guest mode).
+status=0
+out=$(build/langc check test/check/foreign-eq-ok.lang 2>&1) || status=$?
+if [ "$status:$out" != "0:ok" ]; then
+  echo "FAIL foreign-eq-ok.lang: want ok in guest mode, got exit $status: $out"
+  fail=$((fail + 1))
+fi
+
 # Positive kit check rows (S11b U2: Flag dependent elim and R1..R10 base rules).
 kit_ok=0
 for okfile in flag-elim-ok.lang base-rule-law-ok.lang; do
@@ -80,12 +88,12 @@ if ! rg -q -F 'the path at i1 is some 1201, but the type needs some 1200' "$tmp/
   fail=$((fail + 1))
 fi
 
-# A REFUSE_TIME refusal names the op-count form.
+# A REFUSE_CLOCK refusal names the Tick / Params.ticksPerSecondOf rule (Q-S12-1 (a)).
 build/langc $(kit test/check/kit.txt time-block.lang) check test/check/time-block.lang 2>"$tmp/err" >/dev/null || true
-if rg -q -F 'count operations: a position is `len r` (an OpPos) and a deadline is a count of later operations' "$tmp/err"; then
-  echo "time hint: 1 checked"
+if rg -q -F 'count Tick events instead and convert seconds using Params.ticksPerSecondOf' "$tmp/err"; then
+  echo "clock hint: 1 checked"
 else
-  echo "FAIL time-block.lang: the message does not name the op-count form"
+  echo "FAIL time-block.lang: the message does not name the Tick/ticksPerSecondOf form"
   fail=$((fail + 1))
 fi
 
@@ -459,6 +467,224 @@ build/langc lia test/lia/false.lang NoSuchDef >/dev/null 2>"$tmp/err" || status=
 status=0
 build/langc lia test/lia/false.lang NatLeSelf >/dev/null 2>"$tmp/err" || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL lia name only in prelude: want exit 2, got $status"; fail=$((fail + 1)); }
+
+# S12 U2: refusal code catalog completeness (`src/front/codes.c` covers every
+# REFUSE_ code emitted under src/) and plain `check --pins FILE` rows (Q-S12-4).
+rg -o --no-filename 'REFUSE_[A-Z0-9_]+' src -g '!codes.c' | sort -u >"$tmp/codes.src"
+awk -F '"' '$1 == "    " && $2 ~ /^REFUSE_/ {print $2}' src/front/codes.c | sort -u >"$tmp/codes.rows"
+cmp -s "$tmp/codes.src" "$tmp/codes.rows" || { echo "FAIL codes: REFUSE_ codes in src do not match src/front/codes.c"; fail=$((fail + 1)); }
+echo "refusal codes: $(($(wc -l <"$tmp/codes.rows"))) matched"
+
+pin_check=0
+status=0
+out=$(build/langc check --pins pins/spans.tsv test/json/pins-ok.lang 2>&1) || status=$?
+if [ "$status:$out" = "0:ok" ]; then pin_check=$((pin_check + 1)); else echo "FAIL check --pins ok: exit $status: $out"; fail=$((fail + 1)); fi
+status=0
+out=$(build/langc check --pins test/json/pins-changed.tsv test/json/pins-local.lang 2>&1) || status=$?
+if [ "$status:$out" = "0:ok" ]; then pin_check=$((pin_check + 1)); else echo "FAIL check --pins local: exit $status: $out"; fail=$((fail + 1)); fi
+for pair in "test/json/pins-changed.tsv:test/json/REFUSE_PIN.lang" "test/json/pins-absent.tsv:test/json/REFUSE_PIN.absent.lang"; do
+  pfile=${pair%%:*}
+  tfile=${pair#*:}
+  status=0
+  build/langc check --pins "$pfile" "$tfile" >"$tmp/out" 2>"$tmp/err" || status=$?
+  first=$(head -n 1 "$tmp/err")
+  case "$status:$first" in
+    "1:langc: REFUSE_PIN: "*) pin_check=$((pin_check + 1)) ;;
+    *) echo "FAIL check --pins $pfile $tfile: want exit 1 REFUSE_PIN, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+done
+status=0
+cat test/json/pins-changed.tsv pins/spans.tsv >"$tmp/pins-duplicate.tsv"
+build/langc check --pins "$tmp/pins-duplicate.tsv" test/json/REFUSE_PIN.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+if [ "$status" -eq 2 ] && rg -q -F 'duplicate pin row AllPeers::process_penalty' "$tmp/err"; then
+  pin_check=$((pin_check + 1))
+else
+  echo "FAIL check --pins duplicate: want exit 2 USAGE, got $status: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+fi
+echo "check --pins: $pin_check checked"
+
+# S12 U3: `langc check --json` (Q-S0-17 (a), Q-S12-4, Q-S12-6, Q-S12-7).
+check_json_row() {
+  row=$1
+  shift
+  case $row in
+    pins-ok) set -- --pins pins/spans.tsv "$@" ;;
+    pins-local | REFUSE_PIN | REFUSE_PIN.kad) set -- --pins test/json/pins-changed.tsv "$@" ;;
+    REFUSE_PIN.absent) set -- --pins test/json/pins-absent.tsv "$@" ;;
+  esac
+  set -- check --json "$@"
+  case $row in
+    kit | REFUSE_PARTIAL | REFUSE_BOUND.path | REFUSE_LAW.path | REFUSE_SIG | REFUSE_STATE | REFUSE_PIN.kad)
+      set -- --kit "$@" ;;
+  esac
+  build/langc "$@"
+}
+jrows=0
+for f in test/json/*.lang; do
+  stem=$(basename "$f" .lang)
+  case $stem in
+    ok | kit | pins-ok | pins-local) want=0 ;;
+    *) want=1 ;;
+  esac
+  status=0
+  check_json_row "$stem" "$f" >"$tmp/json.out" 2>"$tmp/json.err" || status=$?
+  if [ "$status" -eq "$want" ] && [ ! -s "$tmp/json.err" ] && cmp -s "${f%.lang}.json" "$tmp/json.out"; then
+    jrows=$((jrows + 1))
+  else
+    echo "FAIL json $f: want exit $want and ${f%.lang}.json, got exit $status: $(head -c 120 "$tmp/json.out") $(head -n 1 "$tmp/json.err")"
+    fail=$((fail + 1))
+  fi
+done
+sec7=0
+for code in REFUSE_PARTIAL REFUSE_DATA REFUSE_BASE REFUSE_FOREIGN REFUSE_PIN REFUSE_CLOCK REFUSE_FLOAT REFUSE_BOUND REFUSE_LAW REFUSE_FORGE; do
+  if [ -f "test/json/$code.lang" ] && [ -f "test/json/$code.json" ]; then
+    sec7=$((sec7 + 1))
+  else
+    echo "FAIL json: missing row for section 7 code $code"
+    fail=$((fail + 1))
+  fi
+done
+jfixes=0
+for x in test/json/*.fix; do
+  stem=$(basename "$x" .fix)
+  code=${stem%%.*}
+  if ! build/fronttool fix "test/json/$stem.lang" "$x" >"$tmp/fixed.lang" 2>"$tmp/json.err"; then
+    echo "FAIL json fix $x: fronttool fix failed: $(head -n 1 "$tmp/json.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  status=0
+  check_json_row "$stem" "$tmp/fixed.lang" >"$tmp/fixed.json" 2>"$tmp/json.err" || status=$?
+  if [ ! -s "$tmp/json.err" ] && [ "$status" -le 1 ] && ! rg -qF "\"code\":\"$code\"" "$tmp/fixed.json"; then
+    jfixes=$((jfixes + 1))
+  else
+    echo "FAIL json fix $x: did not clear $code (exit $status): $(head -c 120 "$tmp/fixed.json")"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+build/langc check test/json/ok.lang --json >"$tmp/out" 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] && [ ! -s "$tmp/out" ] || { echo "FAIL json usage trailing --json: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc check --json "$tmp/missing.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] && [ ! -s "$tmp/out" ] || { echo "FAIL json missing file: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc check --json --pins "$tmp/missing.tsv" test/json/ok.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+[ "$status" -eq 2 ] && [ ! -s "$tmp/out" ] || { echo "FAIL json missing pins: want exit 2, got $status"; fail=$((fail + 1)); }
+echo "json rows: $jrows checked (section 7: $sec7 of 10, fixes: $jfixes)"
+
+# S12 U4: `langc fmt` (Q-S12-8 (a)). Verify idempotence, `--check`, and scoped
+# AST round-trip across all accepted repo .lang files without rewriting them in
+# place (preserves the 24 lia_extract_def goldens in domain/domain.lang).
+same_dump() {
+  build/fronttool dump "$1" >"$tmp/d1.txt" 2>&1 && build/fronttool dump "$2" >"$tmp/d2.txt" 2>&1 &&
+    cmp -s "$tmp/d1.txt" "$tmp/d2.txt"
+}
+differ_dump() {
+  build/fronttool dump "$1" >"$tmp/d1.txt" 2>&1 && build/fronttool dump "$2" >"$tmp/d2.txt" 2>&1 &&
+    ! cmp -s "$tmp/d1.txt" "$tmp/d2.txt"
+}
+fmt_idemp=0
+fmt_trips=0
+fmt_refused=0
+for f in domain/domain.lang examples/*.lang test/*/*.lang; do
+  status=0
+  build/langc fmt "$f" >"$tmp/fmt1.lang" 2>"$tmp/fmt.err" || status=$?
+  listed=0
+  rg -qxF -- "$f" test/fmt/refused.txt && listed=1
+  if [ "$status" -ne 0 ]; then
+    fmt_refused=$((fmt_refused + 1))
+    [ "$listed" -eq 1 ] || { echo "FAIL fmt $f: refused exit $status: $(head -n 1 "$tmp/fmt.err")"; fail=$((fail + 1)); }
+    continue
+  fi
+  [ "$listed" -eq 0 ] || { echo "FAIL fmt $f: accepted, but test/fmt/refused.txt lists it"; fail=$((fail + 1)); }
+  status=0
+  build/langc fmt "$tmp/fmt1.lang" >"$tmp/fmt2.lang" 2>"$tmp/fmt.err" || status=$?
+  chk_status=0
+  build/langc fmt "$tmp/fmt1.lang" --check >"$tmp/chk.out" 2>"$tmp/chk.err" || chk_status=$?
+  if [ "$status" -eq 0 ] && cmp -s "$tmp/fmt1.lang" "$tmp/fmt2.lang" && [ "$chk_status" -eq 0 ] && [ ! -s "$tmp/chk.out" ] && [ ! -s "$tmp/chk.err" ]; then
+    fmt_idemp=$((fmt_idemp + 1))
+  else
+    echo "FAIL fmt idempotence $f: status $status, --check $chk_status"
+    fail=$((fail + 1))
+  fi
+  if same_dump "$f" "$tmp/fmt1.lang"; then
+    fmt_trips=$((fmt_trips + 1))
+  else
+    echo "FAIL fmt round trip $f: AST dump changed after fmt"
+    fail=$((fail + 1))
+  fi
+done
+want_ref=$(($(wc -l <test/fmt/refused.txt)))
+[ "$fmt_refused" -eq "$want_ref" ] || { echo "FAIL fmt: $fmt_refused refused, test/fmt/refused.txt lists $want_ref"; fail=$((fail + 1)); }
+fmt_checked=0
+for f in examples/*.lang test/law/retain.lang; do
+  build/langc fmt "$f" >"$tmp/fmtchk.lang" 2>"$tmp/fmt.err"
+  karg=""
+  case $f in
+    examples/*) karg=$(kit examples/kit.txt "${f#examples/}") ;;
+    test/law/*) karg=--kit ;;
+  esac
+  out=$(build/langc $karg check "$tmp/fmtchk.lang" 2>&1) || true
+  if [ "$out" = "ok" ]; then
+    fmt_checked=$((fmt_checked + 1))
+  else
+    echo "FAIL fmt check round trip $f: $out"
+    fail=$((fail + 1))
+  fi
+done
+fmt_rows=0
+fmt_checks=0
+for f in test/fmt/*.lang; do
+  case $f in test/fmt/piname.lang) continue ;; esac
+  c=${f%.lang}.canon
+  status=0
+  build/langc fmt "$f" >"$tmp/fmt.out" 2>"$tmp/fmt.err" || status=$?
+  if [ "$status" -eq 0 ] && cmp -s "$c" "$tmp/fmt.out"; then
+    fmt_rows=$((fmt_rows + 1))
+  else
+    echo "FAIL fmt row $f: output differs from $c, exit $status"
+    fail=$((fail + 1))
+  fi
+  status=0
+  build/langc fmt "$c" --check >"$tmp/fmt.out" 2>"$tmp/fmt.err" || status=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$tmp/fmt.out" ] && [ ! -s "$tmp/fmt.err" ]; then
+    fmt_checks=$((fmt_checks + 1))
+  else
+    echo "FAIL fmt --check $c: want exit 0 empty, got $status"
+    fail=$((fail + 1))
+  fi
+done
+printf 'test/fmt/check.lang:3: not canonical\n' >"$tmp/want.err"
+status=0
+build/langc fmt test/fmt/check.lang --check >"$tmp/fmt.out" 2>"$tmp/fmt.err" || status=$?
+if [ "$status" -eq 1 ] && [ ! -s "$tmp/fmt.out" ] && cmp -s "$tmp/want.err" "$tmp/fmt.err"; then
+  fmt_checks=$((fmt_checks + 1))
+else
+  echo "FAIL fmt --check test/fmt/check.lang: want exit 1 line 3, got $status: $(head -n 1 "$tmp/fmt.err")"
+  fail=$((fail + 1))
+fi
+if differ_dump test/fmt/lambda.canon test/fmt/piname.lang; then
+  fmt_rows=$((fmt_rows + 1))
+else
+  echo "FAIL fmt witness: piname.lang dump matched lambda.canon"
+  fail=$((fail + 1))
+fi
+if rg -qF '(x y : x)' test/fmt/capture.canon; then
+  fmt_rows=$((fmt_rows + 1))
+else
+  echo "FAIL fmt witness: capture.canon did not keep (x y : x)"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc fmt 2>/dev/null || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL fmt usage: want exit 2, got $status"; fail=$((fail + 1)); }
+status=0
+build/langc fmt test/fmt/check.lang --bad 2>/dev/null || status=$?
+[ "$status" -eq 2 ] || { echo "FAIL fmt bad flag: want exit 2, got $status"; fail=$((fail + 1)); }
+echo "fmt idempotent: $fmt_idemp passed, round trip: $fmt_trips passed, check round trip: $fmt_checked passed, refused: $fmt_refused checked"
+echo "fmt rows: $fmt_rows passed, fmt --check: $fmt_checks passed"
 
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is

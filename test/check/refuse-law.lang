@@ -1,0 +1,2 @@
+-- REFUSE_LAW (S12, Q-S12-6 (a)): unproved law placeholder.
+def bad : Path Unit unit unit := sorry

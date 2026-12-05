@@ -1,0 +1,1 @@
+def okPeer : PeerId -> PeerId -> Sum Unit Unit := peerIdEq

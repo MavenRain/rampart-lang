@@ -1,0 +1,2 @@
+state State := makeState (bal : Nat) history (seen : Nat)
+axiom ax : (a : Nat) -> (b : Nat) -> (c : Nat) -> (d : Nat) -> (e : Nat) -> Path Nat (natSub (natSub a b) c) (natSub (natSub a b) c)

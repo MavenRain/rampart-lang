@@ -1,0 +1,2 @@
+-- REFUSE_FORGE (S12, Q-S12-5 (a)): signature forgery contradicts assumed law S1.
+def bad : Unit -> Unit := fun (x : Unit) => forgeSig x

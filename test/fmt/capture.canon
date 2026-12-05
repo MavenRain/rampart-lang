@@ -1,0 +1,1 @@
+def h1 : (x y : x) -> Unit := fun (a b : a) => unit

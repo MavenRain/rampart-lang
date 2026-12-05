@@ -1,0 +1,2 @@
+def pair : Type 0 := (x : Unit) * (Path Unit x x)
+def appSig : (Type 0 -> Type 0) -> Type 0 := fun (f : Type 0 -> Type 0) => f ((x : Unit) * Unit)

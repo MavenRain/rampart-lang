@@ -1,0 +1,1 @@
+def bad : Path Flag (natLe 5 3) flagYes := refl

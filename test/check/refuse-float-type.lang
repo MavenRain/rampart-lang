@@ -1,0 +1,2 @@
+-- REFUSE_FLOAT (S12, Q-S12-5 (a)): f64 is a floating-point type.
+def bad : Type 0 := f64

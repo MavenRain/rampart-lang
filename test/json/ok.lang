@@ -1,0 +1,3 @@
+def okPeer : PeerId -> PeerId -> Sum Unit Unit := peerIdEq
+def okLaw : (p : PeerId) -> Path (Sum Unit Unit) (peerIdEq p p) (peerIdEq p p) :=
+  fun (p : PeerId) => refl

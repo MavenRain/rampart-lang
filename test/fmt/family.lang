@@ -1,0 +1,5 @@
+sealed family Box (A : Type 0) := boxOf (boxVal : A)
+cofamily Stream2 (A : Type 0) := s2Corec (s2Head : A) (s2Tail : Stream2 A)
+family Even : Size -> Type 0 := evenZ : Even sz0 | evenS (n : Size) (o : Odd n) : Even (szS n)
+and Odd : Size -> Type 0 := oddS (n : Size) (e : Even n) : Odd (szS n)
+family Loop := pt | seg (i : I) [~i -> pt, i -> pt]

@@ -1,0 +1,2 @@
+def processPenaltyLocal : Unit -> Unit := fun PeerId => PeerId
+def useLocal : Unit -> Unit := processPenaltyLocal

@@ -1,0 +1,2 @@
+def scoreLawDemo : (p : Params) -> (sp : ScoreParams) -> (x : Penalty) -> (s : Score) -> Path Score (scoreApplyPenalty p sp x s) (scoreApplyPenalty p sp x s) :=
+  fun (p : Params) (sp : ScoreParams) (x : Penalty) (s : Score) => refl
