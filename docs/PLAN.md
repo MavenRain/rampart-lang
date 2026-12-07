@@ -90,7 +90,7 @@ mechanisms, and 12 non-trapping status-1 overflow steps), and
 12 trace replays). Zero edits to `domain/domain.lang`, `domain/t1.lang`,
 `docs/T1-ABI.md`, `src/wasm.c`, and `src/wasmop.h`. The S14 gate passes
 (section 10, S14 gate counts).
-Next: S17 (section 14).
+Next: S18 (section 14).
 
 ## 1. Rulings and questions
 
@@ -242,6 +242,13 @@ Next: S17 (section 14).
 | 2026-12-06 | Q-S16-4 (a): `explain`, `list-base`, `show-law`, and `show-span` give plain text lines from `src/front/codes.c` (all 22 `REFUSE_*` rows) and the new `src/front/plantab.{h,c}` (all 54 base rows of section 13, checked against `PIN_ROWS[54]` and `pins/spans.tsv`, and all 17 laws in 4 buckets: 10 DISCHARGED, 2 ASSUMED, 2 AT TARGET, 3 EXTERNAL); `show-span` accepts an exact row name or a 1-based index `1` to `54` and includes the pin commit and SHA-256 from `pins/spans.tsv` (`UNAVAILABLE` if the file is absent). | USER, S16 |
 | 2026-12-06 | Q-S16-5 (a): Put the Agent Skill at `skills/rampart-lang/SKILL.md` and the 5 graded examples (`g1-policy.lang` to `g5-freshness.lang`, with `kit.txt`) in `examples/skill/`; verify the quoted code, the command output, and the exit codes with the C99 tool `test/skilltool.c` (`pipe` + `fork` + `execv`, no `popen`, no `system`, no `/tmp`) and 3 negative fixtures in `test/skill/`. | USER, S16 |
 | 2026-12-06 | Q-S16-6 (a): Add `docs/MCP.md` and the C99 tool `test/mcptool.c` (`pipe` + `fork` + `execv`, no `system()`, no `/tmp` paths) with 12 golden rows in `test/mcp/` and 3 unit tests; `AGENTS.md` and `README.md` do not change before S21 (section 14). | USER, S16 |
+| 2026-12-07 | Q-S17-0 (a): Accept the committed S16 tree `00bf47ea` (`dda747b`, parent `acff22c`) as the S17 base. | USER, S17 |
+| 2026-12-07 | Q-S17-1 (a): Pin x402 v2 (`x402Version: 2`, scheme `exact`) from `coinbase/x402`: send `PAYMENT-REQUIRED` (Base64 JSON) and the same `PaymentRequired` JSON body on HTTP 402; accept `PAYMENT-SIGNATURE` on requests; send `PAYMENT-RESPONSE` on paid 200 replies; use CAIP-2 network names (`eip155:8453` for `base`, `eip155:84532` for `base-sepolia`), USDC asset addresses (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` mainnet, `0x036CbD53842c5426634e7929541eC2318f3dCF7e` testnet), and facilitator `POST /verify` (`isValid`, `invalidReason`, `payer`) and `POST /settle` (`success`, `errorReason`, `transaction`, `network`, `payer`). Closes OI-1. | USER, S17 |
+| 2026-12-07 | Q-S17-2 (a): Build the facilitator HTTP/1.1 client in C99 with libc and POSIX 200809L TCP sockets (`src/x402.{h,c}`, `http://` only; remote HTTPS facilitators run behind a local TLS egress proxy). Keep zero external dependencies in `Makefile` and `build/langc`. | USER, S17 |
+| 2026-12-07 | Q-S17-3 (a): Keep `src/mcp.h` and `src/mcp.c` byte-unchanged (`McpConfig.allow_path = 0`, Q-S16-2 (a)). Expose `GET /health` (free), `POST /mcp` (`initialize`, `ping`, `tools/list`, and notifications free; `tools/call` gated at the Q-S0-27 (a) tool prices), and 7 direct routes `POST /v1/tools/{check,fmt,explain,list-base,show-law,show-span,drift}` (`check` wraps `langc check --json` without linking `src/rampartd/*`). Keep `serverInfo.version` `"S16"` and `tools/list` inside `src/mcp.c` unchanged. | USER, S17 |
+| 2026-12-07 | Q-S17-4 (a): Refuse `drift` on `/v1/tools/drift` and `/mcp` `tools/call` with HTTP 503 before x402 verify or settle when `RAMPART_TN` is unset or empty, so callers pay nothing on an unconfigured server. When `RAMPART_TN` is set, gate `drift` at $0.20 (`200000`) and run `pins_drift_to` (read-only `git` via `fork` + `execvp`, no client path). Allow `show-span` to read server-local `pins/spans.tsv` (`UNAVAILABLE` if absent). Allow `build/langc [--kit] serve` (default `CHECK_GUEST`, matching `langc mcp`). | USER, S17 |
+| 2026-12-07 | Q-S17-5 (a): Add an optional `--count-log PATH` flag (default off; nothing leaves the host, Q-S0-32 (a)). Append one 7-column ASCII TSV line per handled reply: `<seq>\t<method>\t<route>\t<tool>\t<http_status>\t<x402_state>\t<amount>` with no payer address and no PII. | USER, S17 |
+| 2026-12-07 | Q-S17-6 (a): Run paid calls in the sequence pre-flight check, `/verify`, tool run, `/settle`, then HTTP 200 with `PAYMENT-RESPONSE` (no charge on invalid params, unconfigured `drift`, or internal 500; settle on completed tool runs including valid guest refusals). Keep S17 `make check` 100% offline with loopback `build/x402stub` and `build/servetool`; keep the public `base-sepolia` test-network gate row in S19 (Q-S0-35 (a)). | USER, S17 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2265,6 +2272,20 @@ their `.out` goldens through `build/mcptool`), `mcp unit: 3 passed` (in
 regressions passed, pin tests 32 passed, `rampartd tests: 297 passed`.
 815.55 s real, max RSS 2.60 GiB (2791473152 bytes <= 4 GiB), exit 0.
 
+S17 gate counts (full serial `make check`, `RAMPART_TN`,
+`RAMPART_PAY_TO`, and `RAMPART_FACILITATOR_URL` unset so pins SKIPPED).
+`check-clang` 0 warnings (`tcc` and `clang -Wall -Wextra -Wswitch-enum
+-Werror` across all 11 targets including `test/x402stub.c` and
+`test/servetool.c`). All 26 S15 rows and all 12 S16 rows keep their S16
+counts. New S17 rows: `serve unit: 6 passed` (in `test/gate.sh` and
+again as `build/servetool --unit` in `make check`), `serve startup: 5 of
+5`, `serve routes: 7 of 7`, `serve http: 6 passed`, `serve x402: 14
+passed`, `serve count log: 1 of 1`, `serve negatives: 3 of 3`
+(`bad-402`, `bad-replay`, `bad-path`). `pins: SKIPPED (no RAMPART_TN)`,
+`gate: 0 failures`, review/domain/path regressions passed, `pin tests:
+32 passed`, `rampartd tests: 297 passed`, `mcp unit: 3 passed`. 628.47 s
+real, max RSS 2.62 GiB (2810462208 bytes <= 4 GiB), exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2464,7 +2485,7 @@ lines (row 24).
 | S14 | `rampartd`: C99 Wasm interpreter, T1 ABI host, stateful trace replay, and `test/traces/` (Q-S0-18, Q-S0-21, Q-S14-0 to Q-S14-5 (a)): standalone C99 interpreter (`src/rampartd/wasm_interp.{h,c}`, 35-opcode subset of `src/wasmop.h`, `WASM_VSTACK_CAP = 65535`, `wasm_module_check_notrap` divisor-guard verifier), frozen 47-entry / 23-list host marshaler (`src/rampartd/abi.{h,c}`), stateful replay engine (`src/rampartd/replay.{h,c}` exposing `RampartReplayReport` for S15 T2 JSON), CLI (`src/rampartd/main.c`: `check`, `call`, `replay`), self-contained C unit tool (`test/rampartdtool.c`, 255 checks), 12-trace corpus (`test/traces/*.trace` + `expect.txt`, 342 steps covering all 47 T1 entries, section 8.5 demo, all 10 law mechanisms, and non-trapping status-1 overflow), and `test/gate.sh` 4-way parity (60 + 6 + 1898 rows, 4 + 8 notrap checks, 12 trace replays); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), and `src/wasmop.h` (`afde4bae`) | DONE |
 | S15 | T2 JSON report (Q-S0-17, Q-S15-0 to Q-S15-10 (a)): shared `src/schema.h` (`RAMPART_SCHEMA_VERSION 1`, included by `src/report.h` without changing `src/report.c` or S12 goldens); RFC 8785 JCS T2 report writer and `--properties` reader (`src/rampartd/t2report.{h,c}`) linked with `JSONLIB` (`src/front/base.c`, `src/jsonin.c`, `src/jcs.c`, `src/jsonout.c`); `rampartd replay [--json] [--verbose] [--limit N] [--properties FILE]` (`src/rampartd/main.c`: OK rc 0, FAIL rc 1 with one JCS line and empty stderr; ERROR/usage/IO/OOM/bad `--properties` rc 2 with empty stdout); 19 `resource_bound` tables with `ABI_CAP_*` caps, 7 `measures` fields (host counts as numbers, guest/trace words as decimal strings, signed `score_min_seen`), `findings: []` (OI-36), demo A1/E2 limits noted (OI-37); 42 new C unit tests in `test/rampartdtool.c` (297 passed); FAIL fixture `test/traces/demo-fail.trace` + row 13 in `test/traces/expect.txt`; 15 T2 goldens in `test/t2/` + `test/gate.sh` (`rampartd t2: 15 golden, 4 error`, C2 parity with `langc check --json`, stdin parity, section 8.5 demo values); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/report.c`, and `src/rampartd/replay.{h,c}` | DONE |
 | S16 | `langc mcp` and `SKILL.md`: MCP stdio server `langc mcp` (`src/mcp.{h,c}`: JSON-RPC 2.0, one JSON line for each message, protocol version `2025-11-25`, no session state) with 7 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `show-span`, `drift`; `check` and `fmt` accept `path` or `source`); CLI verbs `explain`, `base`, `law`, and `span` (`src/main.c`) on `src/front/codes.c` (22 refusal codes) and the new `src/front/plantab.{h,c}` (54 base rows of section 13, 17 laws); `git` through `pipe` + `fork` + `execvp` with no shell for `langc pins gate` and `drift` (`src/pins.{h,c}`, no `popen`); `docs/MCP.md`; `test/mcptool.c` with 12 golden rows in `test/mcp/` and 3 unit tests; Agent Skill `skills/rampart-lang/SKILL.md` with 5 graded examples (`examples/skill/g1-policy.lang` to `g5-freshness.lang`, with `kit.txt`), 5 program quotes and 22 command rows checked by `test/skilltool.c`, and 3 negative fixtures in `test/skill/`; 12 new `test/gate.sh` rows (section 10, S16 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, and `README.md` | DONE |
-| S17 | `langc serve` and x402 with the C stub facilitator | |
+| S17 | `langc serve` and x402 with the C stub facilitator (Q-S17-0 to Q-S17-6 (a)): single-process C99 HTTP/1.1 server `langc [--kit] serve` (`src/serve.{h,c}`, `src/main.c`, `Makefile`: `GET /health`, `POST /mcp` with `McpConfig.allow_path = 0` and free discovery, 7 direct `POST /v1/tools/*` routes, 503 pre-charge on unconfigured `drift`, optional 7-column TSV `--count-log`); x402 v2 client and wire layer (`src/x402.{h,c}`, `src/b64.{h,c}`: libc and POSIX TCP sockets only, `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE`, CAIP-2 `base` and `base-sepolia`, pre-flight then `/verify` then tool run then `/settle`); `docs/SERVE.md`; loopback C99 stub facilitator `test/x402stub.c` and test harness `test/servetool.c` (6 unit checks, 10 stub checks, 5 integration rows, 3 negative controls); 7 new `test/gate.sh` rows (section 10, S17 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, `README.md`, and all S16 files (`src/mcp.{h,c}`, `docs/MCP.md`, `test/mcptool.c`, `test/mcp/*`, `skills/`, `examples/skill/*`, `test/skill/*`, `test/skilltool.c`, `src/pins.{h,c}`, `src/front/plantab.{h,c}`) | DONE |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
 | S19 | The public test-network row (if Q-S0-35 (a)) | |
 | S20 | Token comparison against Python and Rust | |
@@ -2475,6 +2496,9 @@ lines (row 24).
 
 - OI-1 The field names of the x402 402 body and of the facilitator routes.
   Check them against the x402 text in S17. Do not guess.
+  CLOSED (S17, Q-S17-1 (a)): pinned to x402 v2 (`x402Version: 2`,
+  `PAYMENT-REQUIRED`, `PAYMENT-SIGNATURE`, `PAYMENT-RESPONSE`,
+  `/verify`, `/settle`, CAIP-2 network IDs); see `docs/SERVE.md`.
 - OI-2 The `server.json` schema of the MCP Registry. Check it in S18.
 - OI-3 The `funding.json` schema. Check it in S18.
 - OI-4 CLOSED (S3). The kit row "a trap is equal to a trap" is gone. By
@@ -2482,6 +2506,8 @@ lines (row 24).
   failure.
 - OI-5 The facilitator URL and the payTo address are USER inputs. No
   default address in the repo.
+  S17: `langc serve` requires `--pay-to` / `RAMPART_PAY_TO` and
+  `--facilitator` / `RAMPART_FACILITATOR_URL` at startup.
 - OI-6 `doc-check.pl` was not run at S0 (pontoon S0 precedent).
 - OI-7 `langc pins verify` and the drift tool need `git` and a
   telcoin-network checkout that has the pin object. A deploy of the drift

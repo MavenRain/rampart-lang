@@ -18,6 +18,7 @@
 #include "pinmap.h"
 #include "pins.h"
 #include "report.h"
+#include "serve.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)3 << 30)
@@ -67,6 +68,7 @@ static int usage(FILE *err) {
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
         "       langc [--kit] fmt PROG [--check]\n"
         "       langc [--kit] mcp\n"
+        "       langc [--kit] serve --pay-to ADDR --facilitator URL [OPTIONS]\n"
         "       langc explain CODE\n"
         "       langc base\n"
         "       langc law ID\n"
@@ -540,6 +542,12 @@ int main(int argc, char **argv) {
   if (argc > 1 && strcmp(argv[1], "law") == 0) return argc == 3 ? run_law(argv[2], stdout, stderr) : usage(stderr);
   if (argc > 1 && strcmp(argv[1], "span") == 0) return argc == 3 ? run_span(argv[2], stdout, stderr) : usage(stderr);
   int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
+  /* S17 U2b: the HTTP server takes no program (src/serve.c). The tool
+     callback is the callback of `langc mcp` (Q-S17-3 and Q-S17-4 (a)). */
+  if (argc - kit > 1 && strcmp(argv[1 + kit], "serve") == 0) {
+    mcp_mode = kit ? CHECK_KIT : CHECK_GUEST;
+    return serve_main(argc - kit - 1, argv + kit + 1, mcp_tool);
+  }
   if (!parse_options(argc - kit, argv + kit, &opt, &diag)) {
     diag_print(&diag, stderr);
     return usage(stderr);

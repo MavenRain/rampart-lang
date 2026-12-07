@@ -12,7 +12,10 @@ TARGET = src/wasm.c
 PINS = src/pins.c src/sha256.c
 REPORT = src/pinmap.c src/jsonin.c src/jcs.c src/jsonout.c src/report.c
 LIA = src/lia.c
-SRC = src/main.c $(FRONT) $(PLANTAB) $(MCP) $(TARGET) $(PINS) $(REPORT) $(LIA)
+B64 = src/b64.c
+X402 = src/x402.c
+SERVE = src/serve.c
+SRC = src/main.c $(FRONT) $(PLANTAB) $(MCP) $(TARGET) $(PINS) $(REPORT) $(LIA) $(B64) $(X402) $(SERVE)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/fmt.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
@@ -20,6 +23,8 @@ PIN_TOOL = test/pintool.c $(PINS)
 JSONLIB = src/front/base.c src/jsonin.c src/jcs.c src/jsonout.c
 MCP_TOOL = test/mcptool.c $(MCP) $(JSONLIB)
 SKILL_TOOL = test/skilltool.c
+X402_STUB = test/x402stub.c src/front/base.c src/jsonin.c src/sha256.c
+SERVE_TOOL = test/servetool.c $(SERVE) $(MCP) $(B64) $(X402) $(JSONLIB) src/sha256.c
 RAMPARTD_LIB = src/rampartd/wasm_interp.c src/rampartd/abi.c src/rampartd/replay.c src/rampartd/t2report.c $(JSONLIB)
 RAMPARTD = src/rampartd/main.c $(RAMPARTD_LIB)
 RAMPARTD_TOOL = test/rampartdtool.c $(RAMPARTD_LIB)
@@ -27,7 +32,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/rampartd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool
+build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -68,6 +73,14 @@ build/skilltool: $(SKILL_TOOL)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/skilltool $(SKILL_TOOL)
 
+build/x402stub: $(X402_STUB) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/x402stub $(X402_STUB)
+
+build/servetool: $(SERVE_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/servetool $(SERVE_TOOL)
+
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
@@ -78,8 +91,10 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(RAMPARTD_TOOL)
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
+	$(CC) $(CLANG_FLAGS) $(X402_STUB)
+	$(CC) $(CLANG_FLAGS) $(SERVE_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
@@ -87,6 +102,7 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/pintool
 	build/pintool
 	build/rampartdtool
 	build/mcptool --unit
+	build/servetool --unit
 
 clean:
 	rm -rf build

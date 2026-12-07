@@ -1133,6 +1133,39 @@ skill_negative no-text "FAIL: skill: G1: the row at line 32 has no command, text
 skill_negative bad-exit "FAIL: skill: G1: \`build/langc check examples/skill/g1-policy.lang\` exits 0, the sentence gives '1.'"
 echo "skill negatives: $skill_neg of 3"
 
+# S17 U3: the HTTP server and the x402 flow (Q-S17-1 to Q-S17-6 (a),
+# docs/SERVE.md). build/servetool runs its unit checks in the test process,
+# then build/langc serve with the loopback facilitator build/x402stub: the
+# startup, route, HTTP, x402 and count log rows. Each of the 3 negative
+# controls must give exit 1 with its FAIL line.
+status=0
+build/servetool --unit >"$tmp/serve-unit.out" 2>&1 || status=$?
+cat "$tmp/serve-unit.out"
+if [ "$status" -ne 0 ] || ! rg -q -x -F -- "serve unit: 6 passed" "$tmp/serve-unit.out"; then
+  echo "FAIL serve unit: exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/servetool --integration --count-log "$tmp/serve-count.tsv" >"$tmp/serve-int.out" 2>&1 || status=$?
+cat "$tmp/serve-int.out"
+[ "$status" -eq 0 ] || { echo "FAIL serve integration: exit $status"; fail=$((fail + 1)); }
+for row in "serve startup: 5 of 5" "serve routes: 7 of 7" "serve http: 6 passed" "serve x402: 14 passed" \
+  "serve count log: 1 of 1"; do
+  rg -q -x -F -- "$row" "$tmp/serve-int.out" || { echo "FAIL serve row: no line '$row'"; fail=$((fail + 1)); }
+done
+serve_neg=0
+for kind in bad-402 bad-replay bad-path; do
+  status=0
+  build/servetool --negative "$kind" >"$tmp/serve-neg.out" 2>&1 || status=$?
+  if [ "$status" -eq 1 ] && rg -q -F -- "FAIL: serve negative $kind: " "$tmp/serve-neg.out"; then
+    serve_neg=$((serve_neg + 1))
+  else
+    echo "FAIL serve negative $kind: exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "serve negatives: $serve_neg of 3"
+
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is
 # hashed at the pin; a CHANGED row or a checkout with no pin object fails.
