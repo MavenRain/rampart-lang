@@ -1,0 +1,14 @@
+-- G5: kit mode, stale Kademlia record rejection without store mutation
+-- (E3, O1). Cites KadStore::put_with_timestamp (row 36).
+def staleStep : Option KadPut :=
+  map (fun (p : Params) => kadAccept p (recordLimitsOf 65536 39 30) retainAll (recordKeyOf 1) 1000 (stampAdmit p 800 1000) (kadRecordOf (recordKeyOf 2) 22 64) (ksCons (kadEntryOf (kadRecordOf (recordKeyOf 2) 11 64) (stampAdmit p 900 1000)) ksNil)) (paramsAt 1 1800 600 4 1 1)
+
+def e3StaleRejected : Path (Option KadVerdict) (map (fun (r : KadPut) => kpVerdictOf r) staleStep) (some kadOlder) :=
+  refl
+
+def o1StoreKept : Path (Option Nat) (map (fun (r : KadPut) => kadLen (kpStoreOf r)) staleStep) (some 1) :=
+  refl
+
+def staleVerdict : Option KadVerdict := map (fun (r : KadPut) => kpVerdictOf r) staleStep
+
+def storeLenAfterStale : Option Nat := map (fun (r : KadPut) => kadLen (kpStoreOf r)) staleStep

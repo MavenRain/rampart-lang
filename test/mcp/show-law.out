@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"rampart-lang","version":"S16"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"O1 [DISCHARGED] OOM: For each trace, the memory measure stays at or below a cap. The measure counts bytes held in queues, caches, pending-request maps, peer tables and kad records. The cap depends only on `Params` (cited limits). It never depends on the trace length or on the attacker volume.\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"S1 [ASSUMED] Crypto, signature unforgeability: The adversary cannot forge a BLS or an ed25519 signature (law S1, ASSUMED).\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"C1 [AT TARGET] Differential test, eval: The Wasm module agrees with `langc eval` on the trace corpus.\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"X1 [EXTERNAL] Numbers, IEEE f64: The gap from fixed point to IEEE `f64`. The model reads each score as a fixed-point integer at a cited scale; the gap to IEEE `f64` is EXTERNAL (law X1).\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: LAW: -: 'ZZ' is not a known law id\n"}],"isError":true}}

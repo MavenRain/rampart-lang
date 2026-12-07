@@ -4,6 +4,7 @@
 #ifndef RAMPART_PINS_H
 #define RAMPART_PINS_H
 #include <stddef.h>
+#include <stdio.h>
 
 typedef enum {
   PINS_OK,
@@ -34,4 +35,20 @@ size_t pins_find_decl(const char *text, size_t len, const char *name, long *line
 
 /* `langc pins ...`: ARGV[0] is "pins". */
 int pins_main(int argc, char **argv);
+
+/* Reads the `# pin SHA` line and the row with the exact NAME from the file
+   SPANS_PATH (S16, Q-S16-4 (a)). 1 on a hit: PIN_OUT gets the pin and
+   SHA_OUT gets the sha256 of the row, each with a NUL. 0 when the file is
+   absent, cannot be read, has a format error, or has no row NAME with a
+   sha256: PIN_OUT and SHA_OUT do not change. Prints nothing. */
+int pins_lookup_row(const char *spans_path, const char *name, char pin_out[65], char sha_out[65]);
+
+/* The drift report of the file SPANS_PATH on OUT and ERR (S16, Q-S16-1 (a)).
+   The checkout comes only from the environment variable RAMPART_TN. When
+   RAMPART_TN is unset or empty: starts no process, writes the line of
+   pins_skip_line on OUT and gives 1. When SHA is NULL: the report of
+   `langc pins verify` at the pin. When SHA is not NULL: the report of
+   `langc pins bump SHA`. Does not write SPANS_PATH. The result is 0, 1 (a
+   CHANGED row) or 2 (usage or IO). */
+int pins_drift_to(const char *spans_path, const char *sha, FILE *out, FILE *err);
 #endif

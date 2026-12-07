@@ -1,0 +1,15 @@
+-- G2: guest mode, universal score and penalty-history laws (A1).
+-- Cites Score (row 1) and PenaltyHistory::permits_forgiveness (row 4).
+def a1ProtocolNoForgive : (h : PenaltyHistory) -> Path (Sum Unit Unit) (permitsForgiveness (historyRecord h penMild)) (inr unit) :=
+  fun (h : PenaltyHistory) => refl
+
+def a1MergeProtocolSticky : (h : PenaltyHistory) -> Path PenaltyHistory (historyMerge histProtocol h) histProtocol :=
+  fun (h : PenaltyHistory) => refl
+
+def a1ResetScoreMax : (c : ScoreParams) -> (s : Score) -> Path Signed (telcoinScoreOf (scoreResetToMax c (lastUpdatedOf s))) (maxScoreOf c) :=
+  fun (c : ScoreParams) (s : Score) => refl
+
+def loadForgiven : Sum Unit Unit :=
+  permitsForgiveness (historyRecord histLoadOnly (penLoad loadTimeout))
+
+def protocolForgiven : Sum Unit Unit := permitsForgiveness (historyRecord histLoadOnly penMild)

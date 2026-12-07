@@ -980,6 +980,159 @@ build/langc fmt test/fmt/check.lang --bad 2>/dev/null || status=$?
 echo "fmt idempotent: $fmt_idemp passed, round trip: $fmt_trips passed, check round trip: $fmt_checked passed, refused: $fmt_refused checked"
 echo "fmt rows: $fmt_rows passed, fmt --check: $fmt_checks passed"
 
+# S16 U3a: the MCP server rows and the catalog rows (Q-S16-1 to Q-S16-6 (a),
+# docs/MCP.md). build/mcptool runs each test/mcp/NAME.in on `langc mcp`
+# (`langc --kit mcp` for a kit- row) with RAMPART_TN removed, and compares
+# the stdout with NAME.out. The skill rows follow below.
+mkdir -p "$tmp/mcp"
+status=0
+out=$(build/mcptool test/mcp/*.in 2>&1) || status=$?
+echo "$out"
+[ "$status:$out" = "0:mcp rows: 12 passed" ] || { echo "FAIL mcp rows: exit $status"; fail=$((fail + 1)); }
+status=0
+out=$(build/mcptool --unit 2>&1) || status=$?
+echo "$out"
+[ "$status:$out" = "0:mcp unit: 3 passed" ] || { echo "FAIL mcp unit: exit $status"; fail=$((fail + 1)); }
+
+# Three bad inputs: a changed .out, a missing .out and no rows. Each must
+# give exit 1 and its FAIL: line.
+mcp_neg=0
+cp test/mcp/lifecycle.in "$tmp/mcp/changed.in"
+tr S T <test/mcp/lifecycle.out >"$tmp/mcp/changed.out"
+cp test/mcp/lifecycle.in "$tmp/mcp/missing.in"
+status=0
+out=$(build/mcptool "$tmp/mcp/changed.in" 2>&1) || status=$?
+case "$status:$out" in
+  "1:FAIL: mcp "*"the stdout is not the .out file"*) mcp_neg=$((mcp_neg + 1)) ;;
+  *) echo "FAIL mcp changed .out: exit $status: $out" ;;
+esac
+status=0
+out=$(build/mcptool "$tmp/mcp/missing.in" 2>&1) || status=$?
+case "$status:$out" in
+  "1:FAIL: mcp "*"cannot read the .out file"*) mcp_neg=$((mcp_neg + 1)) ;;
+  *) echo "FAIL mcp missing .out: exit $status: $out" ;;
+esac
+status=0
+out=$(build/mcptool 2>&1) || status=$?
+case "$status:$out" in
+  "1:FAIL: mcp: no rows"*) mcp_neg=$((mcp_neg + 1)) ;;
+  *) echo "FAIL mcp no rows: exit $status: $out" ;;
+esac
+[ "$mcp_neg" -eq 3 ] || fail=$((fail + 1))
+echo "mcp negatives: $mcp_neg of 3"
+
+mcp_tools=0
+for t in check fmt explain list-base show-law show-span drift; do
+  if rg -q -F "\"method\":\"tools/call\",\"params\":{\"name\":\"$t\"" test/mcp/*.in; then mcp_tools=$((mcp_tools + 1)); else echo "FAIL mcp tools: no row calls $t"; fail=$((fail + 1)); fi
+done
+echo "mcp tools: $mcp_tools of 7"
+
+# A line of 1048577 bytes (1 byte above MCP_LINE_MAX_BYTES) gives -32700
+# with id null, and the server answers the ping on the next line.
+mcp_long=0
+status=0
+{ head -c 1048577 /dev/zero | tr '\0' x; printf '\n%s\n' '{"jsonrpc":"2.0","id":99,"method":"ping"}'; } | build/langc mcp >"$tmp/mcp/long.out" 2>"$tmp/mcp/long.err" || status=$?
+printf '%s\n%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}' '{"jsonrpc":"2.0","id":99,"result":{}}' >"$tmp/mcp/long.want"
+if [ "$status" -eq 0 ] && cmp -s "$tmp/mcp/long.out" "$tmp/mcp/long.want" && [ ! -s "$tmp/mcp/long.err" ]; then mcp_long=1; else echo "FAIL mcp long line: exit $status"; fail=$((fail + 1)); fi
+echo "mcp long line: $mcp_long of 1"
+
+# `langc explain` gives one line for each REFUSE_ code of src (the list of
+# the S12 U2 catalog check above), and exit 1 for an unknown code.
+explain_ok=0
+while read -r code; do
+  status=0
+  out=$(build/langc explain "$code" 2>/dev/null) || status=$?
+  lines=$(($(printf '%s\n' "$out" | wc -l)))
+  case "$status:$lines:$out" in
+    "0:1:$code: "*) explain_ok=$((explain_ok + 1)) ;;
+    *) echo "FAIL explain $code: exit $status, $lines lines"; fail=$((fail + 1)) ;;
+  esac
+done <"$tmp/codes.src"
+status=0
+build/langc explain NO_SUCH_CODE >/dev/null 2>&1 || status=$?
+[ "$status" -eq 1 ] || { echo "FAIL explain unknown: want exit 1, got $status"; fail=$((fail + 1)); }
+[ "$explain_ok" -eq 22 ] || { echo "FAIL explain codes: $explain_ok of 22"; fail=$((fail + 1)); }
+echo "explain codes: $explain_ok of 22"
+
+# Each row of pins/spans.tsv is row N of `langc base` with the same name
+# and place, and `langc span` gives that row by name and by number with
+# the SHA-256 of the pin file. An unknown span gives exit 1.
+base_ok=0
+tab=$(printf '\t')
+build/langc base >"$tmp/mcp/base.out" 2>/dev/null || { echo "FAIL base: langc base did not exit 0"; fail=$((fail + 1)); }
+awk -F '\t' '$1 !~ /^#/ {print $1 "\t" $2 ":" $3 "-" $4 "\t" $5}' pins/spans.tsv >"$tmp/mcp/spans.want"
+row=0
+while IFS=$tab read -r name loc sha; do
+  row=$((row + 1))
+  by_name=$(build/langc span "$name" 2>/dev/null | awk -F '\t' '{print $1 "\t" $3 "\t" $5}')
+  by_index=$(build/langc span "$row" 2>/dev/null | awk -F '\t' '{print $1 "\t" $3 "\t" $5}')
+  base_row=$(awk -F '\t' -v r="$row" '$1 == r {print $2 "\t" $4}' "$tmp/mcp/base.out")
+  want="$name$tab$loc$tab$sha"
+  if [ "$by_name" = "$want" ] && [ "$by_index" = "$want" ] && [ "$base_row" = "$name$tab$loc" ]; then base_ok=$((base_ok + 1)); else echo "FAIL base span $row: $name"; fail=$((fail + 1)); fi
+done <"$tmp/mcp/spans.want"
+status=0
+build/langc span no-such-span >/dev/null 2>&1 || status=$?
+[ "$status" -eq 1 ] || { echo "FAIL span unknown: want exit 1, got $status"; fail=$((fail + 1)); }
+[ "$base_ok" -eq 54 ] && [ "$(($(wc -l <"$tmp/mcp/base.out")))" -eq 54 ] || { echo "FAIL base spans: $base_ok of 54"; fail=$((fail + 1)); }
+echo "base spans: $base_ok of 54"
+
+# `langc law` gives one line for each of the 17 laws, in 4 buckets
+# (DISCHARGED, ASSUMED, AT TARGET, EXTERNAL). An unknown id gives exit 1.
+law_ok=0
+: >"$tmp/mcp/buckets"
+for id in O1 D1 D2 D3 P1 A1 A2 E1 E2 E3 S1 H1 C1 C2 X1 X2 X3; do
+  status=0
+  out=$(build/langc law "$id" 2>/dev/null) || status=$?
+  lines=$(($(printf '%s\n' "$out" | wc -l)))
+  case "$status:$lines:$out" in
+    "0:1:$id ["*"] "*) law_ok=$((law_ok + 1)); printf '%s\n' "$out" | awk -F '[][]' '{print $2}' >>"$tmp/mcp/buckets" ;;
+    *) echo "FAIL law $id: exit $status, $lines lines"; fail=$((fail + 1)) ;;
+  esac
+done
+status=0
+build/langc law ZZ >/dev/null 2>&1 || status=$?
+[ "$status" -eq 1 ] || { echo "FAIL law unknown: want exit 1, got $status"; fail=$((fail + 1)); }
+buckets=$(($(sort -u "$tmp/mcp/buckets" | wc -l)))
+[ "$law_ok" -eq 17 ] && [ "$buckets" -eq 4 ] || { echo "FAIL laws: $law_ok of 17 in $buckets buckets"; fail=$((fail + 1)); }
+echo "laws: $law_ok of 17"
+
+# S16 U3b: the skill kit rows (Q-S16-6 (a), skills/rampart-lang/SKILL.md).
+# Each examples/skill/*.lang passes check (with --kit for rows in kit.txt)
+# and fmt --check; build/skilltool checks the 5 quoted programs and all 22
+# command rows; the 3 negative fixtures in test/skill/ each give exit 1.
+skill_checked=0
+for prog in examples/skill/*.lang; do
+  out=$(build/langc $(kit examples/skill/kit.txt "${prog#examples/skill/}") check "$prog" 2>&1) || true
+  status=0
+  build/langc fmt "$prog" --check >"$tmp/skill.fmt" 2>&1 || status=$?
+  if [ "$out" = "ok" ] && [ "$status" -eq 0 ] && [ ! -s "$tmp/skill.fmt" ]; then
+    skill_checked=$((skill_checked + 1))
+  else
+    echo "FAIL skill check $prog: $out; fmt --check exit $status"
+    fail=$((fail + 1))
+  fi
+done
+[ "$skill_checked" -eq 5 ] || { echo "FAIL skill checks: $skill_checked of 5"; fail=$((fail + 1)); }
+echo "skill checks: $skill_checked of 5"
+status=0
+build/skilltool || status=$?
+[ "$status" -eq 0 ] || { echo "FAIL skill: build/skilltool exit $status"; fail=$((fail + 1)); }
+skill_negative() {
+  status=0
+  build/skilltool "test/skill/$1.md" 1 >"$tmp/skill.out" 2>&1 || status=$?
+  if [ "$status" -eq 1 ] && rg -q -x -F -- "$2" "$tmp/skill.out"; then
+    skill_neg=$((skill_neg + 1))
+  else
+    echo "FAIL skill negative $1: exit $status"
+    fail=$((fail + 1))
+  fi
+}
+skill_neg=0
+skill_negative changed-quote "FAIL: skill: G1: the program block is not examples/skill/g1-policy.lang"
+skill_negative no-text "FAIL: skill: G1: the row at line 32 has no command, text block or exit sentence"
+skill_negative bad-exit "FAIL: skill: G1: \`build/langc check examples/skill/g1-policy.lang\` exits 0, the sentence gives '1.'"
+echo "skill negatives: $skill_neg of 3"
+
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is
 # hashed at the pin; a CHANGED row or a checkout with no pin object fails.

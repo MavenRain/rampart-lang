@@ -90,7 +90,7 @@ mechanisms, and 12 non-trapping status-1 overflow steps), and
 12 trace replays). Zero edits to `domain/domain.lang`, `domain/t1.lang`,
 `docs/T1-ABI.md`, `src/wasm.c`, and `src/wasmop.h`. The S14 gate passes
 (section 10, S14 gate counts).
-Next: S15 (section 14).
+Next: S17 (section 14).
 
 ## 1. Rulings and questions
 
@@ -235,6 +235,13 @@ Next: S15 (section 14).
 | 2026-12-06 | Q-S15-8 (a): Include `"findings":[]` in the S15 T2 schema (always empty in S15 because no T1 entry models a panic-site `Outcome` branch), recorded as open item OI-36. | USER, S15 |
 | 2026-12-06 | Q-S15-9 (a): Demo evidence for A1 and E2 uses existing measures (`score_min_seen`, `ban_evasion_blocks`, `banned_total`) and passed trace asserts (62), with the measure limits recorded as open item OI-37. | USER, S15 |
 | 2026-12-06 | Q-S15-10 (a): Add `test/traces/demo-fail.trace` with row 13 in `test/traces/expect.txt` (exercising the text FAIL path) and a `demo-fail.json` T2 golden row (rc 1). | USER, S15 |
+| 2026-12-06 | Q-S16-0 (a): Accept the committed S15 tree `acff22c` / `8fc1cd8b` (which adds the USER edit of `src/rampartd/main.c`, `36ea4daf`, 511 lines, made after the S15 gate: one-line replay usage errors with `--json`, and `SIGPIPE` ignored in JSON mode) as the S16 base. | USER, S16 |
+| 2026-12-06 | Q-S16-1 (a): Expose 7 MCP tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `show-span`, `drift`) and the shared CLI verbs `explain`, `base`, `law`, and `span`. Tools 1 to 6 run in process. `drift` reads `RAMPART_TN` only and accepts no client path: when the variable is unset or empty, it starts no process and returns `pins: SKIPPED (no RAMPART_TN)` with `isError: true`; when the variable is set, it starts `git` through `pipe` + `fork` + `execvp` with no shell in `src/pins.c`, which replaces `popen` there. | USER, S16 |
+| 2026-12-06 | Q-S16-2 (a): `check` and `fmt` accept `path` or `source`, not both (optional `name` with `source`; optional `pins` path on `check`). `McpConfig.allow_path` is `1` for local stdio `langc mcp` and will be `0` for HTTP `langc serve` in S17, so S17 can use `src/mcp.c` unchanged with no file system access. | USER, S16 |
+| 2026-12-06 | Q-S16-3 (a): Pin `MCP_PROTOCOL_VERSION` to `"2025-11-25"`; dispatch each message with no session state; use a fixed member order on JSON-RPC envelopes (JCS only in the text payload of `check`); `serverInfo` is `{"name":"rampart-lang","version":"S16"}`; `MCP_LINE_MAX_BYTES` is 1 MiB; the parse arena for one line is 64 MiB and each tool call gets a new 2 GiB arena; `SIGPIPE` is ignored, and a closed stdout pipe gives exit 2 with `langc: IO: mcp: cannot write the JSON line` on stderr. | USER, S16 |
+| 2026-12-06 | Q-S16-4 (a): `explain`, `list-base`, `show-law`, and `show-span` give plain text lines from `src/front/codes.c` (all 22 `REFUSE_*` rows) and the new `src/front/plantab.{h,c}` (all 54 base rows of section 13, checked against `PIN_ROWS[54]` and `pins/spans.tsv`, and all 17 laws in 4 buckets: 10 DISCHARGED, 2 ASSUMED, 2 AT TARGET, 3 EXTERNAL); `show-span` accepts an exact row name or a 1-based index `1` to `54` and includes the pin commit and SHA-256 from `pins/spans.tsv` (`UNAVAILABLE` if the file is absent). | USER, S16 |
+| 2026-12-06 | Q-S16-5 (a): Put the Agent Skill at `skills/rampart-lang/SKILL.md` and the 5 graded examples (`g1-policy.lang` to `g5-freshness.lang`, with `kit.txt`) in `examples/skill/`; verify the quoted code, the command output, and the exit codes with the C99 tool `test/skilltool.c` (`pipe` + `fork` + `execv`, no `popen`, no `system`, no `/tmp`) and 3 negative fixtures in `test/skill/`. | USER, S16 |
+| 2026-12-06 | Q-S16-6 (a): Add `docs/MCP.md` and the C99 tool `test/mcptool.c` (`pipe` + `fork` + `execv`, no `system()`, no `/tmp` paths) with 12 golden rows in `test/mcp/` and 3 unit tests; `AGENTS.md` and `README.md` do not change before S21 (section 14). | USER, S16 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2233,6 +2240,31 @@ tests: 297 passed` (+42 T2 C unit checks). 806.23 s real, max RSS 2.45
 GiB (`guard.lang` standalone: 31.75 s, max RSS 1.48 GiB <= 4 GiB), exit
 0.
 
+S16 gate counts (full serial `make check`, `RAMPART_TN` unset so pins
+SKIPPED). `make build check-clang` 0 warnings (`tcc` and `clang -Wall
+-Wextra -Wswitch-enum -Werror`). All S15 rows keep their S15 counts:
+examples 31/0, parse refusals 17, check refusals 236, kit-only refusals
+12, kit-ok checks 2, clock hint 1, evals 2244, `law files: 5 checked`,
+`lia: 24 reproduced`, builds 1, ir 31 lowered, ir refusals 8, ir
+lowerings 7, notrap modules 4, notrap bad rows 8, `spine evals: 10
+checked`, wasm 35 modules valid, differential 1898/0, `t1 wasm: 1 module
+(47 entries, 4 ir mods), differential: 60 rows
+(eval=node=wasmtime=rampartd, 0 mismatches), overflow: 6 checked`,
+`rampartd traces: 13 checked`, `rampartd t2: 15 golden, 4 error`,
+`refusal codes: 22 matched`, `check --pins: 5 checked`, `json rows: 26
+checked (section 7: 10 of 10, fixes: 4)`, `fmt idempotent: 345 passed`,
+`round trip: 345 passed`, `check round trip: 32 passed`, `refused: 20
+checked`, `fmt rows: 11 passed`, `fmt --check: 10 passed`. New S16 rows:
+`mcp rows: 12 passed` (the 12 `test/mcp/*.in` request files against
+their `.out` goldens through `build/mcptool`), `mcp unit: 3 passed` (in
+`test/gate.sh` and again as `build/mcptool --unit` in `make check`),
+`mcp negatives: 3 of 3`, `mcp tools: 7 of 7`, `mcp long line: 1 of 1`,
+`explain codes: 22 of 22`, `base spans: 54 of 54`, `laws: 17 of 17`,
+`skill checks: 5 of 5`, `skill quotes: 5 of 5`, `skill outputs: 22 of
+22`, `skill negatives: 3 of 3`. Gate 0 failures, review/domain/path
+regressions passed, pin tests 32 passed, `rampartd tests: 297 passed`.
+815.55 s real, max RSS 2.60 GiB (2791473152 bytes <= 4 GiB), exit 0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2431,7 +2463,7 @@ lines (row 24).
 | S13 | T1 lowering to one Wasm module (Q-S13-1 to Q-S13-6 (a)): host-form IR and Wasm backend (`src/ir.h`, `src/front/{core.h,eval.c,check.h,lower.c}`, `src/wasm.c`) with 23-carrier `LIST_BOUNDS`, depth-1/depth-2 linear-memory list I/O, paramorphic `family_elim`, host-form tail-applied `family_elim_app` (`pruneWalk`), bounded host-form `fold_nat` (`FOLD_NAT_HOST_MAX = 256`, `processPeerExchange`), `IR_STMT_CALL` + `IrProgram.helpers` with scalar-helper heap reclamation, and two-pass local-slot reuse; zero edits to `domain/domain.lang` (`6f470ac7`); one total zero-import no-trap module `domain/t1.lang` (47 entries across S7 to S10 + `"memory"`, 216,496 bytes, 1261 pages) with ABI frozen in `docs/T1-ABI.md`; `SECTION_IMPORT` rejection in `test/notraptool.c` (`test/notrap/bad/import.wat`); 5 IR fixtures and 60-row triple differential (`langc eval` == `node` == `wasmtime`, 0 mismatches, 0 traps, law C1) + 6 overflow checks via `test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}` | DONE |
 | S14 | `rampartd`: C99 Wasm interpreter, T1 ABI host, stateful trace replay, and `test/traces/` (Q-S0-18, Q-S0-21, Q-S14-0 to Q-S14-5 (a)): standalone C99 interpreter (`src/rampartd/wasm_interp.{h,c}`, 35-opcode subset of `src/wasmop.h`, `WASM_VSTACK_CAP = 65535`, `wasm_module_check_notrap` divisor-guard verifier), frozen 47-entry / 23-list host marshaler (`src/rampartd/abi.{h,c}`), stateful replay engine (`src/rampartd/replay.{h,c}` exposing `RampartReplayReport` for S15 T2 JSON), CLI (`src/rampartd/main.c`: `check`, `call`, `replay`), self-contained C unit tool (`test/rampartdtool.c`, 255 checks), 12-trace corpus (`test/traces/*.trace` + `expect.txt`, 342 steps covering all 47 T1 entries, section 8.5 demo, all 10 law mechanisms, and non-trapping status-1 overflow), and `test/gate.sh` 4-way parity (60 + 6 + 1898 rows, 4 + 8 notrap checks, 12 trace replays); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), and `src/wasmop.h` (`afde4bae`) | DONE |
 | S15 | T2 JSON report (Q-S0-17, Q-S15-0 to Q-S15-10 (a)): shared `src/schema.h` (`RAMPART_SCHEMA_VERSION 1`, included by `src/report.h` without changing `src/report.c` or S12 goldens); RFC 8785 JCS T2 report writer and `--properties` reader (`src/rampartd/t2report.{h,c}`) linked with `JSONLIB` (`src/front/base.c`, `src/jsonin.c`, `src/jcs.c`, `src/jsonout.c`); `rampartd replay [--json] [--verbose] [--limit N] [--properties FILE]` (`src/rampartd/main.c`: OK rc 0, FAIL rc 1 with one JCS line and empty stderr; ERROR/usage/IO/OOM/bad `--properties` rc 2 with empty stdout); 19 `resource_bound` tables with `ABI_CAP_*` caps, 7 `measures` fields (host counts as numbers, guest/trace words as decimal strings, signed `score_min_seen`), `findings: []` (OI-36), demo A1/E2 limits noted (OI-37); 42 new C unit tests in `test/rampartdtool.c` (297 passed); FAIL fixture `test/traces/demo-fail.trace` + row 13 in `test/traces/expect.txt`; 15 T2 goldens in `test/t2/` + `test/gate.sh` (`rampartd t2: 15 golden, 4 error`, C2 parity with `langc check --json`, stdin parity, section 8.5 demo values); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/report.c`, and `src/rampartd/replay.{h,c}` | DONE |
-| S16 | `langc mcp` and `SKILL.md` | |
+| S16 | `langc mcp` and `SKILL.md`: MCP stdio server `langc mcp` (`src/mcp.{h,c}`: JSON-RPC 2.0, one JSON line for each message, protocol version `2025-11-25`, no session state) with 7 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `show-span`, `drift`; `check` and `fmt` accept `path` or `source`); CLI verbs `explain`, `base`, `law`, and `span` (`src/main.c`) on `src/front/codes.c` (22 refusal codes) and the new `src/front/plantab.{h,c}` (54 base rows of section 13, 17 laws); `git` through `pipe` + `fork` + `execvp` with no shell for `langc pins gate` and `drift` (`src/pins.{h,c}`, no `popen`); `docs/MCP.md`; `test/mcptool.c` with 12 golden rows in `test/mcp/` and 3 unit tests; Agent Skill `skills/rampart-lang/SKILL.md` with 5 graded examples (`examples/skill/g1-policy.lang` to `g5-freshness.lang`, with `kit.txt`), 5 program quotes and 22 command rows checked by `test/skilltool.c`, and 3 negative fixtures in `test/skill/`; 12 new `test/gate.sh` rows (section 10, S16 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, and `README.md` | DONE |
 | S17 | `langc serve` and x402 with the C stub facilitator | |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
 | S19 | The public test-network row (if Q-S0-35 (a)) | |

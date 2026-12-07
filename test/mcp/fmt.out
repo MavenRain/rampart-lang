@@ -1,0 +1,7 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"rampart-lang","version":"S16"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"def id : (x : Unit) -> (y : Unit) -> Unit := fun (a : Unit) (b : Unit) c => a\n\ndef bare : Unit -> Unit -> Unit := fun x y => x\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"def id : (x : Unit) -> (y : Unit) -> Unit := fun (a : Unit) (b : Unit) c => a\n\ndef bare : Unit -> Unit -> Unit := fun x y => x\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":""}],"isError":false}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"draft.lang:1: not canonical\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"<mcp>:1: not canonical\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"test/fmt/lambda.lang:1: not canonical\n"}],"isError":true}}

@@ -1,0 +1,15 @@
+-- G4: kit mode (--kit for blsKeyOf and Nat literals), committee reserved
+-- sync permits under a public Sybil flood (D2).
+-- Cites ReservedPool::try_acquire (row 20).
+def floodPool : ReservedPool :=
+  poolStateOf (poolTryAcquire (blsKeyOf 2) tierPublic (poolStateOf (poolTryAcquire (blsKeyOf 1) tierPublic (reservedPoolOf 2 1 rsvNil))))
+
+def d2PublicDrained : Path Nat (poolPublicFreeOf floodPool) 0 := refl
+
+def d2CommitteeKept : Path Flag (syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 3) tierCommittee floodPool))) flagYes :=
+  refl
+
+def publicFreeAfterFlood : Nat := poolPublicFreeOf floodPool
+
+def committeeGranted : Flag :=
+  syncReserveFlag (poolPermitOf (poolTryAcquire (blsKeyOf 3) tierCommittee floodPool))

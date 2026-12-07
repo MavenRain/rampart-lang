@@ -1,0 +1,11 @@
+-- G3: kit mode (--kit for concrete Nat literals), sync frame caps (D1, O1).
+-- Cites read_frame (row 29).
+def d1WireCap60 : Path Nat (frameWireCap 60) 110 := refl
+
+def o1OversizedRejected : Path Flag (frameRawFlag 60 (frameHeadOf 61 0)) flagNo := refl
+
+def wireCap60 : Nat := frameWireCap 60
+
+def oversizedAllowed : Flag := frameRawFlag 60 (frameHeadOf 61 0)
+
+def syncLimit : Option Nat := map (fun (p : Params) => syncFrameOf p) (paramsAt 1 1800 600 4 1 1)
