@@ -2,7 +2,7 @@
  *   rampartd check MODULE.wasm
  *   rampartd call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...]
  *   rampartd call [--limit N] [--stats] MODULE.wasm -
- *   rampartd replay [--verbose] [--limit N] MODULE.wasm TRACE
+ *   rampartd replay [--json] [--verbose] [--limit N] [--properties FILE] MODULE.wasm TRACE
  * `check` loads and validates the module, then does the static no-trap
  * check. It prints one summary line.
  * `call` prints the same lines as test/run-wasm.mjs. Each ARG is one of:
@@ -19,20 +19,27 @@
  * TRACE (or stdin with `-`) across all 47 frozen T1 entries.
  * `--limit N` sets the step limit of each call (0: no limit). `--stats`
  * prints one STATS line for each call on stderr. `--verbose` prints one line
- * for each event step before the replay summary line.
+ * for each event step before the replay summary line, or populates
+ * `trace.records` when `--json` is set. `--json` prints one RFC 8785 (JCS)
+ * T2 report line on stdout. `--properties FILE` (only with `--json`) embeds
+ * the `properties` member of a `langc check --json` line unchanged.
  * Exit codes: 0 ok (for `call`, a trap is a result and gives 0), 1 `check`
  * rejects the module or `replay` fails an assertion or unallowed overflow,
- * 2 usage, IO, a bad call, a bad trace, a trap in `replay`, or a bad module. */
+ * 2 usage, IO, OOM, a bad call, a bad trace, a bad properties file, a trap
+ * in `replay`, or a bad module. */
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "replay.h"
+#include "t2report.h"
 #include "wasm_interp.h"
 
 enum {
   FILE_BYTES_MAX = 1 << 26, /* the largest module file: 64 MiB */
+  T2_ARENA_LIMIT = 1 << 26, /* the T2 JSON arena limit: 64 MiB */
   SCALARS_MAX = 1024,       /* the most scalar arguments of one call */
   REGIONS_MAX = 64,         /* the most read regions, and the most at: tokens */
   TOKENS_MAX = 2048,        /* the most tokens of one stdin line */
@@ -56,11 +63,14 @@ typedef struct {
   int host;
 } Call;
 
+static const char replay_synopsis[] =
+  "rampartd replay [--json] [--verbose] [--limit N] [--properties FILE] MODULE.wasm TRACE";
+
 static int usage(void) {
   fputs("usage: rampartd check MODULE.wasm\n"
         "       rampartd call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...]\n"
-        "       rampartd call [--limit N] [--stats] MODULE.wasm -\n"
-        "       rampartd replay [--verbose] [--limit N] MODULE.wasm TRACE\n", stderr);
+        "       rampartd call [--limit N] [--stats] MODULE.wasm -\n", stderr);
+  fprintf(stderr, "       %s\n", replay_synopsis);
   return 2;
 }
 
@@ -68,6 +78,19 @@ static int usage(void) {
 static int fail(const char *msg, const char *arg) {
   fprintf(stderr, "rampartd: %s%s%s\n", msg, arg == NULL ? "" : ": ", arg == NULL ? "" : arg);
   return 0;
+}
+
+static int replay_usage(int argc, char **argv) {
+  int i;
+  for (i = 0; i < argc && strncmp(argv[i], "--", 2u) == 0; i++) {
+    if (strcmp(argv[i], "--json") == 0) {
+      fail("usage", replay_synopsis);
+      return 2;
+    }
+    if (strcmp(argv[i], "--limit") == 0 || strcmp(argv[i], "--properties") == 0)
+      i++;
+  }
+  return usage();
 }
 
 /* A strict u64 in the N bytes at S: decimal digits, or 0x and hex digits.
@@ -401,25 +424,58 @@ static int cmd_replay(int argc, char **argv) {
   RampartReplayOpts opts;
   RampartReplayReport rep;
   RampartReplayStatus st;
+  Arena arena;
+  Diag diag;
+  const JsonValue *props = NULL;
+  const char *props_path = NULL;
   char eb[ERR_CAP];
+  int json_mode = 0;
   int i = 0;
   int rc;
   opts.verbose = 0;
   opts.step_limit = WASM_STEP_LIMIT_DEFAULT;
   eb[0] = '\0';
   while (i < argc && strncmp(argv[i], "--", 2u) == 0) {
-    int is_limit = strcmp(argv[i], "--limit") == 0 && i + 1 < argc &&
-                   parse_u64(argv[i + 1], strlen(argv[i + 1]), &opts.step_limit);
-    int is_verbose = strcmp(argv[i], "--verbose") == 0;
-    if (!is_limit && !is_verbose) return usage();
-    opts.verbose = opts.verbose || is_verbose;
-    i += is_limit ? 2 : 1;
+    if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc &&
+        parse_u64(argv[i + 1], strlen(argv[i + 1]), &opts.step_limit)) {
+      i += 2;
+    } else if (strcmp(argv[i], "--verbose") == 0) {
+      opts.verbose = 1;
+      i++;
+    } else if (strcmp(argv[i], "--json") == 0) {
+      json_mode = 1;
+      i++;
+    } else if (strcmp(argv[i], "--properties") == 0 && props_path == NULL && i + 1 < argc) {
+      props_path = argv[i + 1];
+      i += 2;
+    } else {
+      return replay_usage(argc, argv);
+    }
   }
-  if (argc - i != 2) return usage();
+  if (props_path != NULL && !json_mode) return usage();
+  if (argc - i != 2) return replay_usage(argc, argv);
+  if (json_mode) {
+    /* Let out_line report EPIPE through the JSON replay error path. */
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+      fail("cannot handle a closed JSON output pipe", NULL);
+      return 2;
+    }
+    arena_init(&arena, (size_t)T2_ARENA_LIMIT);
+    diag_init(&diag);
+    if (props_path != NULL && !t2_read_properties(&arena, props_path, &props, &diag)) {
+      fail(diag.set && diag.msg[0] != '\0' ? diag.msg : "invalid properties file", NULL);
+      arena_release(&arena);
+      return 2;
+    }
+  }
   rc = load_module(argv[i], 2, 1, &m, NULL);
-  if (rc != 0) return rc;
+  if (rc != 0) {
+    if (json_mode) arena_release(&arena);
+    return rc;
+  }
   if (wasm_instance_new(m, &inst) != WASM_OK) {
     wasm_module_free(m);
+    if (json_mode) arena_release(&arena);
     fail("cannot make the instance", argv[i]);
     return 2;
   }
@@ -427,6 +483,14 @@ static int cmd_replay(int argc, char **argv) {
   if (st == REPLAY_ERROR) {
     fail(eb[0] != '\0' ? eb : "replay error", NULL);
     rc = 2;
+  } else if (json_mode) {
+    JsonOut out = {&arena, &diag, "replay", NULL, 0u, 0u};
+    if (!t2_write_report(&out, &rep, opts.verbose, props) || !out_line(&out, stdout)) {
+      fail(diag.set && diag.msg[0] != '\0' ? diag.msg : "cannot write JSON report", NULL);
+      rc = 2;
+    } else {
+      rc = st == REPLAY_OK ? 0 : 1;
+    }
   } else {
     if (opts.verbose) rampart_replay_write_verbose(stdout, &rep);
     rampart_replay_write_summary(stdout, &rep);
@@ -435,6 +499,7 @@ static int cmd_replay(int argc, char **argv) {
   rampart_replay_report_free(&rep);
   wasm_instance_free(inst);
   wasm_module_free(m);
+  if (json_mode) arena_release(&arena);
   return rc;
 }
 

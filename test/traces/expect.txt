@@ -10,3 +10,4 @@ d3-sync-bound|0|ok steps=32 calls=32 asserts=42 overflows=0 peers=0/0 held=0/0 t
 a2-gossip|0|ok steps=52 calls=52 asserts=61 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
 p1-privilege|0|ok steps=19 calls=19 asserts=38 overflows=0 peers=1/2 held=1/1 temp_bans=1/1 kad=0/0 cmd=0/0 events=4 banned=0
 overflow-notrap|0|ok steps=28 calls=28 asserts=42 overflows=12 peers=0/0 held=0/0 temp_bans=2/2 kad=0/0 cmd=0/1 events=0 banned=0
+demo-fail|1|fail step=3 line=16 reason=expect metric score_tel_mag got 10 want == 99

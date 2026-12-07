@@ -224,6 +224,17 @@ Next: S15 (section 14).
 | 2026-12-05 | Q-S14-3 (a): S14 `rampartd replay` emits deterministic text output (one summary line by default, per-step lines with `--verbose`) while `src/rampartd/replay.h` exposes `RampartReplayReport` for S15 T2 JSON emission via `src/report.{h,c}` (schema version 1, RFC 8785 JCS). | USER, S14 |
 | 2026-12-05 | Q-S14-4 (a): Exact 35-opcode subset from `src/wasmop.h` (rejecting `0x85` `i64.xor` and `0x86` `i64.shl`), unconditional `SECTION_IMPORT` refusal, fixed memory (`flags=0x01`, `min == max <= 16384` pages), `WASM_VSTACK_CAP = 65535`, and separate `wasm_module_check_notrap` divisor-guard verification enforced in `check` and `replay`. | USER, S14 |
 | 2026-12-05 | Q-S14-5 (a): Add `build/rampartdtool` (`test/rampartdtool.c` + `RAMPARTD_LIB`) checked by `make check-clang` and run in `make check`, and extend `test/gate.sh` with 4-way parity (`langc eval == node == wasmtime == rampartd`) on 60 `t1-rows.txt` rows, 6 `t1-overflow.txt` rows, and 1898 scalar rows, `rampartd check` on 4 `notrap` + 8 `notrap/bad` modules, and `rampartd replay` on all 12 `test/traces/*.trace` files. | USER, S14 |
+| 2026-12-06 | Q-S15-0 (a): Accept the committed S14 tree `34dc202` / `c8f334db` (which adds the 5-file USER review delta for T1 ABI i64 signature and named memory export binding checks, 255 C checks) as the S15 base. | USER, S15 |
+| 2026-12-06 | Q-S15-1 (a): `rampartd replay --json` owns T2 JSON output; `rampartd` links `JSONLIB` (`src/front/base.c`, `src/jsonin.c`, `src/jcs.c`, `src/jsonout.c`) and `src/rampartd/t2report.{h,c}`, sharing `RAMPART_SCHEMA_VERSION` via `src/schema.h`; `langc` gets no new verb and `src/report.c` does not change. Under Q-S14-3 (a), `src/report.{h,c}` stays the property-section writer and `src/rampartd/t2report.{h,c}` is the trace-report writer, sharing `src/jsonout.c` and `src/schema.h`. | USER, S15 |
+| 2026-12-06 | Q-S15-2 (a): `--properties FILE` (only with `--json`) embeds the `properties` member of a `langc check --json` line unchanged via `jcs_write`; omitting the flag emits `"properties":null`; property `trace` and `resource_bound` slots stay `null` and replay changes no property verdict. | USER, S15 |
+| 2026-12-06 | Q-S15-3 (a): Top-level T2 JSON keys are `findings`, `measures`, `properties`, `resource_bound`, `schema_version`, `trace` in RFC 8785 JCS order, with C field subkeys and `trace.status` `"OK"` or `"FAIL"`. | USER, S15 |
+| 2026-12-06 | Q-S15-4 (a): Host counts are JSON numbers (above `2^53-1` fails `out_line` with `INTERNAL` and rc 2); guest and trace words are decimal strings (`out_word`); `score_min_seen` is a signed decimal string. | USER, S15 |
+| 2026-12-06 | Q-S15-5 (a): With `--json`, `REPLAY_OK` exits 0 and `REPLAY_FAIL` exits 1 with one JCS line on stdout and empty stderr; `REPLAY_ERROR`, usage, IO, OOM, and bad `--properties` exit 2 with empty stdout and `rampartd: MESSAGE` on stderr. | USER, S15 |
+| 2026-12-06 | Q-S15-6 (a): `--verbose` with `--json` populates `trace.records` as an array of 7-field step objects; without `--verbose` it is `null`. | USER, S15 |
+| 2026-12-06 | Q-S15-7 (a): `resource_bound.<k>.cap` is the `ABI_CAP_*` storage cap for all 19 bounded tables; `src/rampartd/replay.{h,c}` do not change. | USER, S15 |
+| 2026-12-06 | Q-S15-8 (a): Include `"findings":[]` in the S15 T2 schema (always empty in S15 because no T1 entry models a panic-site `Outcome` branch), recorded as open item OI-36. | USER, S15 |
+| 2026-12-06 | Q-S15-9 (a): Demo evidence for A1 and E2 uses existing measures (`score_min_seen`, `ban_evasion_blocks`, `banned_total`) and passed trace asserts (62), with the measure limits recorded as open item OI-37. | USER, S15 |
+| 2026-12-06 | Q-S15-10 (a): Add `test/traces/demo-fail.trace` with row 13 in `test/traces/expect.txt` (exercising the text FAIL path) and a `demo-fail.json` T2 golden row (rc 1). | USER, S15 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2198,6 +2209,30 @@ The staged review added six C checks for T1 ABI binding. It verifies
 that Wasm-valid modules with a narrow parameter or result, or with a
 different linear memory export name, are rejected before replay.
 
+S15 gate counts (full serial `make check`, `RAMPART_TN` unset so pins
+SKIPPED). `make build check-clang` 0 warnings (`tcc` and `clang -Wall
+-Wextra -Wswitch-enum -Werror`). Examples 31/0, parse refusals 17, check
+refusals 236, kit-only refusals 12, kit-ok checks 2, clock hint 1, evals
+2244, `law files: 5 checked`, `lia: 24 reproduced`, builds 1, ir 31
+lowered, ir refusals 8, ir lowerings 7, notrap modules 4, notrap bad
+rows 8, `spine evals: 10 checked`, wasm 35 modules valid, differential
+1898/0, `t1 wasm: 1 module (47 entries, 4 ir mods), differential: 60
+rows (eval=node=wasmtime=rampartd, 0 mismatches), overflow: 6 checked`,
+`rampartd traces: 13 checked` (+1 FAIL row `demo-fail.trace`, file,
+stdin, and `--verbose` tail, 0 traps), `rampartd t2: 15 golden, 4 error`
+(12 S14 traces `json` + `demo` `json-verbose` + `demo` `json-properties`
+with C2 member parity against `langc --kit check --json domain/t1.lang`
++ `demo-fail` rc 1 + stdin parity on all 13 `json` rows + section 3.6
+demo D2/O1/A1/E2 check + 4 rc 2 error rows), `refusal codes: 22
+matched`, `check --pins: 5 checked`, `json rows: 26 checked (section 7:
+10 of 10, fixes: 4)`, `fmt idempotent: 345 passed`, `round trip: 345
+passed`, `check round trip: 32 passed`, `refused: 20 checked`, `fmt
+rows: 11 passed`, `fmt --check: 10 passed`, gate 0 failures,
+review/domain/path regressions passed, pin tests 32 passed, `rampartd
+tests: 297 passed` (+42 T2 C unit checks). 806.23 s real, max RSS 2.45
+GiB (`guard.lang` standalone: 31.75 s, max RSS 1.48 GiB <= 4 GiB), exit
+0.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2395,7 +2430,7 @@ lines (row 24).
 | S12 | Refusal codes, `check --json`, `langc fmt` (Q-S12-1 to Q-S12-8 (a)): `src/front/codes.{h,c}` catalog matching all 22 `REFUSE_` codes in `src/` with concrete fix hints for all 10 section 7 codes; lexer/parser/checker hooks (`REFUSE_CLOCK` migration, `REFUSE_FLOAT`, `REFUSE_FORGE`, `REFUSE_BASE`, `REFUSE_FOREIGN`, `REFUSE_BOUND`, `REFUSE_LAW`, spans, mechanical fixes) and `src/pinmap.{h,c}` (`--pins FILE` for `REFUSE_PIN`, scoped domain references and duplicate-row rejection); `langc check --json` (RFC 8785 JCS via `src/{jsonin,jcs,jsonout,report}.{h,c}`, `schema_version: 1`, progress counts, S15 T2 `properties` section, 26 goldens + 4 fixes in `test/json/`); `langc fmt` (`src/front/fmt.{h,c}`, `--check`, `fronttool dump`/`fix`, 9 `.canon` goldens + witnesses in `test/fmt/`, 338 repo files idempotent and AST round-trip verified) | DONE |
 | S13 | T1 lowering to one Wasm module (Q-S13-1 to Q-S13-6 (a)): host-form IR and Wasm backend (`src/ir.h`, `src/front/{core.h,eval.c,check.h,lower.c}`, `src/wasm.c`) with 23-carrier `LIST_BOUNDS`, depth-1/depth-2 linear-memory list I/O, paramorphic `family_elim`, host-form tail-applied `family_elim_app` (`pruneWalk`), bounded host-form `fold_nat` (`FOLD_NAT_HOST_MAX = 256`, `processPeerExchange`), `IR_STMT_CALL` + `IrProgram.helpers` with scalar-helper heap reclamation, and two-pass local-slot reuse; zero edits to `domain/domain.lang` (`6f470ac7`); one total zero-import no-trap module `domain/t1.lang` (47 entries across S7 to S10 + `"memory"`, 216,496 bytes, 1261 pages) with ABI frozen in `docs/T1-ABI.md`; `SECTION_IMPORT` rejection in `test/notraptool.c` (`test/notrap/bad/import.wat`); 5 IR fixtures and 60-row triple differential (`langc eval` == `node` == `wasmtime`, 0 mismatches, 0 traps, law C1) + 6 overflow checks via `test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}` | DONE |
 | S14 | `rampartd`: C99 Wasm interpreter, T1 ABI host, stateful trace replay, and `test/traces/` (Q-S0-18, Q-S0-21, Q-S14-0 to Q-S14-5 (a)): standalone C99 interpreter (`src/rampartd/wasm_interp.{h,c}`, 35-opcode subset of `src/wasmop.h`, `WASM_VSTACK_CAP = 65535`, `wasm_module_check_notrap` divisor-guard verifier), frozen 47-entry / 23-list host marshaler (`src/rampartd/abi.{h,c}`), stateful replay engine (`src/rampartd/replay.{h,c}` exposing `RampartReplayReport` for S15 T2 JSON), CLI (`src/rampartd/main.c`: `check`, `call`, `replay`), self-contained C unit tool (`test/rampartdtool.c`, 255 checks), 12-trace corpus (`test/traces/*.trace` + `expect.txt`, 342 steps covering all 47 T1 entries, section 8.5 demo, all 10 law mechanisms, and non-trapping status-1 overflow), and `test/gate.sh` 4-way parity (60 + 6 + 1898 rows, 4 + 8 notrap checks, 12 trace replays); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), and `src/wasmop.h` (`afde4bae`) | DONE |
-| S15 | T2 JSON report (Q-S0-17) | |
+| S15 | T2 JSON report (Q-S0-17, Q-S15-0 to Q-S15-10 (a)): shared `src/schema.h` (`RAMPART_SCHEMA_VERSION 1`, included by `src/report.h` without changing `src/report.c` or S12 goldens); RFC 8785 JCS T2 report writer and `--properties` reader (`src/rampartd/t2report.{h,c}`) linked with `JSONLIB` (`src/front/base.c`, `src/jsonin.c`, `src/jcs.c`, `src/jsonout.c`); `rampartd replay [--json] [--verbose] [--limit N] [--properties FILE]` (`src/rampartd/main.c`: OK rc 0, FAIL rc 1 with one JCS line and empty stderr; ERROR/usage/IO/OOM/bad `--properties` rc 2 with empty stdout); 19 `resource_bound` tables with `ABI_CAP_*` caps, 7 `measures` fields (host counts as numbers, guest/trace words as decimal strings, signed `score_min_seen`), `findings: []` (OI-36), demo A1/E2 limits noted (OI-37); 42 new C unit tests in `test/rampartdtool.c` (297 passed); FAIL fixture `test/traces/demo-fail.trace` + row 13 in `test/traces/expect.txt`; 15 T2 goldens in `test/t2/` + `test/gate.sh` (`rampartd t2: 15 golden, 4 error`, C2 parity with `langc check --json`, stdin parity, section 8.5 demo values); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/report.c`, and `src/rampartd/replay.{h,c}` | DONE |
 | S16 | `langc mcp` and `SKILL.md` | |
 | S17 | `langc serve` and x402 with the C stub facilitator | |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
@@ -2615,3 +2650,15 @@ lines (row 24).
   (`test/law/guard.lang`), `FoldFillLe` (`domain/domain.lang`),
   `PruneKeptPicked` (`test/law/guard.lang`). `AmpBoundStepProof` and
   `AmpBoundJoinProof` take `NatMulSatMerge` as their sole residue argument.
+- OI-36 For S15 and later (Q-S15-8 (a), section 2, Q-S0-1 (a)): the T2
+  JSON schema includes `"findings":[]`, which is always empty in S15
+  because no T1 entry in `domain/t1.lang` models a Rust panic-site
+  `Outcome` branch. Any later slice that adds a panic-site `Outcome`
+  branch populates `findings` when a trace reaches it.
+- OI-37 For S15 and later (Q-S15-9 (a), section 8.5): in the S15 demo
+  T2 report (`test/t2/demo.json`), law A1 ("a score cycle gives no gain")
+  and law E2 ("the returning peer gets only the budget of a new peer")
+  are evidenced by existing measures (`score_min_seen` `"-100"`,
+  `ban_evasion_blocks` `1`, `banned_total` `"2"`) together with the
+  passed trace assertions (`trace.asserts_passed`: 62). Dedicated
+  measure fields for score gain and new-peer budget are not added in S15.

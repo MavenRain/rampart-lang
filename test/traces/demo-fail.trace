@@ -1,0 +1,16 @@
+# demo-fail: fails an expect after real T1 steps so the text and T2 JSON
+# gates check the REPLAY_FAIL path (rc 1) and partial measures.
+
+tick 100
+config share_cap 2
+config share_per_peer 1
+conn_hook 201 50
+expect status 0
+expect verdict Ok
+expect metric held == 1
+conn_connected 50 1 1 900
+expect verdict Ok
+score_reset
+score_penalty severe timeout
+expect verdict Trusted
+expect metric score_tel_mag == 99

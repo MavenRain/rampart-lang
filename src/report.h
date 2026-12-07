@@ -7,7 +7,7 @@
 #include "jsonout.h"
 #include "pinmap.h"
 
-#define RAMPART_SCHEMA_VERSION 1
+#include "schema.h"
 
 /* Appends the self-contained T2 property report JSON object to OUT:
    {"schema_version":1,"law_counts":{...},"cited_spans":[...],"properties":[...]}.

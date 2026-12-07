@@ -1,8 +1,9 @@
-/* rampartdtool: the unit tests of src/rampartd/ (S14 U2-U4).
+/* rampartdtool: the unit tests of src/rampartd/ (S14 U2-U4, S15 U3).
  * Each interpreter test makes a small Wasm module in memory, then loads,
- * validates and runs it. The ABI and replay tests verify frozen T1 metadata,
- * depth-1 and depth-2 pack/unpack, flat output decoders, trace reader error
- * paths, and in-process stream replay against a synthetic T1 module.
+ * validates and runs it. The ABI, replay, and T2 report tests verify frozen
+ * T1 metadata, depth-1 and depth-2 pack/unpack, flat output decoders, trace
+ * reader error paths, in-process stream replay against a synthetic T1 module,
+ * and RFC 8785 (JCS) T2 JSON report generation and --properties parsing.
  * The tool prints one FAIL line for each failed check, then one summary
  * line. Exit code: 0 when all checks pass, 1 if not. */
 #include <stdint.h>
@@ -10,9 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jcs.h"
+#include "jsonin.h"
+#include "jsonout.h"
 #include "rampartd/abi.h"
 #include "rampartd/replay.h"
+#include "rampartd/t2report.h"
 #include "rampartd/wasm_interp.h"
+#include "schema.h"
 #include "wasmop.h"
 
 #define T_ENUM(name, byte, imm) name = byte,
@@ -1458,6 +1464,520 @@ static void test_replay_rollback_and_report(void) {
   wasm_module_free(m);
 }
 
+/* ---- S15 T2 JSON report unit tests (design section 6, tests 1..9) ---- */
+
+static int capture_t2_line(const RampartReplayReport *rep, int with_records,
+                           const JsonValue *props, char *buf, size_t cap,
+                           size_t *n_out, Diag *diag_out) {
+  Arena arena;
+  Diag diag;
+  JsonOut out;
+  FILE *f = tmpfile();
+  size_t n = 0u;
+  int ok = 0;
+  if (cap > 0u) buf[0] = '\0';
+  *n_out = 0u;
+  arena_init(&arena, (size_t)1u << 22);
+  diag_init(&diag);
+  if (f == NULL) {
+    diag_fail(&diag, "IO", NULL, "tmpfile failed");
+    if (diag_out != NULL) *diag_out = diag;
+    arena_release(&arena);
+    return 0;
+  }
+  out.arena = &arena;
+  out.diag = &diag;
+  out.def = "replay";
+  out.data = NULL;
+  out.len = 0u;
+  out.cap = 0u;
+  ok = t2_write_report(&out, rep, with_records, props) && out_line(&out, f);
+  rewind(f);
+  if (cap > 1u) {
+    n = fread(buf, 1u, cap - 1u, f);
+    buf[n] = '\0';
+  }
+  *n_out = n;
+  fclose(f);
+  if (diag_out != NULL) *diag_out = diag;
+  arena_release(&arena);
+  return ok;
+}
+
+static int json_num_eq(const JsonValue *v, const char *want) {
+  return v != NULL && v->kind == JSON_NUMBER && v->len == strlen(want) &&
+         memcmp(v->text, want, v->len) == 0;
+}
+
+static int json_str_eq(const JsonValue *v, const char *want) {
+  return v != NULL && v->kind == JSON_STRING && v->len == strlen(want) &&
+         memcmp(v->text, want, v->len) == 0;
+}
+
+static int write_tmp_file(const char *path, const char *bytes, size_t len) {
+  FILE *f = fopen(path, "wb");
+  size_t wrote;
+  if (f == NULL) return 0;
+  wrote = len == 0u ? 0u : fwrite(bytes, 1u, len, f);
+  return fclose(f) == 0 && wrote == len;
+}
+
+static void test_t2_ok_fail_error_escape(void) {
+  static const char want_ok[] =
+    "{\"findings\":[],\"measures\":{\"amp_ok\":\"1\",\"ban_evasion_blocks\":1,"
+    "\"banned_total\":\"1\",\"committee_permits_granted\":1,\"disconnected\":\"0\","
+    "\"public_permits_denied\":2,\"score_min_seen\":\"-10\"},\"properties\":null,"
+    "\"resource_bound\":{\"attempts\":{\"cap\":64,\"cur\":0,\"peak\":0},"
+    "\"cert_tallies\":{\"cap\":64,\"cur\":0,\"peak\":0},"
+    "\"cmd_queue\":{\"cap\":100,\"cur\":0,\"peak\":0},"
+    "\"discovery\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"epoch_votes\":{\"cap\":1024,\"cur\":0,\"peak\":0},"
+    "\"event_queue\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"held\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"ip_counts\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"kad_store\":{\"cap\":1024,\"cur\":0,\"peak\":0},"
+    "\"occ_addrs\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"occ_peers\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"occ_prefixes\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"peer_table\":{\"cap\":128,\"cur\":2,\"peak\":3},"
+    "\"prefetch_pool\":{\"cap\":8,\"cur\":0,\"peak\":0},"
+    "\"rejected_batches\":{\"cap\":1024,\"cur\":0,\"peak\":0},"
+    "\"reserves\":{\"cap\":64,\"cur\":1,\"peak\":2},"
+    "\"roles\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"rx_pending\":{\"cap\":128,\"cur\":0,\"peak\":0},"
+    "\"temp_bans\":{\"cap\":100,\"cur\":0,\"peak\":0}},"
+    "\"schema_version\":1,\"trace\":{\"asserts_failed\":0,\"asserts_passed\":3,"
+    "\"calls\":2,\"failure\":null,\"overflows\":0,\"records\":null,"
+    "\"status\":\"OK\",\"steps\":2}}\n";
+  RampartReplayReport rep;
+  Arena arena;
+  Diag diag;
+  JsonOut jout;
+  JsonValue root;
+  const JsonValue *tr, *fl, *ms, *rb;
+  char line[4096];
+  size_t n = 0u;
+  int ok;
+
+  /* Test 1: hand-built OK report equals exact fixed JCS line. */
+  memset(&rep, 0, sizeof rep);
+  rep.status = REPLAY_OK;
+  rep.steps_total = 2u;
+  rep.wasm_calls = 2u;
+  rep.asserts_passed = 3u;
+  rep.measures.peer_table.cur = 2u;
+  rep.measures.peer_table.peak = 3u;
+  rep.measures.reserves.cur = 1u;
+  rep.measures.reserves.peak = 2u;
+  rep.measures.amp_ok = 1u;
+  rep.measures.ban_evasion_blocks = 1u;
+  rep.measures.banned_total = 1u;
+  rep.measures.committee_permits_granted = 1u;
+  rep.measures.public_permits_denied = 2u;
+  rep.measures.score_min_seen = -10;
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  check(ok == 1 && !diag.set && n == strlen(want_ok) && strcmp(line, want_ok) == 0,
+        "T2 test 1: hand-built OK report matches exact fixed JCS line");
+
+  /* Test 2: FAIL report carries status, failure, asserts_failed, and measures. */
+  memset(&rep, 0, sizeof rep);
+  rep.status = REPLAY_FAIL;
+  rep.steps_total = 2u;
+  rep.wasm_calls = 2u;
+  rep.asserts_passed = 4u;
+  rep.asserts_failed = 1u;
+  rep.fail_step = 2u;
+  rep.fail_line = 9u;
+  snprintf(rep.fail_reason, sizeof rep.fail_reason, "expect verdict got no want yes");
+  rep.measures.score_min_seen = -50;
+  rep.measures.peer_table.cur = 1u;
+  rep.measures.peer_table.peak = 1u;
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  arena_init(&arena, (size_t)1u << 20);
+  diag_init(&diag);
+  check(ok == 1 && n > 1u && json_parse(&arena, line, n - 1u, &root, &diag),
+        "T2 test 2: FAIL report emits valid JSON");
+  tr = json_member(&root, "trace");
+  fl = tr != NULL ? json_member(tr, "failure") : NULL;
+  ms = json_member(&root, "measures");
+  rb = json_member(&root, "resource_bound");
+  check(tr != NULL && json_str_eq(json_member(tr, "status"), "FAIL") &&
+        json_num_eq(json_member(tr, "asserts_failed"), "1") &&
+        json_num_eq(json_member(tr, "asserts_passed"), "4"),
+        "T2 test 2: FAIL trace status and assert counts");
+  check(fl != NULL && fl->kind == JSON_OBJECT &&
+        json_num_eq(json_member(fl, "line"), "9") &&
+        json_num_eq(json_member(fl, "step"), "2") &&
+        json_str_eq(json_member(fl, "reason"), "expect verdict got no want yes"),
+        "T2 test 2: FAIL failure object holds line, step, reason");
+  check(ms != NULL && json_str_eq(json_member(ms, "score_min_seen"), "-50") &&
+        rb != NULL && json_num_eq(json_member(json_member(rb, "peer_table"), "cur"), "1"),
+        "T2 test 2: FAIL report preserves measures and resource_bound");
+  arena_release(&arena);
+
+  /* Test 3: REPLAY_ERROR report returns 0 and writes nothing. */
+  memset(&rep, 0, sizeof rep);
+  rep.status = REPLAY_ERROR;
+  arena_init(&arena, (size_t)1u << 20);
+  diag_init(&diag);
+  jout.arena = &arena;
+  jout.diag = &diag;
+  jout.def = "replay";
+  jout.data = NULL;
+  jout.len = 0u;
+  jout.cap = 0u;
+  ok = t2_write_report(&jout, &rep, 0, NULL);
+  check(ok == 0 && jout.len == 0u && jout.data == NULL &&
+        diag.set && strcmp(diag.code, "INTERNAL") == 0,
+        "T2 test 3: REPLAY_ERROR returns 0 and writes nothing");
+  arena_release(&arena);
+
+  /* Test 4: fail_reason with quote, backslash, control char, invalid UTF-8. */
+  memset(&rep, 0, sizeof rep);
+  rep.status = REPLAY_FAIL;
+  rep.steps_total = 1u;
+  rep.wasm_calls = 1u;
+  rep.asserts_failed = 1u;
+  rep.fail_step = 1u;
+  rep.fail_line = 3u;
+  {
+    static const unsigned char raw_reason[] = {
+      'a', '"', 'b', '\\', 'c', 0x01, '\n', 'd', 0xff, 'e', '\0'
+    };
+    static const unsigned char want_decoded[] = {
+      'a', '"', 'b', '\\', 'c', 0x01, '\n', 'd', 0xef, 0xbf, 0xbd, 'e', '\0'
+    };
+    FILE *f = tmpfile();
+    memcpy(rep.fail_reason, raw_reason, sizeof raw_reason);
+    arena_init(&arena, (size_t)1u << 20);
+    diag_init(&diag);
+    jout.arena = &arena;
+    jout.diag = &diag;
+    jout.def = "replay";
+    jout.data = NULL;
+    jout.len = 0u;
+    jout.cap = 0u;
+    ok = t2_write_report(&jout, &rep, 0, NULL);
+    check(ok == 1 && jout.data != NULL && strstr(jout.data, "\\ufffd") != NULL &&
+          strstr(jout.data, "\\u0001") != NULL,
+          "T2 test 4: raw writer escapes control byte and invalid UTF-8 as U+FFFD");
+    ok = ok && f != NULL && out_line(&jout, f);
+    n = 0u;
+    if (f != NULL) {
+      rewind(f);
+      n = fread(line, 1u, sizeof line - 1u, f);
+      line[n] = '\0';
+      fclose(f);
+    }
+    check(ok == 1 && n > 1u && strstr(line, "\\\"") != NULL &&
+          strstr(line, "\\\\") != NULL && strstr(line, "\\u0001") != NULL &&
+          strstr(line, "\\n") != NULL,
+          "T2 test 4: JCS line escapes quote, backslash, control char, newline");
+    diag_init(&diag);
+    ok = n > 1u && json_parse(&arena, line, n - 1u, &root, &diag);
+    tr = ok ? json_member(&root, "trace") : NULL;
+    fl = tr != NULL ? json_member(tr, "failure") : NULL;
+    check(fl != NULL && json_str_eq(json_member(fl, "reason"), (const char *)want_decoded),
+          "T2 test 4: parsed reason decodes invalid UTF-8 byte to U+FFFD");
+    arena_release(&arena);
+  }
+}
+
+static void test_t2_numbers_records_caps_jcs(void) {
+  static const struct {
+    const char *name;
+    uint64_t cap;
+  } CAPS[19] = {
+    {"attempts", ABI_CAP_ATTEMPTS},
+    {"cert_tallies", ABI_CAP_CERT_TALLIES},
+    {"cmd_queue", ABI_CAP_CMD_QUEUE},
+    {"discovery", ABI_CAP_DISCOVERY},
+    {"epoch_votes", ABI_CAP_EPOCH_VOTES},
+    {"event_queue", ABI_CAP_EVENT_QUEUE},
+    {"held", ABI_CAP_HELD},
+    {"ip_counts", ABI_CAP_IP_COUNTS},
+    {"kad_store", ABI_CAP_KAD_STORE},
+    {"occ_addrs", ABI_CAP_KEY_COUNTS},
+    {"occ_peers", ABI_CAP_KEY_COUNTS},
+    {"occ_prefixes", ABI_CAP_KEY_COUNTS},
+    {"peer_table", ABI_CAP_PEER_TABLE},
+    {"prefetch_pool", ABI_CAP_PREFETCH_POOL},
+    {"rejected_batches", ABI_CAP_REJECTED_BATCHES},
+    {"reserves", ABI_CAP_RESERVES},
+    {"roles", ABI_CAP_ROLES},
+    {"rx_pending", ABI_CAP_PEER_IDS},
+    {"temp_bans", ABI_CAP_TEMP_BANS}
+  };
+  RampartReplayReport rep;
+  RampartStep steps[2];
+  Arena arena;
+  Diag diag;
+  JsonValue root;
+  const JsonValue *ms, *rb, *tr, *recs, *s0, *s1;
+  char line[8192];
+  size_t n = 0u, i;
+  int ok, all_caps_ok;
+
+  /* Test 5: words > 2^53-1 are decimal strings; counts > 2^53-1 fail INTERNAL;
+   * score_min_seen handles negative, 0, INT64_MIN. */
+  memset(&rep, 0, sizeof rep);
+  memset(steps, 0, sizeof steps);
+  rep.status = REPLAY_OK;
+  rep.steps_total = 2u;
+  rep.wasm_calls = 2u;
+  rep.measures.amp_ok = UINT64_MAX;
+  rep.measures.banned_total = ((uint64_t)1u << 53) + 7u;
+  rep.measures.disconnected = ((uint64_t)1u << 53);
+  rep.measures.score_min_seen = INT64_MIN;
+  steps[0].step_idx = 1u;
+  steps[0].line_no = 4u;
+  steps[0].tick = UINT64_MAX;
+  steps[0].cmd_name = "score_penalty";
+  steps[0].wasm_status = ((uint64_t)1u << 53) + 1u;
+  steps[0].verdict_str = "Trusted";
+  steps[0].scalar_val = UINT64_MAX - 1u;
+  steps[1].step_idx = 2u;
+  steps[1].line_no = 7u;
+  steps[1].tick = 42u;
+  steps[1].cmd_name = "pool_acquire";
+  steps[1].wasm_status = 0u;
+  steps[1].verdict_str = "Reserve";
+  steps[1].scalar_val = 9u;
+  rep.steps = steps;
+  rep.n_steps = 2u;
+
+  ok = capture_t2_line(&rep, 1, NULL, line, sizeof line, &n, &diag);
+  arena_init(&arena, (size_t)1u << 20);
+  diag_init(&diag);
+  check(ok == 1 && n > 1u && json_parse(&arena, line, n - 1u, &root, &diag),
+        "T2 test 5: words above 2^53-1 and INT64_MIN serialize cleanly");
+  ms = json_member(&root, "measures");
+  tr = json_member(&root, "trace");
+  recs = tr != NULL ? json_member(tr, "records") : NULL;
+  check(ms != NULL &&
+        json_str_eq(json_member(ms, "amp_ok"), "18446744073709551615") &&
+        json_str_eq(json_member(ms, "banned_total"), "9007199254740999") &&
+        json_str_eq(json_member(ms, "disconnected"), "9007199254740992") &&
+        json_str_eq(json_member(ms, "score_min_seen"), "-9223372036854775808"),
+        "T2 test 5: measure words and INT64_MIN match exact decimal strings");
+
+  /* Test 6: records array order and 7 fields with flag; null without flag. */
+  check(recs != NULL && recs->kind == JSON_ARRAY && recs->count == 2u,
+        "T2 test 6: trace.records has 2 elements when with_records is 1");
+  s0 = recs != NULL ? recs->first : NULL;
+  s1 = s0 != NULL ? s0->next : NULL;
+  check(s0 != NULL && s0->kind == JSON_OBJECT && s0->count == 7u &&
+        json_str_eq(json_member(s0, "entry"), "score_penalty") &&
+        json_num_eq(json_member(s0, "line"), "4") &&
+        json_str_eq(json_member(s0, "status"), "9007199254740993") &&
+        json_num_eq(json_member(s0, "step"), "1") &&
+        json_str_eq(json_member(s0, "tick"), "18446744073709551615") &&
+        json_str_eq(json_member(s0, "val"), "18446744073709551614") &&
+        json_str_eq(json_member(s0, "verdict"), "Trusted"),
+        "T2 test 6: record 0 has all 7 fields and large-word strings");
+  check(s1 != NULL && s1->kind == JSON_OBJECT && s1->count == 7u &&
+        json_str_eq(json_member(s1, "entry"), "pool_acquire") &&
+        json_num_eq(json_member(s1, "line"), "7") &&
+        json_str_eq(json_member(s1, "status"), "0") &&
+        json_num_eq(json_member(s1, "step"), "2") &&
+        json_str_eq(json_member(s1, "tick"), "42") &&
+        json_str_eq(json_member(s1, "val"), "9") &&
+        json_str_eq(json_member(s1, "verdict"), "Reserve"),
+        "T2 test 6: record 1 preserves step order and all 7 fields");
+
+  /* Test 7: resource_bound has 19 keys and each cap equals ABI_CAP_*. */
+  rb = json_member(&root, "resource_bound");
+  all_caps_ok = rb != NULL && rb->kind == JSON_OBJECT && rb->count == 19u;
+  for (i = 0u; all_caps_ok && i < 19u; i++) {
+    char cap_s[32];
+    const JsonValue *e = json_member(rb, CAPS[i].name);
+    snprintf(cap_s, sizeof cap_s, "%llu", (unsigned long long)CAPS[i].cap);
+    if (e == NULL || e->kind != JSON_OBJECT || e->count != 3u ||
+        !json_num_eq(json_member(e, "cap"), cap_s) ||
+        json_member(e, "cur") == NULL || json_member(e, "peak") == NULL)
+      all_caps_ok = 0;
+  }
+  check(all_caps_ok, "T2 test 7: resource_bound has 19 keys with exact ABI_CAP_* caps");
+
+  /* Test 8: JCS round trip gives identical bytes; keys are in JCS order. */
+  {
+    unsigned char jbytes[8192];
+    JcsBuf jbuf = {jbytes, sizeof jbytes, 0u};
+    JcsResult jr = jcs_write(&root, &jbuf);
+    const char *p_find = strstr(line, "\"findings\":");
+    const char *p_meas = strstr(line, "\"measures\":");
+    const char *p_prop = strstr(line, "\"properties\":");
+    const char *p_rb = strstr(line, "\"resource_bound\":");
+    const char *p_sv = strstr(line, "\"schema_version\":");
+    const char *p_tr = strstr(line, "\"trace\":");
+    const char *p_rej = strstr(line, "\"rejected_batches\":");
+    const char *p_res = strstr(line, "\"reserves\":");
+    check(jr == JCS_OK && jbuf.len == n - 1u && memcmp(jbuf.bytes, line, n - 1u) == 0,
+          "T2 test 8: json_parse then jcs_write round-trips byte-identically");
+    check(p_find != NULL && p_meas > p_find && p_prop > p_meas && p_rb > p_prop &&
+          p_sv > p_rb && p_tr > p_sv && p_rej != NULL && p_res > p_rej,
+          "T2 test 8: top-level and resource_bound keys are in JCS order");
+  }
+  arena_release(&arena);
+
+  /* Test 6 cont: records is null without flag even when n_steps > 0. */
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  arena_init(&arena, (size_t)1u << 20);
+  diag_init(&diag);
+  check(ok == 1 && json_parse(&arena, line, n - 1u, &root, &diag) &&
+        json_member(json_member(&root, "trace"), "records")->kind == JSON_NULL,
+        "T2 test 6: trace.records is null when with_records is 0");
+  arena_release(&arena);
+
+  /* Test 5 cont: score_min_seen = 0 and negative (-100). */
+  rep.measures.score_min_seen = 0;
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  check(ok == 1 && strstr(line, "\"score_min_seen\":\"0\"") != NULL,
+        "T2 test 5: score_min_seen 0 formats as \"0\"");
+  rep.measures.score_min_seen = -100;
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  check(ok == 1 && strstr(line, "\"score_min_seen\":\"-100\"") != NULL,
+        "T2 test 5: score_min_seen -100 formats as \"-100\"");
+
+  /* Test 5 cont: host count > 2^53-1 fails out_line with INTERNAL and empty output. */
+  rep.steps_total = ((uint64_t)1u << 53);
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  check(ok == 0 && n == 0u && diag.set && strcmp(diag.code, "INTERNAL") == 0,
+        "T2 test 5: steps_total above 2^53-1 fails out_line with INTERNAL");
+  rep.steps_total = 2u;
+  rep.measures.ban_evasion_blocks = ((uint64_t)1u << 53);
+  ok = capture_t2_line(&rep, 0, NULL, line, sizeof line, &n, &diag);
+  check(ok == 0 && n == 0u && diag.set && strcmp(diag.code, "INTERNAL") == 0,
+        "T2 test 5: ban_evasion_blocks above 2^53-1 fails out_line with INTERNAL");
+}
+
+static void test_t2_properties_and_replay(void) {
+  static const char tmp_path[] = "/tmp/rampartdtool_t2_props.json";
+  static const char good_props_line[] =
+    "{\"diagnostics\":[],\"progress\":{\"laws_discharged\":1,\"laws_total\":1,"
+    "\"parsed\":2,\"typed\":2},\"properties\":{\"cited_spans\":[{\"name\":\"Score\","
+    "\"span\":\"crates/network-libp2p/src/peers/score.rs:18-33\",\"status\":\"SAME\"}],"
+    "\"law_counts\":{\"assumed\":2,\"at_target\":2,\"discharged\":1,\"external\":3},"
+    "\"properties\":[{\"class\":\"A1\",\"name\":\"scoreLawFloor\","
+    "\"resource_bound\":null,\"trace\":null,\"verdict\":\"PROVED\"}],"
+    "\"schema_version\":1},\"schema_version\":1}\n";
+  static const char *bad_cases[] = {
+    "{\"schema_version\":1,\"diagnostics\":[]}\n",
+    "{\"schema_version\":1,\"properties\":null}\n",
+    "{\"schema_version\":2,\"properties\":{}}\n",
+    "{\"schema_version\":1,\"properties\":{\"a\":1,\"a\":2}}\n",
+    "[1,2,3]\n",
+    ""
+  };
+  static const char *bad_names[] = {
+    "T2 test 9: rejects missing properties member",
+    "T2 test 9: rejects null properties member",
+    "T2 test 9: rejects schema_version 2",
+    "T2 test 9: rejects duplicate key in properties",
+    "T2 test 9: rejects non-object JSON root",
+    "T2 test 9: rejects empty properties file"
+  };
+  Arena arena;
+  Diag diag;
+  const JsonValue *props = NULL;
+  RampartReplayReport rep;
+  char line[4096];
+  size_t n = 0u, k;
+  int ok;
+
+  /* Test 9a: good --properties line embeds member unchanged. */
+  check(write_tmp_file(tmp_path, good_props_line, strlen(good_props_line)),
+        "T2 test 9: writes good properties temp file");
+  arena_init(&arena, (size_t)1u << 20);
+  diag_init(&diag);
+  ok = t2_read_properties(&arena, tmp_path, &props, &diag);
+  check(ok == 1 && props != NULL && props->kind == JSON_OBJECT && !diag.set,
+        "T2 test 9: reads good properties line");
+  if (ok) {
+    unsigned char want_j[2048], got_j[2048];
+    JcsBuf wb = {want_j, sizeof want_j, 0u};
+    JcsBuf gb = {got_j, sizeof got_j, 0u};
+    JsonValue root;
+    const JsonValue *emb;
+    memset(&rep, 0, sizeof rep);
+    rep.status = REPLAY_OK;
+    ok = capture_t2_line(&rep, 0, props, line, sizeof line, &n, &diag);
+    check(ok == 1 && n > 1u && json_parse(&arena, line, n - 1u, &root, &diag),
+          "T2 test 9: T2 report with properties emits valid JSON");
+    emb = json_member(&root, "properties");
+    check(emb != NULL && jcs_write(props, &wb) == JCS_OK &&
+          jcs_write(emb, &gb) == JCS_OK && wb.len == gb.len &&
+          memcmp(wb.bytes, gb.bytes, wb.len) == 0,
+          "T2 test 9: embedded properties member is byte-identical to input");
+  }
+  arena_release(&arena);
+
+  /* Test 9b..g: malformed --properties files fail cleanly. */
+  for (k = 0u; k < sizeof bad_cases / sizeof bad_cases[0]; k++) {
+    JsonValue sentinel;
+    memset(&sentinel, 0, sizeof sentinel);
+    check(write_tmp_file(tmp_path, bad_cases[k], strlen(bad_cases[k])),
+          "T2 test 9: writes bad properties temp file");
+    arena_init(&arena, (size_t)1u << 20);
+    diag_init(&diag);
+    props = &sentinel;
+    ok = t2_read_properties(&arena, tmp_path, &props, &diag);
+    check(ok == 0 && props == NULL && diag.set, bad_names[k]);
+    arena_release(&arena);
+  }
+  remove(tmp_path);
+
+  /* Test 9h: missing file fails cleanly. */
+  {
+    JsonValue sentinel;
+    memset(&sentinel, 0, sizeof sentinel);
+    arena_init(&arena, (size_t)1u << 20);
+    diag_init(&diag);
+    props = &sentinel;
+    ok = t2_read_properties(&arena, "/tmp/rampartdtool_t2_missing_999.json", &props, &diag);
+    check(ok == 0 && props == NULL && diag.set && strcmp(diag.code, "IO") == 0,
+          "T2 test 9: rejects missing properties file with IO diagnostic");
+    arena_release(&arena);
+  }
+
+  /* In-process synthetic replay -> T2 JSON report with records. */
+  {
+    WasmModule *m = NULL;
+    WasmInstance *inst = NULL;
+    char eb[256];
+    if (make_t1_probe(&m, &inst)) {
+      check_replay_status(run_trace_str(m, inst,
+                                        "tick 10\nallow_overflow\nhold_step 5\n"
+                                        "expect status 0\nhold_step 1\nexpect status 1\n",
+                                        &rep, eb, sizeof eb),
+                          REPLAY_OK, "T2 replay probe runs to REPLAY_OK");
+      ok = capture_t2_line(&rep, 1, NULL, line, sizeof line, &n, &diag);
+      arena_init(&arena, (size_t)1u << 20);
+      diag_init(&diag);
+      {
+        JsonValue root;
+        const JsonValue *tr, *recs;
+        check(ok == 1 && n > 1u && json_parse(&arena, line, n - 1u, &root, &diag),
+              "T2 replay probe emits valid JSON");
+        tr = json_member(&root, "trace");
+        recs = tr != NULL ? json_member(tr, "records") : NULL;
+        check(tr != NULL && json_str_eq(json_member(tr, "status"), "OK") &&
+              json_num_eq(json_member(tr, "steps"), "2") &&
+              json_num_eq(json_member(tr, "overflows"), "1") &&
+              json_num_eq(json_member(tr, "asserts_passed"), "2") &&
+              recs != NULL && recs->kind == JSON_ARRAY && recs->count == 2u,
+              "T2 replay probe records match 2 steps and 1 overflow");
+      }
+      arena_release(&arena);
+      rampart_replay_report_free(&rep);
+      wasm_instance_free(inst);
+      wasm_module_free(m);
+    } else {
+      check(0, "T2 replay probe module builds");
+    }
+  }
+}
+
 int main(void) {
   test_binops();
   test_values();
@@ -1475,6 +1995,9 @@ int main(void) {
   test_replay_errors();
   test_replay_fail_and_overflow();
   test_replay_rollback_and_report();
+  test_t2_ok_fail_error_escape();
+  test_t2_numbers_records_caps_jcs();
+  test_t2_properties_and_replay();
   printf(failed == 0 ? "rampartd tests: %d passed\n" : "rampartd tests: %d passed, %d failed\n", passed, failed);
   return failed == 0 ? 0 : 1;
 }

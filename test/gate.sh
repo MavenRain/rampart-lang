@@ -570,9 +570,9 @@ if [ "$t1_ov_ok" -ne "$t1_ov" ] || ! cmp -s "$tmp/t1.ov.node" "$tmp/t1.ov.wt" ||
 fi
 echo "t1 wasm: $t1_valid module ($t1_abi entries, $t1_ir_mods ir mods), differential: $t1_rows rows (eval=node=wasmtime=rampartd, $t1_mismatch mismatches), overflow: $t1_ov checked"
 
-# S14 (Q-S14-1 to Q-S14-5 (a)): replay all 12 corpus traces in test/traces/
-# against test/traces/expect.txt (exact exit code, summary line, stdin parity,
-# verbose tail parity, zero traps).
+# S14 (Q-S14-1 to Q-S14-5 (a)) and S15 (Q-S15-10 (a)): replay all corpus traces
+# in test/traces/ against test/traces/expect.txt (exact exit code, summary line,
+# stdin parity, verbose tail parity, zero traps).
 rd_traces=0
 while IFS='|' read -r name want_rc want_line; do
   tf="test/traces/$name.trace"
@@ -607,6 +607,121 @@ for tf in test/traces/*.trace; do
 done
 [ "$rd_files" -eq "$rd_traces" ] || { echo "FAIL rampartd traces: $rd_files files vs $rd_traces rows in expect.txt"; fail=$((fail + 1)); }
 echo "rampartd traces: $rd_traces checked"
+
+# S15 (Q-S15-1 to Q-S15-10 (a)): T2 JSON report goldens (RFC 8785 JCS),
+# stdin parity, C2 check --json properties parity, demo D2/O1/A1/E2 check,
+# and rc 2 error rows.
+t2_chk_rc=0
+build/langc --kit check --json domain/t1.lang >"$tmp/t1-check.json" 2>"$tmp/t2.err" || t2_chk_rc=$?
+if [ "$t2_chk_rc" -ne 0 ] || [ -s "$tmp/t2.err" ] || [ ! -s "$tmp/t1-check.json" ]; then
+  echo "FAIL rampartd t2 t1 check --json: exit $t2_chk_rc $(head -n 1 "$tmp/t2.err")"
+  fail=$((fail + 1))
+fi
+t2_golden=0
+t2_rows=0
+while IFS='|' read -r name mode want_rc golden; do
+  tf="test/traces/$name.trace"
+  gf="test/t2/$golden"
+  t2_rows=$((t2_rows + 1))
+  status=0
+  case "$mode" in
+    json)
+      build/rampartd replay --json "$tmp/t1.wasm" "$tf" >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+      ;;
+    json-verbose)
+      build/rampartd replay --json --verbose "$tmp/t1.wasm" "$tf" >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+      ;;
+    json-properties)
+      build/rampartd replay --json --properties "$tmp/t1-check.json" "$tmp/t1.wasm" "$tf" >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+      ;;
+    *)
+      echo "FAIL rampartd t2 $name: unknown mode $mode"
+      fail=$((fail + 1))
+      continue
+      ;;
+  esac
+  if [ ! -f "$tf" ] || [ ! -f "$gf" ] || [ "$status" -ne "$want_rc" ] || [ -s "$tmp/t2.err" ] || ! cmp -s "$gf" "$tmp/t2.out"; then
+    echo "FAIL rampartd t2 $name ($mode): want rc=$want_rc $gf, got rc=$status $(head -n 1 "$tmp/t2.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  if [ "$mode" = "json" ]; then
+    sstatus=0
+    build/rampartd replay --json "$tmp/t1.wasm" - <"$tf" >"$tmp/t2.stdin" 2>"$tmp/t2.serr" || sstatus=$?
+    if [ "$sstatus" -ne "$want_rc" ] || [ -s "$tmp/t2.serr" ] || ! cmp -s "$tmp/t2.out" "$tmp/t2.stdin"; then
+      echo "FAIL rampartd t2 stdin $name: exit $sstatus"
+      fail=$((fail + 1))
+      continue
+    fi
+  fi
+  if [ "$mode" = "json-properties" ]; then
+    awk '{
+      p = index($0, "\"properties\":{")
+      if (p == 0) exit 1
+      s = substr($0, p + 13)
+      if (substr(s, length(s) - 19) != ",\"schema_version\":1}") exit 1
+      print substr(s, 1, length(s) - 20)
+    }' "$tmp/t1-check.json" >"$tmp/t2.p1" || { echo "FAIL rampartd t2 C2 extract langc"; fail=$((fail + 1)); continue; }
+    awk '{
+      p = index($0, "\"properties\":{")
+      q = index($0, ",\"resource_bound\":{")
+      if (p == 0 || q <= p + 13) exit 1
+      print substr($0, p + 13, q - (p + 13))
+    }' "$tmp/t2.out" >"$tmp/t2.p2" || { echo "FAIL rampartd t2 C2 extract rampartd"; fail=$((fail + 1)); continue; }
+    if [ ! -s "$tmp/t2.p1" ] || ! cmp -s "$tmp/t2.p1" "$tmp/t2.p2"; then
+      echo "FAIL rampartd t2 C2 parity: properties member differs from langc check --json"
+      fail=$((fail + 1))
+      continue
+    fi
+  fi
+  t2_golden=$((t2_golden + 1))
+done <test/t2/expect.txt
+t2_files=0
+for gf in test/t2/*.json; do
+  t2_files=$((t2_files + 1))
+  base=$(basename "$gf")
+  rg -q "\|$base$" test/t2/expect.txt || { echo "FAIL rampartd t2 $base: missing row in test/t2/expect.txt"; fail=$((fail + 1)); }
+done
+[ "$t2_files" -eq "$t2_rows" ] || { echo "FAIL rampartd t2: $t2_files files vs $t2_rows rows in test/t2/expect.txt"; fail=$((fail + 1)); }
+for pat in '"committee_permits_granted":1' '"public_permits_denied":1' '"reserves":{"cap":64,"cur":1,"peak":1}' '"overflows":0' '"score_min_seen":"-100"' '"asserts_passed":62' '"ban_evasion_blocks":1' '"banned_total":"2"'; do
+  rg -qF -- "$pat" test/t2/demo.json || { echo "FAIL rampartd t2 demo section 3.6 missing $pat"; fail=$((fail + 1)); }
+done
+t2_err=0
+printf 'unknown_directive 1\n' >"$tmp/t2-bad.trace"
+status=0
+build/rampartd replay --json "$tmp/t1.wasm" "$tmp/t2-bad.trace" >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+if [ "$status" -eq 2 ] && [ ! -s "$tmp/t2.out" ] && [ -s "$tmp/t2.err" ]; then
+  t2_err=$((t2_err + 1))
+else
+  echo "FAIL rampartd t2 error bad directive: want rc 2 empty stdout, got rc $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/rampartd replay --properties "$tmp/t1-check.json" "$tmp/t1.wasm" test/traces/demo.trace >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+if [ "$status" -eq 2 ] && [ ! -s "$tmp/t2.out" ] && [ -s "$tmp/t2.err" ]; then
+  t2_err=$((t2_err + 1))
+else
+  echo "FAIL rampartd t2 error properties without json: want rc 2 empty stdout, got rc $status"
+  fail=$((fail + 1))
+fi
+printf '{"schema_version":2,"properties":{}}\n' >"$tmp/t2-badprops.json"
+status=0
+build/rampartd replay --json --properties "$tmp/t2-badprops.json" "$tmp/t1.wasm" test/traces/demo.trace >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+if [ "$status" -eq 2 ] && [ ! -s "$tmp/t2.out" ] && [ -s "$tmp/t2.err" ]; then
+  t2_err=$((t2_err + 1))
+else
+  echo "FAIL rampartd t2 error bad properties: want rc 2 empty stdout, got rc $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/rampartd replay --json --properties "$tmp/t2-missing.json" "$tmp/t1.wasm" test/traces/demo.trace >"$tmp/t2.out" 2>"$tmp/t2.err" || status=$?
+if [ "$status" -eq 2 ] && [ ! -s "$tmp/t2.out" ] && [ -s "$tmp/t2.err" ]; then
+  t2_err=$((t2_err + 1))
+else
+  echo "FAIL rampartd t2 error missing properties: want rc 2 empty stdout, got rc $status"
+  fail=$((fail + 1))
+fi
+echo "rampartd t2: $t2_golden golden, $t2_err error"
 
 status=0
 build/langc 2>/dev/null || status=$?
