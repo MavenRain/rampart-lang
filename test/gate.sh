@@ -345,12 +345,19 @@ for mod in natops block functions state-no-history; do
   got=$(build/notraptool "$tmp/$mod.wasm" 2>&1) || status=$?
   [ "$status" -eq 0 ] && [ -z "$got" ] ||
     { echo "FAIL notrap $mod.wasm: want exit 0 and no output, got exit $status: $got"; fail=$((fail + 1)); }
+  status=0
+  got_rd=$(build/rampartd check "$tmp/$mod.wasm" 2>&1) || status=$?
+  case "$status:$got_rd" in
+    "0:ok "*) ;;
+    *) echo "FAIL rampartd check $mod.wasm: want exit 0 and ok, got exit $status: $got_rd"; fail=$((fail + 1)) ;;
+  esac
 done
 echo "notrap modules: $notrapmods checked"
 # The bad rows (S3): each line of test/notrap/bad/expect.txt is
 # `NAME MESSAGE`. wat2wasm makes $tmp/NAME.wasm from test/notrap/bad/NAME.wat.
 # build/notraptool must exit 1 and print the one line
-# `notraptool: $tmp/NAME.wasm: MESSAGE`.
+# `notraptool: $tmp/NAME.wasm: MESSAGE`. S14: build/rampartd check must also
+# exit 1 on each bad module.
 notrapbad=0
 while read -r name msg; do
   notrapbad=$((notrapbad + 1))
@@ -358,6 +365,10 @@ while read -r name msg; do
   got=$(wat2wasm "test/notrap/bad/$name.wat" -o "$tmp/$name.wasm" 2>&1 && build/notraptool "$tmp/$name.wasm" 2>&1) || status=$?
   [ "$status" -eq 1 ] && [ "$got" = "notraptool: $tmp/$name.wasm: $msg" ] ||
     { echo "FAIL notrap bad $name: want exit 1 and $msg, got exit $status: $got"; fail=$((fail + 1)); }
+  status=0
+  got_rd=$(build/rampartd check "$tmp/$name.wasm" 2>&1) || status=$?
+  [ "$status" -eq 1 ] ||
+    { echo "FAIL rampartd check bad $name: want exit 1, got exit $status: $got_rd"; fail=$((fail + 1)); }
 done <test/notrap/bad/expect.txt
 echo "notrap bad rows: $notrapbad checked"
 # The kit evals of test/ir/spine.lang at 4. Each line is `NAME VALUE`.
@@ -399,6 +410,7 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
     ! build/notraptool "$w" 2>>"$tmp/w.err" ||
+    ! build/rampartd check "$w" >/dev/null 2>>"$tmp/w.err" ||
     ! wasm-objdump -x "$w" >/dev/null 2>>"$tmp/w.err"; then
     echo "FAIL wasm $f: $(head -n 1 "$tmp/w.err")"
     fail=$((fail + 1))
@@ -417,12 +429,32 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
+  if ! node test/run-wasm.mjs --wasmtime "$w" - <"$tmp/cases.txt" >"$tmp/got.wt.txt" 2>"$tmp/w.err"; then
+    echo "FAIL wasmtime $f: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  if ! build/rampartd call "$w" - <"$tmp/cases.txt" >"$tmp/got.rd.txt" 2>"$tmp/w.err"; then
+    echo "FAIL rampartd $f: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    continue
+  fi
   cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
   paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" | awk -F '|' '$2 != $3' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
   mismatches=$((mismatches + bad))
   [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
-  traps=$(cat "$tmp/want.txt" "$tmp/got.txt" | rg -c -x -F trap || echo 0)
+  if ! cmp -s "$tmp/got.txt" "$tmp/got.wt.txt"; then
+    echo "FAIL differential wasmtime $f: node != wasmtime"
+    mismatches=$((mismatches + 1))
+    fail=$((fail + 1))
+  fi
+  if ! cmp -s "$tmp/got.txt" "$tmp/got.rd.txt"; then
+    echo "FAIL differential rampartd $f: node != rampartd"
+    mismatches=$((mismatches + 1))
+    fail=$((fail + 1))
+  fi
+  traps=$(cat "$tmp/want.txt" "$tmp/got.txt" "$tmp/got.wt.txt" "$tmp/got.rd.txt" | rg -c -x -F trap || echo 0)
   [ "$traps" -eq 0 ] || { echo "FAIL trap $f: $traps trap lines (R0)"; fail=$((fail + 1)); }
 done
 echo "wasm: $wasms modules valid"
@@ -435,6 +467,8 @@ got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "4" ] || { echo "FAIL wasm pick 2 4 9: want 4, got $got"; fail=$((fail + 1)); }
 got_wt=$(node test/run-wasm.mjs --wasmtime "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got_wt" = "4" ] || { echo "FAIL wasmtime pick 2 4 9: want 4, got $got_wt"; fail=$((fail + 1)); }
+got_rd=$(build/rampartd call "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
+[ "$got_rd" = "4" ] || { echo "FAIL rampartd pick 2 4 9: want 4, got $got_rd"; fail=$((fail + 1)); }
 
 # S13 (Q-S13-1 to Q-S13-6 (a)): host-form IR unit modules and T1 single-module
 # build (domain/t1.lang), static notrap/zero-import verification, determinism,
@@ -445,7 +479,8 @@ for mod in elim hostlist prunewalk foldbound; do
   build/langc --kit build "test/ir/$mod.lang" -o "$tmp/$mod.wasm" 2>"$tmp/err" || status=$?
   build/langc --kit build "test/ir/$mod.lang" -o "$tmp/$mod.rt.wasm" --runtime 2>>"$tmp/err" || status=$?
   if [ "$status" -eq 0 ] && cmp -s "$tmp/$mod.wasm" "$tmp/$mod.rt.wasm" &&
-     wasm-validate "$tmp/$mod.wasm" 2>>"$tmp/err" && build/notraptool "$tmp/$mod.wasm" 2>>"$tmp/err"; then
+     wasm-validate "$tmp/$mod.wasm" 2>>"$tmp/err" && build/notraptool "$tmp/$mod.wasm" 2>>"$tmp/err" &&
+     build/rampartd check "$tmp/$mod.wasm" >/dev/null 2>>"$tmp/err"; then
     t1_ir_mods=$((t1_ir_mods + 1))
   else
     echo "FAIL s13 ir wasm $mod: exit $status: $(head -n 1 "$tmp/err")"
@@ -464,6 +499,7 @@ t1_valid=0
 if [ "$status" -eq 0 ] && cmp -s "$tmp/t1.wasm" "$tmp/t1.rt.wasm" && cmp -s "$tmp/t1.wasm" "$tmp/t1.b2.wasm" &&
    [ "$t1_abi" -eq 47 ] && wasm-validate "$tmp/t1.wasm" 2>>"$tmp/err" &&
    build/notraptool "$tmp/t1.wasm" 2>>"$tmp/err" &&
+   build/rampartd check "$tmp/t1.wasm" >/dev/null 2>>"$tmp/err" &&
    wasm-objdump -x "$tmp/t1.wasm" 2>/dev/null | rg -q -F ' - memory[0] -> "memory"'; then
   t1_valid=1
 else
@@ -494,6 +530,9 @@ node test/run-wasm.mjs "$tmp/t1.wasm" - <test/ir/t1-rows.txt >"$tmp/t1.node" 2>"
 node test/run-wasm.mjs --wasmtime "$tmp/t1.wasm" - <test/ir/t1-rows.txt >"$tmp/t1.wt" 2>"$tmp/err" || {
   echo "FAIL t1 wasmtime: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
 }
+build/rampartd call "$tmp/t1.wasm" - <test/ir/t1-rows.txt >"$tmp/t1.rd" 2>"$tmp/err" || {
+  echo "FAIL t1 rampartd: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
 t1_rows=$(wc -l <test/ir/t1-rows.txt | tr -d ' ')
 t1_mismatch=0
 if ! cmp -s "$tmp/t1.eval" "$tmp/t1.node"; then
@@ -506,7 +545,12 @@ if ! cmp -s "$tmp/t1.node" "$tmp/t1.wt"; then
   t1_mismatch=$((t1_mismatch + 1))
   fail=$((fail + 1))
 fi
-t1_traps=$(cat "$tmp/t1.node" "$tmp/t1.wt" | rg -c -x -F trap || echo 0)
+if ! cmp -s "$tmp/t1.node" "$tmp/t1.rd"; then
+  echo "FAIL t1 differential node vs rampartd"
+  t1_mismatch=$((t1_mismatch + 1))
+  fail=$((fail + 1))
+fi
+t1_traps=$(cat "$tmp/t1.node" "$tmp/t1.wt" "$tmp/t1.rd" | rg -c -x -F trap || echo 0)
 [ "$t1_traps" -eq 0 ] || { echo "FAIL t1 trap: $t1_traps traps (R0)"; fail=$((fail + 1)); }
 rg -v '^--' test/ir/t1-overflow.txt >"$tmp/t1.ov.in"
 node test/run-wasm.mjs "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.node" 2>"$tmp/err" || {
@@ -515,13 +559,54 @@ node test/run-wasm.mjs "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.node" 2>"$
 node test/run-wasm.mjs --wasmtime "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.wt" 2>"$tmp/err" || {
   echo "FAIL t1 overflow wasmtime: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
 }
+build/rampartd call "$tmp/t1.wasm" - <"$tmp/t1.ov.in" >"$tmp/t1.ov.rd" 2>"$tmp/err" || {
+  echo "FAIL t1 overflow rampartd: $(head -n 1 "$tmp/err")"; fail=$((fail + 1))
+}
 t1_ov=$(wc -l <"$tmp/t1.ov.in" | tr -d ' ')
 t1_ov_ok=$(rg -c -x -F 1 "$tmp/t1.ov.node" || echo 0)
-if [ "$t1_ov_ok" -ne "$t1_ov" ] || ! cmp -s "$tmp/t1.ov.node" "$tmp/t1.ov.wt"; then
-  echo "FAIL t1 overflow: want $t1_ov x status 1 on node and wasmtime, got $t1_ov_ok"
+if [ "$t1_ov_ok" -ne "$t1_ov" ] || ! cmp -s "$tmp/t1.ov.node" "$tmp/t1.ov.wt" || ! cmp -s "$tmp/t1.ov.node" "$tmp/t1.ov.rd"; then
+  echo "FAIL t1 overflow: want $t1_ov x status 1 on node, wasmtime and rampartd, got $t1_ov_ok"
   fail=$((fail + 1))
 fi
-echo "t1 wasm: $t1_valid module ($t1_abi entries, $t1_ir_mods ir mods), differential: $t1_rows rows (eval=node=wasmtime, $t1_mismatch mismatches), overflow: $t1_ov checked"
+echo "t1 wasm: $t1_valid module ($t1_abi entries, $t1_ir_mods ir mods), differential: $t1_rows rows (eval=node=wasmtime=rampartd, $t1_mismatch mismatches), overflow: $t1_ov checked"
+
+# S14 (Q-S14-1 to Q-S14-5 (a)): replay all 12 corpus traces in test/traces/
+# against test/traces/expect.txt (exact exit code, summary line, stdin parity,
+# verbose tail parity, zero traps).
+rd_traces=0
+while IFS='|' read -r name want_rc want_line; do
+  tf="test/traces/$name.trace"
+  rd_traces=$((rd_traces + 1))
+  status=0
+  build/rampartd replay "$tmp/t1.wasm" "$tf" >"$tmp/tr.out" 2>"$tmp/tr.err" || status=$?
+  got=$(cat "$tmp/tr.out")
+  if [ ! -f "$tf" ] || [ "$status" -ne "$want_rc" ] || [ "$got" != "$want_line" ] || [ -s "$tmp/tr.err" ]; then
+    echo "FAIL rampartd trace $name: want rc=$want_rc '$want_line', got rc=$status '$got' $(head -n 1 "$tmp/tr.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  vstatus=0
+  build/rampartd replay --verbose "$tmp/t1.wasm" "$tf" >"$tmp/tr.v" 2>"$tmp/tr.verr" || vstatus=$?
+  vtail=$(tail -n 1 "$tmp/tr.v")
+  if [ "$vstatus" -ne "$want_rc" ] || [ "$vtail" != "$want_line" ] || [ -s "$tmp/tr.verr" ] || rg -q "trap" "$tmp/tr.v"; then
+    echo "FAIL rampartd trace verbose $name: exit $vstatus tail '$vtail'"
+    fail=$((fail + 1))
+  fi
+  sstatus=0
+  build/rampartd replay "$tmp/t1.wasm" - <"$tf" >"$tmp/tr.stdin" 2>"$tmp/tr.serr" || sstatus=$?
+  if [ "$sstatus" -ne "$want_rc" ] || [ -s "$tmp/tr.serr" ] || ! cmp -s "$tmp/tr.out" "$tmp/tr.stdin"; then
+    echo "FAIL rampartd trace stdin $name: exit $sstatus"
+    fail=$((fail + 1))
+  fi
+done <test/traces/expect.txt
+rd_files=0
+for tf in test/traces/*.trace; do
+  rd_files=$((rd_files + 1))
+  stem=$(basename "$tf" .trace)
+  rg -q "^$stem\|" test/traces/expect.txt || { echo "FAIL rampartd trace $stem: missing row in test/traces/expect.txt"; fail=$((fail + 1)); }
+done
+[ "$rd_files" -eq "$rd_traces" ] || { echo "FAIL rampartd traces: $rd_files files vs $rd_traces rows in expect.txt"; fail=$((fail + 1)); }
+echo "rampartd traces: $rd_traces checked"
 
 status=0
 build/langc 2>/dev/null || status=$?

@@ -1,0 +1,70 @@
+# d2-reserve: the committee reserve of sync permits (law D2). A committee
+# key uses its own reserve first (2 permits for each key) and then the
+# public share. A public key uses only the public share (2 permits).
+
+tick 10
+
+pool_acquire 77 1
+expect status 0
+expect verdict Reserve
+expect metric committee_permits_granted == 1
+expect metric pool_public_free == 2
+expect metric reserves == 1
+pool_acquire 77 1
+expect verdict Reserve
+expect metric committee_permits_granted == 2
+# The reserve of key 77 is empty: the third permit is a public one.
+pool_acquire 77 1
+expect verdict Public
+expect metric committee_permits_granted == 3
+expect metric pool_public_free == 1
+pool_acquire 78 0
+expect verdict Public
+expect metric pool_public_free == 0
+# The public share is empty: a public key gets no permit.
+pool_acquire 79 0
+expect verdict None
+expect metric public_permits_denied == 1
+expect metric pool_public_free == 0
+# A different committee key still has its reserve.
+pool_acquire 80 1
+expect verdict Reserve
+expect metric committee_permits_granted == 4
+expect metric reserves == 2
+
+# Sync admission with an empty public share. The committee peer is
+# granted. The public peer is denied at capacity.
+sync_open 1 0 80
+expect verdict Granted
+sync_serve 1 0 80
+expect verdict Granted
+sync_open 0 0 79
+expect verdict DenyAtCapacity
+sync_serve 0 0 79
+expect verdict DenyAtCapacity
+expect metric public_permits_denied == 1
+# At the slot cap an opening is busy for the two tiers. A serve step for a
+# committee peer is not subject to the slot cap.
+sync_open 0 4 79
+expect verdict DenyBusy
+sync_open 1 4 80
+expect verdict DenyBusy
+sync_serve 1 4 80
+expect verdict Granted
+
+# A release gives the permit back to the share that it came from.
+pool_release 78 Public
+expect status 0
+expect val 1
+expect metric pool_public_free == 1
+pool_release 77 Reserve
+expect status 0
+expect metric pool_public_free == 1
+expect metric reserves == 2
+sync_open 0 0 79
+expect verdict Granted
+expect metric pool_public_free == 1
+pool_acquire 79 0
+expect verdict Public
+expect metric pool_public_free == 0
+expect metric reserves == 2

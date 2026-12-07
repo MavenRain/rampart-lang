@@ -62,7 +62,7 @@ goldens and 4 fix rows in `test/json/`), and `langc fmt`
 (`src/front/fmt.{h,c}`, `--check`, `fronttool dump`/`fix`, 9 `.canon`
 goldens and witnesses in `test/fmt/`, 338 repo files idempotent and AST
 round-trip verified). The S12 gate passes (section 10, S12 gate counts).
-Now: S13 DONE (2026-12-05): T1 lowering to one total, zero-import,
+S13 DONE (2026-12-05): T1 lowering to one total, zero-import,
 no-trap Wasm module (`domain/t1.lang`, 47 exported Mealy-step entries
 covering S7 to S10 and all five section 8.5 demo scenarios plus
 `"memory"`, 216,496 bytes, 1261 pages, deterministic and `--runtime`
@@ -75,7 +75,22 @@ and 60-row triple differential (`langc eval` == `node` == `wasmtime`,
 0 mismatches, 0 traps, law C1) plus 6 bound/tag overflow checks via
 `test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}`.
 The S13 gate passes (section 10, S13 gate counts).
-Next: S14 (section 14).
+Now: S14 DONE (2026-12-06): standalone C99 Wasm interpreter and stateful
+trace replay host (`src/rampartd/{wasm_interp,abi,replay,main}.{h,c}`,
+exact 35-opcode subset of `src/wasmop.h`, `WASM_VSTACK_CAP = 65535`,
+`wasm_module_check_notrap` divisor-guard verifier, 47-entry / 23-list
+T1 host marshaler, `RampartReplayReport` handoff struct for S15 T2 JSON),
+self-contained C unit and replay test tool (`test/rampartdtool.c`, 249
+checks), 12-trace corpus (`test/traces/*.trace` and `expect.txt`, 342
+steps covering all 47 T1 entries, section 8.5 demo, all 10 law
+mechanisms, and 12 non-trapping status-1 overflow steps), and
+`test/gate.sh` 4-way parity (`eval == node == wasmtime == rampartd` on
+60 `t1-rows.txt` rows, 6 `t1-overflow.txt` rows, and 1898 scalar rows,
+`rampartd check` parity on 4 `notrap` and 8 `notrap/bad` modules, and
+12 trace replays). Zero edits to `domain/domain.lang`, `domain/t1.lang`,
+`docs/T1-ABI.md`, `src/wasm.c`, and `src/wasmop.h`. The S14 gate passes
+(section 10, S14 gate counts).
+Next: S15 (section 14).
 
 ## 1. Rulings and questions
 
@@ -203,6 +218,12 @@ Next: S14 (section 14).
 | 2026-12-05 | Q-S13-4 (a): Keep `domain/domain.lang` unchanged (`6f470ac7`, 5128 lines); add host-form-only lowering in `src/front/lower.c` for tail-applied Pi-motive `elim` (`family_elim_app` for `pruneWalk`) and bounded host-form `OP_FOLD_NAT` (`FOLD_NAT_HOST_MAX = 256` for `processPeerExchange`), keeping all 7 existing old-form IR refusals unchanged. | USER, S13 |
 | 2026-12-05 | Q-S13-5 (a): Extend `test/run-wasm.mjs` (no new harness file) with host-form linear-memory I/O (`at:B:W,...`, `out:N`, `mem:B:N`) and `--wasmtime`; run the S13 triple differential (`langc --kit eval` == `node` == `wasmtime`, law C1, 0 traps, 0 mismatches); extend `test/notraptool.c` to reject `SECTION_IMPORT` (`test/notrap/bad/import.wat`). | USER, S13 |
 | 2026-12-05 | Q-S13-6 (a): Add `IR_STMT_CALL` + `IrProgram.helpers` (`HELPER_DEFS` sealed only during `lower_program` on host-form modules, with scratch-heap reclamation on scalar/flag helpers); keep `langc abi` printing one entry name per line; print host-form byte offsets in `langc ir`; freeze the wire ABI in `docs/T1-ABI.md`. | USER, S13 |
+| 2026-12-05 | Q-S14-0 (a): Accept the committed S13 tree `3005dee` (`docs/T1-ABI.md` `52fb9067`, `domain/t1.lang` `cbb22fe9`, `src/front/lower.c` `f90b50d3`, `t1.wasm` unchanged `6365f6ac`) and gate `lower.c` in S14 U5 full serial `make check`. | USER, S14 |
+| 2026-12-05 | Q-S14-1 (a): `rampartd` takes an explicit positional `MODULE.wasm` with 3 subcommands (`check`, `call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] \| -`, `replay [--verbose] [--limit N] MODULE.wasm TRACE`); no embedded `.wasm` blob. | USER, S14 |
+| 2026-12-05 | Q-S14-2 (a): One unified stateful line-based text trace format in `test/traces/` covering all 47 frozen `t1.lang` entries in one `RampartState`, with 12 corpus traces (`demo.trace`, 10 law traces, `overflow-notrap.trace`) verified against `test/traces/expect.txt`; status `1` overflow never traps, leaves state untouched, records `overflow`, and fails (exit 1) unless `allow_overflow` is set. | USER, S14 |
+| 2026-12-05 | Q-S14-3 (a): S14 `rampartd replay` emits deterministic text output (one summary line by default, per-step lines with `--verbose`) while `src/rampartd/replay.h` exposes `RampartReplayReport` for S15 T2 JSON emission via `src/report.{h,c}` (schema version 1, RFC 8785 JCS). | USER, S14 |
+| 2026-12-05 | Q-S14-4 (a): Exact 35-opcode subset from `src/wasmop.h` (rejecting `0x85` `i64.xor` and `0x86` `i64.shl`), unconditional `SECTION_IMPORT` refusal, fixed memory (`flags=0x01`, `min == max <= 16384` pages), `WASM_VSTACK_CAP = 65535`, and separate `wasm_module_check_notrap` divisor-guard verification enforced in `check` and `replay`. | USER, S14 |
+| 2026-12-05 | Q-S14-5 (a): Add `build/rampartdtool` (`test/rampartdtool.c` + `RAMPARTD_LIB`) checked by `make check-clang` and run in `make check`, and extend `test/gate.sh` with 4-way parity (`langc eval == node == wasmtime == rampartd`) on 60 `t1-rows.txt` rows, 6 `t1-overflow.txt` rows, and 1898 scalar rows, `rampartd check` on 4 `notrap` + 8 `notrap/bad` modules, and `rampartd replay` on all 12 `test/traces/*.trace` files. | USER, S14 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2150,6 +2171,33 @@ review/domain/path regressions passed, pin tests 32 passed. 689.81 s
 real, max RSS 2.59 GiB (`guard.lang` standalone: 24.46 s, max RSS
 1.74 GiB <= 4 GiB), exit 0.
 
+S14 gate counts (full serial `make check`, `RAMPART_TN` unset so pins
+SKIPPED; also gates committed `src/front/lower.c` `f90b50d3` under
+Q-S14-0 (a)). `make build check-clang` 0 warnings (`tcc` and `clang
+-Wall -Wextra -Wswitch-enum -Werror`). Examples 31/0, parse refusals
+17, check refusals 236, kit-only refusals 12, kit-ok checks 2, clock
+hint 1, evals 2244, `law files: 5 checked`, `lia: 24 reproduced`,
+builds 1, ir 31 lowered, ir refusals 8, ir lowerings 7, notrap modules
+4 (`notraptool` and `rampartd check`), notrap bad rows 8 (`notraptool`
+and `rampartd check`), `spine evals: 10 checked`, wasm 35 modules valid
+(with `rampartd check`), differential 1898/0 (4-way `eval == node ==
+wasmtime == rampartd`, plus `entries.wasm pick 2 4 9` on all 3 Wasm
+engines), `t1 wasm: 1 module (47 entries, 4 ir mods), differential: 60
+rows (eval=node=wasmtime=rampartd, 0 mismatches), overflow: 6 checked`,
+`rampartd traces: 12 checked` (all 12 `test/traces/*.trace` files
+against `test/traces/expect.txt`, file, stdin, and `--verbose` tail, 0
+traps), `refusal codes: 22 matched`, `check --pins: 5 checked`, `json
+rows: 26 checked (section 7: 10 of 10, fixes: 4)`, `fmt idempotent: 345
+passed`, `round trip: 345 passed`, `check round trip: 32 passed`,
+`refused: 20 checked`, `fmt rows: 11 passed`, `fmt --check: 10 passed`,
+gate 0 failures, review/domain/path regressions passed, pin tests 32
+passed, `rampartd tests: 249 passed`. 637.65 s real, max RSS 3.04 GiB
+(`guard.lang` standalone: 19.72 s, max RSS 2.19 GiB <= 4 GiB), exit 0.
+
+The staged review added six C checks for T1 ABI binding. It verifies
+that Wasm-valid modules with a narrow parameter or result, or with a
+different linear memory export name, are rejected before replay.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2346,7 +2394,7 @@ lines (row 24).
 | S11b | Premise discharge (Q-S0-8 (a)): counterexample search over 32 premises and 10 base rules at edge values (0 counterexamples, control caught); 10 law-only kernel base rules R1 to R10 and the kernel `Flag` eliminator (Q-S11-5 (a), Q-S11-6 (a), Q-S11b-4 (a)); `src/lia.c` and `langc lia` discharging 24 premises (24 goldens in `test/lia/`) plus `flagElim` for `FlagElim` in an appended `-- S11` block of `domain/domain.lang` (64 defs: `flagElim`, H0 to H13, 7 shared residue statements, 18 moved proved statements, 24 `NAMEProof` defs; Q-S11-8 (a)); 5 law files rewired (374 defs, 895 proved binders dropped, 6 `AmpBound*` binders replaced with `NatMulSatMerge`, 24 copy/alias/moved statement defs removed); 12 residue premises stay as arguments (OI-35, Q-S11-7 (a), Q-S11b-2 (a)); OI-9 and OI-32 closed (Q-S11-9 (a)) | DONE |
 | S12 | Refusal codes, `check --json`, `langc fmt` (Q-S12-1 to Q-S12-8 (a)): `src/front/codes.{h,c}` catalog matching all 22 `REFUSE_` codes in `src/` with concrete fix hints for all 10 section 7 codes; lexer/parser/checker hooks (`REFUSE_CLOCK` migration, `REFUSE_FLOAT`, `REFUSE_FORGE`, `REFUSE_BASE`, `REFUSE_FOREIGN`, `REFUSE_BOUND`, `REFUSE_LAW`, spans, mechanical fixes) and `src/pinmap.{h,c}` (`--pins FILE` for `REFUSE_PIN`, scoped domain references and duplicate-row rejection); `langc check --json` (RFC 8785 JCS via `src/{jsonin,jcs,jsonout,report}.{h,c}`, `schema_version: 1`, progress counts, S15 T2 `properties` section, 26 goldens + 4 fixes in `test/json/`); `langc fmt` (`src/front/fmt.{h,c}`, `--check`, `fronttool dump`/`fix`, 9 `.canon` goldens + witnesses in `test/fmt/`, 338 repo files idempotent and AST round-trip verified) | DONE |
 | S13 | T1 lowering to one Wasm module (Q-S13-1 to Q-S13-6 (a)): host-form IR and Wasm backend (`src/ir.h`, `src/front/{core.h,eval.c,check.h,lower.c}`, `src/wasm.c`) with 23-carrier `LIST_BOUNDS`, depth-1/depth-2 linear-memory list I/O, paramorphic `family_elim`, host-form tail-applied `family_elim_app` (`pruneWalk`), bounded host-form `fold_nat` (`FOLD_NAT_HOST_MAX = 256`, `processPeerExchange`), `IR_STMT_CALL` + `IrProgram.helpers` with scalar-helper heap reclamation, and two-pass local-slot reuse; zero edits to `domain/domain.lang` (`6f470ac7`); one total zero-import no-trap module `domain/t1.lang` (47 entries across S7 to S10 + `"memory"`, 216,496 bytes, 1261 pages) with ABI frozen in `docs/T1-ABI.md`; `SECTION_IMPORT` rejection in `test/notraptool.c` (`test/notrap/bad/import.wat`); 5 IR fixtures and 60-row triple differential (`langc eval` == `node` == `wasmtime`, 0 mismatches, 0 traps, law C1) + 6 overflow checks via `test/run-wasm.mjs` and `test/ir/{t1-rows.txt,t1-overflow.txt,t1-eval.lang}` | DONE |
-| S14 | `rampartd`: interpreter, trace replay, `test/traces/` (Q-S0-18, Q-S0-21) | |
+| S14 | `rampartd`: C99 Wasm interpreter, T1 ABI host, stateful trace replay, and `test/traces/` (Q-S0-18, Q-S0-21, Q-S14-0 to Q-S14-5 (a)): standalone C99 interpreter (`src/rampartd/wasm_interp.{h,c}`, 35-opcode subset of `src/wasmop.h`, `WASM_VSTACK_CAP = 65535`, `wasm_module_check_notrap` divisor-guard verifier), frozen 47-entry / 23-list host marshaler (`src/rampartd/abi.{h,c}`), stateful replay engine (`src/rampartd/replay.{h,c}` exposing `RampartReplayReport` for S15 T2 JSON), CLI (`src/rampartd/main.c`: `check`, `call`, `replay`), self-contained C unit tool (`test/rampartdtool.c`, 255 checks), 12-trace corpus (`test/traces/*.trace` + `expect.txt`, 342 steps covering all 47 T1 entries, section 8.5 demo, all 10 law mechanisms, and non-trapping status-1 overflow), and `test/gate.sh` 4-way parity (60 + 6 + 1898 rows, 4 + 8 notrap checks, 12 trace replays); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), and `src/wasmop.h` (`afde4bae`) | DONE |
 | S15 | T2 JSON report (Q-S0-17) | |
 | S16 | `langc mcp` and `SKILL.md` | |
 | S17 | `langc serve` and x402 with the C stub facilitator | |

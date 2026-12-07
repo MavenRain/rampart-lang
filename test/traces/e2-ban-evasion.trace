@@ -1,0 +1,82 @@
+# e2-ban-evasion: a banned IP blocks a new peer id that connects from the
+# same IP (law E2). An IP is banned when more than 1 banned peer used it.
+
+tick 100
+
+conn_connected 21 1 1 555
+expect status 0
+expect verdict Ok
+expect metric peers == 1
+conn_connected 22 1 1 555
+expect verdict Ok
+expect metric peers == 2
+
+# A fatal report adds a temp ban. The ban is counted when the connection
+# closes.
+report_penalty 21 fatal timeout
+expect status 0
+expect metric temp_bans == 1
+expect metric banned_total == 0
+conn_hook 101 21
+expect verdict Banned
+expect metric ban_evasion_blocks == 1
+conn_closed 21
+expect status 0
+expect metric banned_total == 1
+
+# One banned peer on the IP is not sufficient to block a new peer id.
+conn_connected 30 1 1 555
+expect verdict Ok
+conn_hook 102 30
+expect verdict Ok
+expect metric ban_evasion_blocks == 1
+
+# The second banned peer bans the IP.
+report_penalty 22 fatal timeout
+expect metric temp_bans == 2
+conn_closed 22
+expect metric banned_total == 2
+
+# The E2 block: a new peer id from the banned IP is refused at the hook.
+conn_connected 31 1 1 555
+expect verdict Ok
+expect metric peers == 4
+conn_hook 103 31
+expect verdict Banned
+expect metric ban_evasion_blocks == 2
+# Control: a new peer id from a different IP is accepted.
+conn_connected 32 1 1 666
+expect verdict Ok
+conn_hook 104 32
+expect verdict Ok
+expect metric ban_evasion_blocks == 2
+
+# The temp bans go away, but the score ban of peer 22 stays.
+tick 200
+temp_ban_forgive 22
+expect status 0
+expect metric temp_bans == 1
+temp_ban_expire 50
+expect status 0
+expect metric temp_bans == 0
+conn_hook 105 22
+expect verdict Banned
+expect metric ban_evasion_blocks == 3
+
+# A committee update removes the ban of a member. The IP then has 1 banned
+# peer, thus the hook accepts peer 31 again.
+committee_update 22
+expect status 0
+expect metric banned_total == 1
+conn_hook 106 22
+expect verdict Ok
+conn_hook 107 31
+expect verdict Ok
+
+# The penalty step of the peer manager: a fatal penalty on a connected
+# peer gives the Disconnect action.
+conn_connected 40 1 1 777
+expect verdict Ok
+process_penalty 40 fatal timeout
+expect status 0
+expect verdict Disconnect

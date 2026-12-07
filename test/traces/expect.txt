@@ -1,0 +1,12 @@
+demo|0|ok steps=42 calls=43 asserts=62 overflows=0 peers=6/6 held=3/3 temp_bans=2/2 kad=0/0 cmd=0/0 events=10 banned=2
+d2-reserve|0|ok steps=17 calls=17 asserts=37 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
+o1-memory|0|ok steps=36 calls=36 asserts=71 overflows=0 peers=3/5 held=0/0 temp_bans=2/2 kad=2/2 cmd=2/2 events=17 banned=1
+a1-score-cycle|0|ok steps=20 calls=20 asserts=52 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
+e2-ban-evasion|0|ok steps=21 calls=21 asserts=37 overflows=0 peers=6/6 held=4/4 temp_bans=0/2 kad=0/0 cmd=0/0 events=11 banned=1
+e1-eclipse|0|ok steps=27 calls=27 asserts=50 overflows=0 peers=2/2 held=3/3 temp_bans=2/2 kad=0/0 cmd=0/0 events=6 banned=2
+e3-freshness|0|ok steps=28 calls=28 asserts=46 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=4/4 cmd=0/0 events=0 banned=0
+d1-amp-codec|0|ok steps=20 calls=20 asserts=36 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
+d3-sync-bound|0|ok steps=32 calls=32 asserts=42 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
+a2-gossip|0|ok steps=52 calls=52 asserts=61 overflows=0 peers=0/0 held=0/0 temp_bans=0/0 kad=0/0 cmd=0/0 events=0 banned=0
+p1-privilege|0|ok steps=19 calls=19 asserts=38 overflows=0 peers=1/2 held=1/1 temp_bans=1/1 kad=0/0 cmd=0/0 events=4 banned=0
+overflow-notrap|0|ok steps=28 calls=28 asserts=42 overflows=12 peers=0/0 held=0/0 temp_bans=2/2 kad=0/0 cmd=0/1 events=0 banned=0

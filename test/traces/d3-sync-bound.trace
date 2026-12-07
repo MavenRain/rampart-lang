@@ -1,0 +1,110 @@
+# d3-sync-bound: sync admission, hold leases, class permits, mild counts
+# and the response bound (law D3).
+
+tick 100
+
+# Slot rule: active + 1 <= sync_cap (4). An opening applies it to the
+# committee tier and to the public tier.
+sync_open 1 0 77
+expect status 0
+expect verdict Granted
+sync_open 1 4 77
+expect verdict DenyBusy
+sync_open 0 0 77
+expect verdict Granted
+sync_open 0 4 77
+expect verdict DenyBusy
+# A serve step skips the slot rule for a committee peer.
+sync_serve 1 100 77
+expect verdict Granted
+sync_serve 0 4 77
+expect verdict DenyBusy
+
+# No public share: a public opening is denied at capacity. A committee
+# peer uses its reserve. With no reserve it is denied also.
+config pool_public_free 0
+sync_open 0 0 77
+expect verdict DenyAtCapacity
+sync_serve 1 0 77
+expect verdict Granted
+config pool_per_key 0
+sync_serve 1 0 77
+expect verdict DenyAtCapacity
+config pool_public_free 2
+config pool_per_key 2
+
+# Mild penalty counts. A committee peer always gets 0.
+sync_mild 0 bad_opening 0
+expect val 1
+sync_mild 0 refused 0
+expect val 0
+sync_mild 0 refused 1
+expect val 1
+sync_mild 0 completed 1
+expect val 1
+sync_mild 0 stalled 1
+expect val 2
+sync_mild 1 stalled 1
+expect val 0
+
+# Hold leases: hold 10, budget 20, window 100. The argument is the tick at
+# which the lease ends. A lease is granted when hold <= budget - used.
+hold_step 108
+expect val 1
+expect metric hold_used == 8
+expect metric hold_at == 108
+tick 108
+hold_step 116
+expect val 1
+expect metric hold_used == 15
+tick 116
+# 15 used leaves 5, which is less than one hold: the lease is refused.
+hold_step 120
+expect val 0
+expect metric hold_used == 19
+sync_open 0 0 77
+expect verdict DenyBusy
+# The budget leaks back: 50 ticks give 10, then 130 ticks give all of it.
+tick 170
+hold_step 170
+expect val 1
+expect metric hold_used == 9
+tick 300
+hold_step 300
+expect val 1
+expect metric hold_used == 0
+
+# Serve drop. A stalled lease is cut at tick + hold and books the full hold.
+sync_drop 400
+expect val 10
+expect metric hold_used == 10
+expect metric hold_at == 310
+tick 310
+sync_drop 315
+expect val 14
+expect metric hold_at == 315
+
+# Class permits: class cap 2. The second argument is the cap for one peer.
+config class_cap batch 2
+class_acquire batch 1
+expect val 1
+class_acquire batch 1
+expect val 1
+class_acquire batch 5
+expect val 2
+class_acquire batch 5
+expect val 2
+class_release batch
+expect val 1
+class_release batch
+expect val 0
+class_release batch
+expect val 0
+
+# Response bound: step_window * (3 + batch_digests).
+sync_bound
+expect val 1006
+config batch_digests 10
+config step_window 3
+sync_bound
+expect val 39

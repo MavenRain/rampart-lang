@@ -1,0 +1,105 @@
+# e3-freshness: stamp order, record store caps, record freshness, owners
+# retention mode and the record exchange pending cap (law E3).
+
+config kad_cap 2
+config kad_val_bytes 100
+kad_owner 10
+tick 1000
+
+# Stamp order. The first stamp is the incoming one. Equal signed times give
+# 0. A cached stamp in the far future (signed time > tick + skew_secs) is
+# clamped, and the incoming stamp can then replace it.
+stamp_supersedes 20 0 10 10
+expect status 0
+expect val 1
+stamp_supersedes 10 10 20 20
+expect val 0
+stamp_supersedes 10 99 10 5
+expect val 0
+stamp_supersedes 100 0 5000 1200
+expect val 1
+stamp_supersedes 2000 0 5000 1200
+expect val 0
+stamp_supersedes 2000 0 5000 5000
+expect val 1
+
+# Store caps: a value of kad_val_bytes or more is too large. A new key is
+# refused at kad_cap. The own key (1) is not subject to kad_cap. A known
+# key is replaced in place.
+kad_put 10 1 50 100 100
+expect verdict kadStored
+expect metric kad == 1
+kad_put 20 1 100 100 100
+expect verdict kadValueTooLarge
+expect metric kad == 1
+kad_put 20 1 99 100 100
+expect verdict kadStored
+expect metric kad == 2
+kad_put 30 1 10 100 100
+expect verdict kadMaxRecords
+expect metric kad == 2
+kad_put 1 1 10 100 100
+expect verdict kadStored
+expect metric kad == 3
+kad_put 10 2 10 50 50
+expect verdict kadStored
+expect metric kad == 3
+
+# Freshness on accept: an older stamp is rejected and a newer stamp is
+# stored. The same value is stored again with the stamp that the store has.
+kad_accept 10 3 10 40 40
+expect verdict kadOlder
+kad_accept 10 2 10 1 1
+expect verdict kadStored
+kad_accept 10 4 10 60 60
+expect verdict kadStored
+kad_accept 40 1 10 5 5
+expect verdict kadMaxRecords
+expect metric kad == 3
+kad_accept 10 5 100 70 70
+expect verdict kadValueTooLarge
+
+# Owners retention mode: only keys on the owner list are kept, and the cap
+# is kad_ret_cap. The own key is refused here because it is not on the list.
+config kad_owners_mode 1
+config kad_ret_cap 3
+kad_put 20 11 10 1 1
+expect verdict kadMaxRecords
+kad_put 1 11 10 1 1
+expect verdict kadMaxRecords
+kad_put 10 11 10 1 1
+expect verdict kadStored
+expect metric kad == 3
+kad_owner 60
+kad_put 60 1 10 1 1
+expect verdict kadMaxRecords
+config kad_ret_cap 4
+kad_put 60 1 10 1 1
+expect verdict kadStored
+expect metric kad == 4
+config kad_owners_mode 0
+kad_put 70 1 10 1 1
+expect verdict kadMaxRecords
+expect metric kad == 4
+
+# Record exchange: one pending request for each peer, and at most
+# kad_max_pending pending requests. A refusal changes no state.
+config kad_max_pending 2
+rx_request 1
+expect val 1
+expect metric rx_pending == 1
+expect metric attempts == 1
+rx_request 1
+expect val 0
+rx_request 2
+expect val 1
+expect metric rx_pending == 2
+rx_request 3
+expect val 0
+expect metric rx_pending == 2
+expect metric attempts == 2
+config kad_max_pending 5
+rx_request 3
+expect val 1
+expect metric rx_pending == 3
+expect metric peak_kad == 4

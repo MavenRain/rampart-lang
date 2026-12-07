@@ -1,0 +1,102 @@
+# a1-score-cycle: the penalty table, the score floor, the ban interval and
+# the two decay rates. A cycle of penalty and decay gives no net gain
+# (law A1).
+
+tick 0
+score_reset
+
+# Penalty values: mild 1, medium 5, severe 10. A fatal penalty sets the
+# floor of -100. A load penalty gets its value from the load tag.
+score_penalty mild timeout
+expect status 0
+expect verdict Trusted
+expect metric score_tel_neg == 1
+expect metric score_tel_mag == 1
+expect metric score_agg_neg == 1
+expect metric score_agg_mag == 1
+score_penalty medium timeout
+expect verdict Trusted
+expect metric score_tel_mag == 6
+score_penalty severe timeout
+expect verdict Trusted
+expect metric score_tel_mag == 16
+# The peer is Disconnected at -20 or less.
+score_penalty load stream_rate_limit
+expect verdict Disconnected
+expect metric score_tel_mag == 21
+expect metric score_agg_mag == 21
+score_penalty load timeout
+expect verdict Disconnected
+expect metric score_agg_mag == 22
+score_penalty load kademlia_flood
+expect verdict Disconnected
+expect metric score_agg_mag == 32
+# The peer is Banned at -50 or less. The score stops at the floor.
+score_penalty fatal timeout
+expect verdict Banned
+expect metric score_tel_neg == 1
+expect metric score_tel_mag == 100
+expect metric score_agg_neg == 1
+expect metric score_agg_mag == 100
+score_penalty severe timeout
+expect verdict Banned
+expect metric score_agg_mag == 100
+score_penalty fatal timeout
+expect verdict Banned
+expect metric score_tel_mag == 100
+
+# The ban moves the last update to tick 0 + ban_ticks (1800). Decay before
+# that tick changes nothing.
+tick 1000
+score_decay 0
+expect verdict Banned
+expect metric score_tel_mag == 100
+score_decay 1
+expect verdict Banned
+expect metric score_agg_mag == 100
+# Slow decay: one half for each halflife (300 ticks), rounded up.
+tick 2100
+score_decay 0
+expect verdict Banned
+expect metric score_tel_mag == 50
+expect metric score_agg_mag == 50
+# Fast decay: one more half, rounded down. 50 becomes 25 and then 12.
+tick 2400
+score_decay 1
+expect verdict Trusted
+expect metric score_tel_neg == 1
+expect metric score_tel_mag == 12
+# A tick that goes back gives no decay.
+tick 2000
+score_decay 1
+expect verdict Trusted
+expect metric score_tel_mag == 12
+
+# No net gain: decay only moves the score in the direction of 0. A score
+# that starts at 0 is never more than 0.
+score_reset
+score_penalty severe timeout
+expect verdict Trusted
+expect metric score_tel_mag == 10
+tick 300
+score_decay 0
+expect verdict Trusted
+expect metric score_tel_mag == 5
+tick 600
+score_decay 1
+expect metric score_tel_neg == 1
+expect metric score_tel_mag == 1
+tick 100000
+score_decay 1
+expect verdict Trusted
+expect metric score_tel_neg == 0
+expect metric score_tel_mag == 0
+expect metric score_agg_neg == 0
+expect metric score_agg_mag == 0
+score_penalty mild timeout
+expect verdict Trusted
+# Slow decay rounds up, thus -1 stays -1.
+tick 200000
+score_decay 0
+expect metric score_tel_neg == 1
+expect metric score_tel_mag == 1

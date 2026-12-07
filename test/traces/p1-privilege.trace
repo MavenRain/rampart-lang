@@ -1,0 +1,83 @@
+# p1-privilege: trust roles and the privilege that they give (law P1).
+
+tick 100
+
+# The 3 trust bases. Each grant adds one role record.
+policy_grant 9 bootstrap
+expect status 0
+expect verdict ok
+expect val 0
+expect metric roles == 1
+policy_grant 10 operator
+expect status 0
+expect metric roles == 2
+policy_grant 11 validator
+expect status 0
+expect metric roles == 3
+
+# Penalty policy. An operator is exempt from load penalties only. A
+# validator is exempt from protocol penalties also. A bootstrap peer and a
+# peer with no role are not exempt.
+policy_applies 10 load timeout
+expect verdict no
+expect val 0
+policy_applies 10 severe timeout
+expect verdict yes
+expect val 1
+policy_applies 9 load timeout
+expect val 1
+policy_applies 11 severe timeout
+expect val 0
+policy_applies 12 load timeout
+expect val 1
+
+# Hook privilege. The public share has 1 slot.
+config share_cap 1
+conn_hook 101 60
+expect verdict Ok
+expect metric held == 1
+conn_hook 102 61
+expect verdict ShareFull
+expect metric held == 1
+# The policy admission flag alone gives no privilege.
+role 62 1 0 0 0 0 0
+conn_hook 103 62
+expect verdict ShareFull
+# The admitted flag gives privilege: the peer passes and uses no slot.
+role 63 0 0 0 0 0 1
+conn_hook 104 63
+expect verdict Ok
+expect metric held == 1
+# The operator has the retention flag and passes. The bootstrap peer does
+# not.
+conn_hook 105 10
+expect verdict Ok
+expect metric held == 1
+conn_hook 106 9
+expect verdict ShareFull
+
+# Prune. Only a peer without privilege is a candidate. A pruned peer gets a
+# temp ban.
+conn_connected 80 1 1 800
+expect verdict Ok
+conn_connected 10 1 1 810
+expect verdict Ok
+expect metric peers == 2
+expect metric temp_bans == 0
+config target_peers 1
+prune 80 10
+expect status 0
+expect val 2
+expect metric temp_bans == 1
+expect metric peers == 2
+# With target 0 the operator is still not pruned.
+config target_peers 0
+prune 10
+expect status 0
+expect metric temp_bans == 1
+# The record of the pruned peer goes away when its connection closes.
+config max_disconnected 0
+conn_closed 80
+expect status 0
+expect metric disconnected == 0
+expect metric peers == 1

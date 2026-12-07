@@ -1,0 +1,90 @@
+# overflow-notrap: a list that is longer than its ABI cap gives status 1
+# and not a trap. A status 1 step changes no state.
+
+tick 100
+allow_overflow
+
+# Setup: one entry in each of 3 tables.
+temp_ban_insert 30
+expect status 0
+prefetch_admit 500
+expect verdict Admitted
+cmd_send 55
+expect verdict Queued
+
+# raw_overflow calls one entry with an input list of the given count. A
+# count of cap + 1 gives status 1.
+raw_overflow tempBanInsertT1 0 101
+expect status 1
+expect verdict overflow
+expect metric overflows == 1
+expect metric temp_bans == 1
+raw_overflow prefetchAdmitT1 0 9
+expect status 1
+expect metric prefetch == 1
+raw_overflow cmdSendT1 0 101
+expect status 1
+expect metric cmd == 1
+raw_overflow gossipVerifyT1 0 65
+expect status 1
+raw_overflow certTallyT1 0 65
+expect status 1
+raw_overflow epochVotesT1 0 1025
+expect status 1
+raw_overflow rejectedBatchT1 0 1025
+expect status 1
+raw_overflow kadPutT1 0 1025
+expect status 1
+# Input lists 2 and 3 of reportPenaltyT1 are the temp bans and the events.
+raw_overflow reportPenaltyT1 2 101
+expect status 1
+raw_overflow reportPenaltyT1 3 129
+expect status 1
+raw_overflow processPenaltyT1 0 129
+expect status 1
+expect verdict overflow
+expect metric overflows == 11
+
+# A count that is equal to the cap is accepted.
+raw_overflow tempBanInsertT1 0 100
+expect status 0
+raw_overflow prefetchAdmitT1 0 8
+expect status 0
+expect metric overflows == 11
+
+# Overflow without raw_overflow: the pool list has an ABI cap of 8. The
+# admit number 9 gives status 1 and the pool is not changed.
+config prefetch_cap 20
+prefetch_admit 501
+prefetch_admit 502
+prefetch_admit 503
+prefetch_admit 504
+prefetch_admit 505
+prefetch_admit 506
+prefetch_admit 507
+expect verdict Admitted
+expect metric prefetch == 8
+prefetch_admit 508
+expect status 1
+expect verdict overflow
+expect metric prefetch == 8
+expect metric overflows == 12
+# After a release the same admit is accepted.
+prefetch_release 500
+expect status 0
+expect metric prefetch == 7
+prefetch_admit 508
+expect status 0
+expect verdict Admitted
+expect metric prefetch == 8
+
+# The other tables still have their setup entries and still work.
+expect metric temp_bans == 1
+expect metric cmd == 1
+temp_ban_insert 31
+expect status 0
+expect metric temp_bans == 2
+cmd_pop
+expect status 0
+expect metric cmd == 0
+expect metric overflows == 12

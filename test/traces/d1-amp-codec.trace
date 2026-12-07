@@ -1,0 +1,78 @@
+# d1-amp-codec: frame read and serve bounds, the amplification ledger, the
+# 5 decode verdicts and the encode bound (law D1).
+
+tick 10
+
+# Frame read cost. A raw length larger than max_body costs 4. A body larger
+# than the cap for its raw length costs 8. Other frames cost
+# 8 + min(chunk, body).
+frame_read 100 100 100
+expect status 0
+expect val 108
+frame_read 100 50 20
+expect val 28
+frame_read 100 148 500
+expect val 156
+frame_read 100 149 149
+expect val 8
+
+# Frame serve units. The result is 1 only for a full frame that decoded.
+frame_serve 100 100 100 1
+expect val 1
+frame_serve 100 100 100 0
+expect val 0
+frame_serve 100 100 99 1
+expect val 0
+frame_serve 100 149 149 1
+expect val 0
+
+# A smaller max_body refuses a raw length of 101.
+config max_body 100
+frame_read 101 10 10
+expect val 4
+frame_serve 101 10 10 1
+expect val 0
+
+# Amplification ledger. A step is ok when 8 * work <= 8 * amp_b0 + 3 * bytes
+# on the cumulative ledger (amp_b0 is 10).
+amp_step 5 20
+expect val 1
+expect metric amp_work == 5
+expect metric amp_bytes == 20
+expect metric amp_ok == 1
+amp_step 20 0
+expect val 0
+expect metric amp_work == 25
+expect metric amp_ok == 0
+# More bytes pay for the work: 200 <= 80 + 120.
+amp_step 0 20
+expect val 1
+expect metric amp_bytes == 40
+expect metric amp_ok == 1
+
+# Decode verdicts, all 5 arms. max_body is 100 here. Work increases only
+# after the frame checks pass. Bytes increase by the frame read cost.
+decode_frame 100 100 100 100
+expect verdict decOk
+expect metric decode_work == 100
+expect metric decode_bytes == 108
+decode_frame 100 100 100 50
+expect verdict decLenMismatch
+expect metric decode_work == 150
+expect metric decode_bytes == 216
+decode_frame 100 100 99 100
+expect verdict decShortBody
+expect metric decode_bytes == 323
+decode_frame 100 149 149 100
+expect verdict decBadBodyCap
+expect metric decode_bytes == 331
+decode_frame 101 10 10 101
+expect verdict decTooLarge
+expect metric decode_work == 150
+expect metric decode_bytes == 335
+
+# Encode bound: Ok when len <= max_rpc (1048576).
+encode_verdict 1048576
+expect verdict Ok
+encode_verdict 1048577
+expect verdict TooLarge

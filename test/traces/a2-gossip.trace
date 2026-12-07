@@ -1,0 +1,144 @@
+# a2-gossip: gossip authorization and size, the verdict tables for primary
+# and worker gossip, certificate tallies and the prefetch pool (law A2).
+
+tick 100
+gossip_key 77
+
+# Gossip verify. The size check comes first. A restricted topic accepts
+# only a key on the list. An open topic accepts all sources that have an id.
+gossip_verify 100 key 77 restricted
+expect status 0
+expect verdict Accept
+gossip_verify 100 key 88 restricted
+expect verdict RejectUnauthorized
+gossip_verify 24580 key 77 restricted
+expect verdict RejectTooLarge
+config gossip_max_bytes 50
+gossip_verify 50 key 77 restricted
+expect verdict Accept
+gossip_verify 51 key 88 restricted
+expect verdict RejectTooLarge
+gossip_verify 50 none 0 open
+expect verdict RejectUnauthorized
+gossip_verify 50 unresolved 0 open
+expect verdict Accept
+gossip_verify 50 unresolved 0 restricted
+expect verdict RejectUnauthorized
+gossip_verify 50 key 5 open
+expect verdict Accept
+gossip_verify 50 key 77 absent
+expect verdict RejectUnauthorized
+
+# Primary gossip, certificate kind. The flags are: topic ok, record valid,
+# committee known, signature ok.
+primary_gossip 1 cert 1 1 1 1 0 0 0
+expect verdict Accept
+primary_gossip 0 cert 1 1 1 1 0 0 0
+expect verdict DecodeErr
+primary_gossip 1 cert 0 1 1 1 0 0 0
+expect verdict InvalidTopic
+primary_gossip 1 cert 1 0 1 1 0 0 0
+expect verdict InvalidCert
+primary_gossip 1 cert 1 1 0 1 0 0 0
+expect verdict Ignore
+primary_gossip 1 cert 1 1 1 0 0 0 0
+expect verdict Ignore
+
+# Primary gossip, consensus kind. The flags are: topic ok, fresh, committee
+# known, in committee, past certificate, duplicate signer, signature ok.
+primary_gossip 1 consensus 1 1 1 1 0 0 1
+expect verdict Accept
+primary_gossip 1 consensus 1 0 1 1 0 0 1
+expect verdict Ignore
+primary_gossip 1 consensus 1 1 1 0 0 0 1
+expect verdict NotInCommittee
+primary_gossip 1 consensus 1 1 1 1 1 0 1
+expect verdict Ignore
+primary_gossip 1 consensus 1 1 1 1 0 1 1
+expect verdict Ignore
+primary_gossip 1 consensus 1 1 1 1 0 0 0
+expect verdict BadSig
+
+# Primary gossip, epoch vote kind. The flags are: topic ok, record known,
+# digest ok, in committee, seen before, signature ok.
+primary_gossip 1 epoch_vote 1 1 1 1 0 1 0
+expect verdict Accept
+primary_gossip 1 epoch_vote 1 0 1 1 0 1 0
+expect verdict Ignore
+primary_gossip 1 epoch_vote 1 1 0 1 0 1 0
+expect verdict InvalidEpochVote
+primary_gossip 1 epoch_vote 1 1 1 0 0 1 0
+expect verdict NotInCommittee
+primary_gossip 1 epoch_vote 1 1 1 1 1 1 0
+expect verdict Ignore
+primary_gossip 1 epoch_vote 1 1 1 1 0 0 0
+expect verdict BadSig
+
+# Worker gossip. The flags are: decode ok, topic ok, epoch ok, in cache,
+# admitted.
+worker_gossip 1 1 1 0 1
+expect verdict wgPrefetch
+worker_gossip 1 1 1 1 1
+expect verdict wgIgnore
+worker_gossip 1 1 1 0 0
+expect verdict wgIgnore
+worker_gossip 0 1 1 0 1
+expect verdict wgDecodeErr
+worker_gossip 1 0 1 0 1
+expect verdict wgInvalidTopic
+worker_gossip 1 1 0 0 1
+expect verdict wgEpochMismatch
+
+# Certificate tallies with a committee of 4. One signer can be on 2
+# tallies for one certificate number. A quorum clears the table.
+cert_tally 99 1 11
+expect verdict ctRecorded
+expect metric cert_tallies == 1
+cert_tally 99 1 11
+expect verdict ctDupSigner
+cert_tally 98 1 11
+expect verdict ctRecorded
+expect metric cert_tallies == 2
+cert_tally 97 1 11
+expect verdict ctEquivocationDrop
+expect metric cert_tallies == 2
+cert_tally 97 2 11
+expect verdict ctRecorded
+expect metric cert_tallies == 3
+cert_tally 99 1 12
+expect verdict ctQuorumCleared
+expect metric cert_tallies == 0
+
+# Epoch votes and rejected batches. Only a body fault stores an entry.
+epoch_vote 11 1
+expect val 1
+epoch_vote 12 1
+expect val 2
+expect metric epoch_votes == 2
+rejected_batch 55 invalid_digest
+expect metric rejected == 0
+rejected_batch 55 canonical_chain
+expect metric rejected == 0
+rejected_batch 55 body
+expect metric rejected == 1
+
+# Prefetch pool: a digest in flight is not admitted again. A full pool
+# sheds, and the cap check comes before the duplicate check.
+prefetch_admit 500
+expect verdict Admitted
+prefetch_admit 500
+expect verdict DupInFlight
+config prefetch_cap 2
+prefetch_admit 501
+expect verdict Admitted
+prefetch_admit 502
+expect verdict ShedFull
+prefetch_admit 500
+expect verdict ShedFull
+# A release of an unknown digest changes nothing.
+prefetch_release 999
+expect status 0
+expect metric prefetch == 2
+prefetch_release 500
+expect status 0
+expect metric prefetch == 1

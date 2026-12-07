@@ -15,11 +15,14 @@ FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c src/front/fmt.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
 PIN_TOOL = test/pintool.c $(PINS)
-HEADERS = $(wildcard src/*.h src/front/*.h)
+RAMPARTD_LIB = src/rampartd/wasm_interp.c src/rampartd/abi.c src/rampartd/replay.c
+RAMPARTD = src/rampartd/main.c $(RAMPARTD_LIB)
+RAMPARTD_TOOL = test/rampartdtool.c $(RAMPARTD_LIB)
+HEADERS = $(wildcard src/*.h src/front/*.h src/rampartd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/pintool
+build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -44,19 +47,30 @@ build/pintool: $(PIN_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pintool $(PIN_TOOL)
 
+build/rampartd: $(RAMPARTD) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/rampartd $(RAMPARTD)
+
+build/rampartdtool: $(RAMPARTD_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/rampartdtool $(RAMPARTD_TOOL)
+
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PIN_TOOL)
+	$(CC) $(CLANG_FLAGS) $(RAMPARTD)
+	$(CC) $(CLANG_FLAGS) $(RAMPARTD_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/pintool check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
 	build/pathtool
 	build/pintool
+	build/rampartdtool
 
 clean:
 	rm -rf build

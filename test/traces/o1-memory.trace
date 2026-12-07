@@ -1,0 +1,143 @@
+# o1-memory: each table has a cap, and a full table evicts an old entry or
+# refuses the new entry (law O1).
+
+tick 100
+config temp_ban_cap 2
+config target_peers 2
+config max_peers 4
+config max_disconnected 1
+config max_banned 1
+
+# Temp bans: a full list evicts its oldest entry. A known peer moves to
+# the end of the list.
+temp_ban_insert 30
+expect status 0
+expect verdict evictedNone
+expect metric temp_bans == 1
+temp_ban_insert 31
+expect verdict evictedNone
+expect metric temp_bans == 2
+temp_ban_insert 32
+expect verdict evictedOne
+expect metric temp_bans == 2
+temp_ban_insert 31
+expect verdict evictedNone
+expect metric temp_bans == 2
+
+# Peer table: an inbound peer above the limit is dropped. Its record
+# stays until the connection closes.
+conn_connected 20 1 1 1001
+expect verdict Ok
+expect metric peers == 1
+conn_connected 21 1 1 1002
+expect verdict Ok
+conn_connected 22 1 1 1003
+expect verdict Ok
+expect metric peers == 3
+conn_connected 23 1 1 1004
+expect verdict Dropped
+expect metric peers == 4
+conn_connected 24 1 1 1005
+expect verdict Dropped
+expect metric peers == 5
+# A prune with no candidates changes nothing.
+prune
+expect status 0
+expect val 5
+expect metric peers == 5
+# At most 1 disconnected record is kept.
+conn_closed 23
+expect metric disconnected == 1
+expect metric peers == 5
+conn_closed 24
+expect metric disconnected == 1
+expect metric peers == 4
+# At most 1 banned record is kept. The temp ban list stays at its cap.
+report_penalty 20 fatal timeout
+expect status 0
+expect metric banned_total == 0
+expect metric temp_bans == 2
+report_penalty 21 fatal timeout
+expect metric banned_total == 0
+conn_closed 20
+expect metric banned_total == 1
+expect metric peers == 4
+conn_closed 21
+expect metric banned_total == 1
+expect metric peers == 3
+
+# Record store: a new key is refused at the cap. A known key is replaced.
+tick 1000
+config kad_cap 2
+kad_put 1 1 10 10 10
+expect verdict kadStored
+kad_put 2 1 10 10 10
+expect verdict kadStored
+kad_put 3 1 10 10 10
+expect verdict kadMaxRecords
+expect metric kad == 2
+kad_put 1 2 10 20 20
+expect verdict kadStored
+expect metric kad == 2
+
+# Command queue: a full queue refuses.
+config cmd_cap 2
+cmd_send 1
+expect verdict Queued
+cmd_send 2
+expect verdict Queued
+cmd_send 3
+expect verdict Full
+expect metric cmd == 2
+cmd_pop
+expect status 0
+expect metric cmd == 1
+cmd_send 3
+expect verdict Queued
+expect metric cmd == 2
+
+# Epoch votes: a full table evicts its oldest entry.
+config epoch_votes_cap 2
+epoch_vote 11 1
+expect val 1
+epoch_vote 12 1
+expect val 2
+epoch_vote 13 1
+expect val 2
+expect metric epoch_votes == 2
+
+# Rejected batches: a full table evicts its oldest entry.
+config rejected_cap 2
+rejected_batch 1 body
+expect val 1
+rejected_batch 2 body
+expect val 2
+rejected_batch 3 body
+expect val 2
+expect metric rejected == 2
+
+# Prefetch pool: a full pool refuses. A release makes room.
+config prefetch_cap 2
+prefetch_admit 1
+expect verdict Admitted
+prefetch_admit 2
+expect verdict Admitted
+prefetch_admit 3
+expect verdict ShedFull
+expect metric prefetch == 2
+prefetch_release 1
+expect status 0
+expect metric prefetch == 1
+prefetch_admit 3
+expect verdict Admitted
+expect metric prefetch == 2
+
+# No table went above its cap. The peer table had 2 dropped records.
+expect metric peak_temp_bans <= 2
+expect metric peak_peers <= 5
+expect metric peak_kad <= 2
+expect metric peak_cmd <= 2
+expect metric peak_epoch_votes <= 2
+expect metric peak_rejected <= 2
+expect metric peak_prefetch <= 2
+expect metric overflows == 0

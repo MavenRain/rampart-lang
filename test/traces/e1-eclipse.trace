@@ -1,0 +1,101 @@
+# e1-eclipse: one source cannot fill the tables (law E1). The inbound
+# share, the connection budget and the peer exchange each have limits for
+# one peer, one address and one prefix.
+
+tick 100
+config share_cap 3
+
+# Inbound share: 2 slots for each peer, 3 slots in total.
+share_reserve 1 50
+expect status 0
+expect verdict Ok
+expect metric held == 1
+share_reserve 2 50
+expect verdict Ok
+expect metric held == 2
+share_reserve 3 50
+expect verdict PerPeerFull
+expect metric held == 2
+share_reserve 3 51
+expect verdict Ok
+expect metric held == 3
+share_reserve 4 52
+expect verdict Full
+expect metric held == 3
+# A connection id that has a slot is not counted again.
+share_reserve 1 50
+expect verdict Ok
+expect metric held == 3
+share_release 2
+expect status 0
+expect metric held == 2
+share_reserve 4 52
+expect verdict Ok
+expect metric held == 3
+
+# Connection budget. The arguments are address, prefix, peer. The limits
+# are 2 for each peer, 2 for each address, 3 for each prefix, 6 in total.
+config lim_conn 6
+config lim_prefix 3
+budget_acquire 100 10 1
+expect verdict Ok
+expect metric occ_conn == 1
+budget_acquire 101 10 1
+expect verdict Ok
+budget_acquire 102 10 1
+expect verdict PeerFull
+expect metric occ_conn == 2
+budget_acquire 100 10 2
+expect verdict Ok
+budget_acquire 100 11 3
+expect verdict AddressFull
+budget_acquire 103 10 3
+expect verdict PrefixFull
+expect metric occ_conn == 3
+budget_acquire 104 11 3
+expect verdict Ok
+budget_acquire 105 12 4
+expect verdict Ok
+budget_acquire 106 13 4
+expect verdict Ok
+expect metric occ_conn == 6
+budget_acquire 107 14 5
+expect verdict ProcessFull
+expect metric occ_conn == 6
+
+# Peer exchange. One banned peer on IP 555 does not ban the IP: entry 40
+# is added.
+conn_connected 20 1 1 555
+expect verdict Ok
+conn_connected 21 1 1 555
+expect verdict Ok
+expect metric peers == 2
+report_penalty 20 fatal timeout
+expect status 0
+expect metric banned_total == 0
+conn_closed 20
+expect status 0
+expect metric banned_total == 1
+expect metric ip_counts == 1
+exchange_entry 40 1 1 900 1 555
+exchange
+expect status 0
+expect metric discovery == 1
+# The second banned peer bans IP 555: entry 41 is dropped.
+report_penalty 21 fatal timeout
+expect status 0
+conn_closed 21
+expect status 0
+expect metric banned_total == 2
+expect metric ip_counts == 1
+exchange_entry 41 1 1 901 1 555
+exchange
+expect status 0
+expect metric discovery == 1
+# Entry 42 has a different IP and is added. Entry 1 is the local peer id
+# and is dropped.
+exchange_entry 42 1 1 902 1 556
+exchange_entry 1 1 1 903 1 557
+exchange
+expect status 0
+expect metric discovery == 2

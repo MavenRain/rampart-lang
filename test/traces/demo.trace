@@ -1,0 +1,133 @@
+# demo: one short run that shows the 5 laws together: an inbound flood and
+# a sync flood (D1, D3), the committee reserve (D2), bounded memory (O1),
+# the score cycle (A1) and ban evasion (E2).
+
+tick 100
+config share_cap 3
+config share_per_peer 1
+config lim_prefix 2
+role_grant 7 validator 1
+
+# Inbound flood: the public share has 3 slots.
+conn_hook 201 50
+expect status 0
+expect verdict Ok
+conn_hook 202 51
+expect verdict Ok
+conn_hook 203 52
+expect verdict Ok
+expect metric held == 3
+conn_hook 204 53
+expect verdict ShareFull
+share_reserve 205 54
+expect verdict Full
+conn_connected 50 1 1 900
+expect verdict Ok
+conn_connected 51 1 1 900
+expect verdict Ok
+conn_connected 52 1 1 900
+expect verdict Ok
+expect metric peers == 3
+# The connection budget: 2 for each address, 2 for each prefix.
+budget_acquire 900 10 50
+expect verdict Ok
+budget_acquire 900 10 51
+expect verdict Ok
+budget_acquire 900 10 52
+expect verdict AddressFull
+budget_acquire 901 10 53
+expect verdict PrefixFull
+expect metric occ_conn == 2
+
+# D2: a validator passes the hook during the flood and uses no share slot.
+conn_hook 210 7
+expect verdict Ok
+expect metric held == 3
+conn_connected 7 1 1 700
+expect verdict Ok
+budget_acquire 700 20 7
+expect verdict Ok
+expect metric occ_conn == 3
+
+# Sync flood: 2 public permits. A committee key has its own reserve.
+pool_acquire 60 0
+expect verdict Public
+pool_acquire 61 0
+expect verdict Public
+expect metric pool_public_free == 0
+pool_acquire 62 0
+expect verdict None
+expect metric public_permits_denied == 1
+pool_acquire 77 1
+expect verdict Reserve
+expect metric committee_permits_granted == 1
+sync_open 0 0 63
+expect verdict DenyAtCapacity
+sync_open 0 4 63
+expect verdict DenyBusy
+sync_open 1 0 77
+expect verdict Granted
+sync_serve 0 4 64
+expect verdict DenyBusy
+sync_serve 1 4 77
+expect verdict Granted
+# A lease to tick 115 uses 15 of the hold budget (20). The next lease is
+# refused, and a public opening is busy although a permit is free.
+hold_step 115
+expect verdict yes
+expect metric hold_used == 15
+tick 115
+hold_step 115
+expect verdict no
+pool_release 60 Public
+expect metric pool_public_free == 1
+sync_open 0 0 63
+expect verdict DenyBusy
+sync_open 1 0 77
+expect verdict Granted
+
+# A1: a severe penalty decays back to 0 and not above 0.
+score_reset
+score_penalty severe timeout
+expect verdict Trusted
+expect metric score_tel_mag == 10
+tick 415
+score_decay 0
+expect metric score_tel_mag == 5
+tick 1015
+score_decay 1
+expect metric score_tel_neg == 0
+expect metric score_tel_mag == 0
+
+# E2: 2 banned peers on IP 900 ban the IP. A new peer id from that IP is
+# refused. A new peer id from a different IP gets the slot that became free.
+report_penalty 50 fatal timeout
+expect metric temp_bans == 1
+conn_closed 50
+expect metric banned_total == 1
+report_penalty 51 fatal timeout
+expect metric temp_bans == 2
+conn_closed 51
+expect metric banned_total == 2
+conn_connected 59 1 1 900
+expect verdict Ok
+conn_hook 220 59
+expect verdict Banned
+expect metric ban_evasion_blocks == 1
+share_release 201
+expect metric held == 2
+conn_connected 58 1 1 901
+expect verdict Ok
+conn_hook 221 58
+expect verdict Ok
+share_reserve 222 58
+expect verdict Full
+
+# O1: all tables stayed in their limits.
+expect metric peak_held <= 3
+expect metric peak_peers <= 128
+expect metric occ_conn <= 128
+expect metric peak_occ_addrs <= 128
+expect metric peak_temp_bans <= 100
+expect metric hold_used <= 20
+expect metric overflows == 0
