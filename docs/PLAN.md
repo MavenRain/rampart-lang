@@ -94,7 +94,12 @@ S18 DONE: the discovery and funding metadata (`server.json`,
 `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml`)
 and the C99 verifier `test/metatool.c` with 6 `meta` rows in
 `test/gate.sh`. The S18 gate passes (section 10, S18 gate counts).
-Next: S19 (section 14).
+S19 DONE: the public test-network row. `make check-testnet` does 4
+live checks on `base-sepolia` through a local TLS proxy
+(`docs/SERVE.md`), and `test/gate.sh` has 8 offline `serve testnet`
+rows. The S19 gate passes (section 10, S19 gate counts). The live run
+is not done: it is slice S19b (Q-S19-7 (a), section 14).
+Next: S20 (section 14).
 
 ## 1. Rulings and questions
 
@@ -260,6 +265,14 @@ Next: S19 (section 14).
 | 2026-12-07 | Q-S18-4 (a): Write `.github/FUNDING.yml` as `github: [MavenRain]`. Add no `ai-donate.json`. | USER, S18 |
 | 2026-12-07 | Q-S18-5 (a): Write `llms.txt` v2.1 with repository-relative links, 3 H2 sections, and links to finished files only (no S0 drafts). | USER, S18 |
 | 2026-12-07 | Q-S18-6 (a): Add the C99 tool `test/metatool.c` (`build/metatool`), its `Makefile` wiring, and 6 `meta` rows in `test/gate.sh`. Keep the offline schema cross-check outside the repository. | USER, S18 |
+| 2026-12-07 | Q-S19-0 (a): Accept the committed S18 tree `4078298e` (`a14f8ef`) as the S19 base. | USER, S19 |
+| 2026-12-07 | Q-S19-1 (a): Keep `make check` 100% offline. Add the fail-closed target `make check-testnet` for the public test-network row. | USER, S19 |
+| 2026-12-07 | Q-S19-2 (a): Keep `src/x402.c` on plain `http://`. The USER runs a local buffering TLS proxy outside the repository, and the proxy adds the facilitator authentication header. | USER, S19 |
+| 2026-12-07 | Q-S19-3 (a): The USER gives a pre-signed `PAYMENT-SIGNATURE` value in an environment variable. No key in the repository or in a log. | USER, S19 |
+| 2026-12-07 | Q-S19-4 (a): Do 4 live checks on `POST /v1/tools/list-base` with a spend cap of `10000` atomic units of test USDC and the network `eip155:84532` only. | USER, S19 |
+| 2026-12-07 | Q-S19-5 (a): Print pass/fail rows only. Keep the count log free of personal data. Print no key, signature, payer, `payTo`, raw receipt, or transaction hash. Put the network guard and the cap guard in code. | USER, S19 |
+| 2026-12-07 | Q-S19-6 (a): Keep the 8 frozen files and all S16 and S17 C sources byte-equal. Edit only `test/`, `Makefile`, `test/gate.sh`, `docs/SERVE.md`, and `docs/PLAN.md`. A wire mismatch in `src/` stops the slice for a USER ruling. | USER, S19 |
+| 2026-12-08 | Q-S19-7 (a): Close S19 without the live run. The documents say that the row is built and tested offline and that no live run is recorded. The live run is the later slice S19b. | USER, S19 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2314,6 +2327,28 @@ s real, max RSS 3.16 GiB (3390717952 bytes <= 4 GiB), exit 0. Not in
 passes (zero network), and the verifier mutant run passes 25 of 25
 checks.
 
+S19 gate counts (full serial `make check`, `RAMPART_TN`,
+`RAMPART_PAY_TO`, `RAMPART_FACILITATOR_URL`, and `RAMPART_X402_PAYMENT`
+unset so pins SKIPPED). `check-clang` 0 warnings. All 26 S15 rows, all
+12 S16 rows, all 7 S17 rows, and all 6 S18 rows keep their S18 counts.
+New S19 rows (offline, with the loopback facilitator `build/x402stub`):
+`serve testnet selftest: 4 of 4`, `serve testnet stub stats: 1 of 1`,
+`serve testnet count log: 1 of 1`, `serve testnet stop rule: 1 of 1`,
+`serve testnet guards: 35 of 35`, `serve testnet redaction: 1 of 1`,
+`serve testnet absent input: 1 of 1`,
+`serve testnet negatives: 4 of 4`. `pins: SKIPPED (no RAMPART_TN)`,
+`gate: 0 failures`, review/domain/path regressions passed,
+`pin tests: 32 passed`, `rampartd tests: 297 passed`,
+`mcp unit: 3 passed`, `serve unit: 6 passed`. The gate ran 2 times with
+equal rows and exit 0. Run 2: 679.11 s real, max RSS 2.42 GiB
+(2594504704 bytes <= 4 GiB). Run 1: 629.53 s real, max RSS 4.16 GiB
+(4469653504 bytes, above the 4 GiB limit); the step that had this peak
+is not known. Not in
+`make check`: the live row `make check-testnet` (`base-sepolia`,
+through a local TLS proxy; rows and counts only). No live run is
+recorded (Q-S19-7 (a)); the live run is slice S19b (section 14). The
+test tool mutant run passes 10 of 10 (all KILLED).
+
 ## 11. Port sources
 
 | Source | What |
@@ -2515,7 +2550,8 @@ lines (row 24).
 | S16 | `langc mcp` and `SKILL.md`: MCP stdio server `langc mcp` (`src/mcp.{h,c}`: JSON-RPC 2.0, one JSON line for each message, protocol version `2025-11-25`, no session state) with 7 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `show-span`, `drift`; `check` and `fmt` accept `path` or `source`); CLI verbs `explain`, `base`, `law`, and `span` (`src/main.c`) on `src/front/codes.c` (22 refusal codes) and the new `src/front/plantab.{h,c}` (54 base rows of section 13, 17 laws); `git` through `pipe` + `fork` + `execvp` with no shell for `langc pins gate` and `drift` (`src/pins.{h,c}`, no `popen`); `docs/MCP.md`; `test/mcptool.c` with 12 golden rows in `test/mcp/` and 3 unit tests; Agent Skill `skills/rampart-lang/SKILL.md` with 5 graded examples (`examples/skill/g1-policy.lang` to `g5-freshness.lang`, with `kit.txt`), 5 program quotes and 22 command rows checked by `test/skilltool.c`, and 3 negative fixtures in `test/skill/`; 12 new `test/gate.sh` rows (section 10, S16 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, and `README.md` | DONE |
 | S17 | `langc serve` and x402 with the C stub facilitator (Q-S17-0 to Q-S17-6 (a)): single-process C99 HTTP/1.1 server `langc [--kit] serve` (`src/serve.{h,c}`, `src/main.c`, `Makefile`: `GET /health`, `POST /mcp` with `McpConfig.allow_path = 0` and free discovery, 7 direct `POST /v1/tools/*` routes, 503 pre-charge on unconfigured `drift`, optional 7-column TSV `--count-log`); x402 v2 client and wire layer (`src/x402.{h,c}`, `src/b64.{h,c}`: libc and POSIX TCP sockets only, `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE`, CAIP-2 `base` and `base-sepolia`, pre-flight then `/verify` then tool run then `/settle`); `docs/SERVE.md`; loopback C99 stub facilitator `test/x402stub.c` and test harness `test/servetool.c` (6 unit checks, 10 stub checks, 5 integration rows, 3 negative controls); 7 new `test/gate.sh` rows (section 10, S17 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, `README.md`, and all S16 files (`src/mcp.{h,c}`, `docs/MCP.md`, `test/mcptool.c`, `test/mcp/*`, `skills/`, `examples/skill/*`, `test/skill/*`, `test/skilltool.c`, `src/pins.{h,c}`, `src/front/plantab.{h,c}`) | DONE |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a)): MCP Registry manifest `server.json` (schema `2025-12-11`, `repository` and `websiteUrl`, no `packages`, no `remotes`); `openapi.yaml` (OpenAPI 3.1.0 as JSON text, the 9 `langc serve` routes, the x402 v2 HTTP 402 replies with the exact price of each tier, no `x-*` keys, no hardcoded `payTo`); `llms.txt` (3 H2 sections, repository-relative links to finished files only); `funding.json` `v1.1.1` (entity `MavenRain`, `github-sponsors` channel only, zero crypto addresses) and `.github/FUNDING.yml` (`github: [MavenRain]`); offline C99 verifier `test/metatool.c` (`build/metatool`: 6 unit checks, 1 check run on all 5 files, 5 negative controls) wired into the `build`, `check-clang`, and `check` targets of `Makefile`; 6 new `test/gate.sh` rows (section 10, S18 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, `README.md`, and all S16 and S17 files (`src/mcp.{h,c}`, `src/serve.{h,c}`, `src/x402.{h,c}`, `src/b64.{h,c}`, `src/pins.{h,c}`, `src/front/plantab.{h,c}`, `docs/MCP.md`, `docs/SERVE.md`, `skills/`) | DONE |
-| S19 | The public test-network row (if Q-S0-35 (a)) | |
+| S19 | The public test-network row (Q-S19-0 to Q-S19-6 (a)): `build/servetool --testnet` and `make check-testnet` (4 live checks on `POST /v1/tools/list-base`, `base-sepolia` only, spend cap `10000` atomic units, 20 input checks before the first request, pass/fail rows only); `build/servetool --testnet-selftest` and 4 new `--negative` kinds; 8 offline `serve testnet` rows in `test/gate.sh`; `docs/SERVE.md` section `The public test-network row`. Edits only in `test/servetool.c`, `Makefile`, `test/gate.sh`, `docs/SERVE.md`, and `docs/PLAN.md`; the 8 frozen files and all S16 and S17 C sources are byte-equal | DONE |
+| S19b | The live run of the public test-network row (Q-S19-7 (a)): one `make check-testnet` run on `base-sepolia` with USER-signed input through the local TLS proxy; record the date, the rows and the counts in `docs/SERVE.md` (`The recorded run`) and in section 10. It can run at any time before S22 | |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 minimality gate row | |
 | S22 | Close | |
@@ -2544,6 +2580,9 @@ lines (row 24).
   S18: the S18 metadata files have zero hardcoded `payTo` values and
   zero wallet addresses; `openapi.yaml` names only the 2 USDC
   contract addresses of Q-S17-1 (a).
+  S19: `make check-testnet` gets its 3 inputs (`RAMPART_PAY_TO`,
+  `RAMPART_FACILITATOR_URL`, `RAMPART_X402_PAYMENT`) from the
+  environment at run time; the repo has no default.
 - OI-6 `doc-check.pl` was not run at S0 (pontoon S0 precedent).
 - OI-7 `langc pins verify` and the drift tool need `git` and a
   telcoin-network checkout that has the pin object. A deploy of the drift

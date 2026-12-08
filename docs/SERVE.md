@@ -323,9 +323,163 @@ They use no shell, no temporary directory and no host other than
 | `build/servetool --stub` | 10 checks of `build/x402stub` through the client of `src/x402.c` |
 | `build/servetool --integration [--count-log PATH]` | `build/langc serve` with `build/x402stub`: the 5 rows below |
 | `build/servetool --negative KIND` | exit 1 for `bad-402`, `bad-replay` and `bad-path` |
+| `build/servetool --testnet-selftest --count-log PATH` | the 4 checks of the public test-network row with `build/x402stub` as the facilitator: the 6 offline `serve testnet` rows below. It reads no environment variable |
+| `build/servetool --testnet --count-log PATH` | the public test-network row (the last section). It is not a part of `make check` |
+| `build/servetool --negative KIND` (S19 kinds) | exit 1 for `testnet-mainnet`, `testnet-overcap`, `testnet-replay` and `testnet-leak` |
 
 The gate rows are `serve unit: 6 passed`, `serve startup: 5 of 5`,
 `serve routes: 7 of 7`, `serve http: 6 passed`, `serve x402: 14 passed`,
 `serve count log: 1 of 1` and `serve negatives: 3 of 3` (the serve block
-of `test/gate.sh`). The gate makes no call to a public network: the
-public `base-sepolia` row is in S19.
+of `test/gate.sh`). The S19 gate rows are
+`serve testnet selftest: 4 of 4`, `serve testnet stub stats: 1 of 1`,
+`serve testnet count log: 1 of 1`, `serve testnet stop rule: 1 of 1`,
+`serve testnet guards: 35 of 35`, `serve testnet redaction: 1 of 1`,
+`serve testnet absent input: 1 of 1` and
+`serve testnet negatives: 4 of 4`. The gate makes no call to a public
+network: the self-test uses `build/x402stub` as the facilitator, and the
+gate starts the live mode only with the 3 inputs unset, where the tool
+must stop before the first request.
+
+## The public test-network row
+
+`make check-testnet` runs
+`build/servetool --testnet --count-log build/testnet-count.tsv`. It is
+the only test command that sends requests to a public facilitator and a
+public test network (`base-sepolia`). It is not a part of `make check`.
+It needs the network, a local TLS proxy and 3 inputs from the
+environment. The repository has no default for these inputs.
+
+| Variable | Rule |
+|---|---|
+| `RAMPART_PAY_TO` | Necessary. The address that receives the payment. `langc serve` gets it as `--pay-to` |
+| `RAMPART_FACILITATOR_URL` | Necessary. An `http://` base URL with the host `127.0.0.1`: the address of the local TLS proxy. `langc serve` gets it as `--facilitator` |
+| `RAMPART_X402_PAYMENT` | Necessary. One pre-signed `PAYMENT-SIGNATURE` value (see `The payment value`) |
+
+Before the first request, the tool does 20 checks of the 3 inputs. If
+one check fails, the tool sends 0 requests, prints
+`FAIL: serve testnet: TEXT` and `serve testnet: 0 of 4`, and exits with
+the code 1. The checks refuse a payment that has a network other than
+`eip155:84532`, a different asset, an amount that is not `10000`, a
+different receiver, a payer that is the receiver, or less than 60 s of
+validity. No check prints a value.
+
+### The 4 checks
+
+The tool starts `build/langc serve` with `--network base-sepolia`,
+`--port 0` and `--max-requests 4`. Then it sends 4 requests to
+`POST /v1/tools/list-base` with the body `{}`.
+
+| Check | Request | Pass condition | Spend |
+|---|---|---|---|
+| 1 `unpaid 402` | No `PAYMENT-SIGNATURE` header | HTTP 402 with one `accepts` item: `exact`, `eip155:84532`, the amount `10000`, the test USDC asset and the `payTo` of `RAMPART_PAY_TO` | 0 |
+| 2 `verify refusal` | A payment with a correct format and a signature of a different signer | HTTP 402 with a refusal text that only the `/verify` call of the facilitator can give. This shows that the proxy, TLS and the `/verify` wire text are correct | 0 |
+| 3 `paid call` | The payment of `RAMPART_X402_PAYMENT` | HTTP 200 with the tool output and a `PAYMENT-RESPONSE` receipt: `success` true, the network `eip155:84532` and a transaction of 32 bytes | `10000` |
+| 4 `replay refusal` | The same payment again | HTTP 402 and no tool output | 0 |
+
+The spend cap for one run is `10000` atomic units of the test USDC
+(0.01 USDC). The first check that fails stops the sequence, and each
+later check prints `not run`. The tool sends check 3 only after checks 1
+and 2 pass, thus an incorrect proxy, an incorrect key or an absent
+network has a cost of 0. The tool sends each check one time only.
+
+The count log must have exactly 4 rows, one for each request, with the
+states `challenge`, `verify_fail`, `settled`, and `verify_fail` or
+`settle_fail`. The amounts must be 0, 0, `10000` and 0.
+
+### The local TLS proxy
+
+`src/x402.c` uses plain `http://` only, thus a proxy on the loopback
+address must make the HTTPS call to the facilitator. The proxy is not a
+part of the repository. It must obey these rules:
+
+1. It listens on `127.0.0.1` only, uses plain HTTP/1.1, and handles one
+   request at a time.
+2. It sends only the `POST` requests for the `/verify` path and the
+   `/settle` path of the base URL to the facilitator, with the same
+   path. All other requests get 404 and no upstream call.
+3. It uses TLS 1.2 or later. It checks the certificate and the host
+   name of the facilitator against the system trust store.
+4. The upstream request has the `Host` of the facilitator,
+   `Content-Type: application/json`, `Accept: application/json`,
+   `Accept-Encoding: identity`, `Content-Length`, `Connection: close`
+   and the body bytes with no change.
+5. If the facilitator needs an authentication header, the proxy adds
+   it. The proxy gets the header from its own environment and does not
+   write the value to a disk, a log or the terminal.
+6. The reply to `langc serve` has the upstream status code with no
+   change, `Content-Type: application/json`, `Content-Length`,
+   `Connection: close` and the full body. It has no `Transfer-Encoding`
+   header: the proxy removes the chunked encoding. The body limit is
+   60000 bytes, and a larger body gives 502.
+7. The proxy follows no redirect: a 3xx reply gives 502. The time limit
+   for one upstream call is 25 s (504). This is less than the 30000 ms
+   limit of `src/x402.c`.
+8. The proxy log has one line for each request: the method, the path,
+   the upstream status, the number of body bytes and the time. It has
+   no header value and no body byte.
+
+### The payment value
+
+`RAMPART_X402_PAYMENT` is the RFC 4648 Base64 text (with `=` padding,
+1 line) of this JSON text:
+
+```text
+{"x402Version":2,"accepted":A,"payload":{"signature":"SIG","authorization":{"from":"PAYER","to":"PAY_TO","value":"10000","validAfter":"0","validBefore":"T1","nonce":"NONCE"}}}
+```
+
+- `A` is the `accepts[0]` object of the 402 reply (check 1), byte for
+  byte.
+- `SIG` is the EIP-712 signature of
+  `TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)`
+  with the domain `name` `USDC`, `version` `2`, `chainId` 84532 and the
+  `base-sepolia` asset of the table in `x402 payment flow` as
+  `verifyingContract`.
+- `T1` is the sign time plus 600 (decimal seconds). `NONCE` is `0x` and
+  64 random hex digits. `PAYER` has `10000` atomic units or more of the
+  test USDC and is not `PAY_TO`.
+- Sign with a keystore tool. Do not put a key on a command line, in a
+  file of the repository or in a log.
+- One payment is for one run. A run that fails after the tool sent
+  check 3 needs a new payment.
+
+### Output and exit codes
+
+On a full pass, the standard output has these 6 rows and the standard
+error is empty:
+
+```text
+serve testnet check 1 unpaid 402: ok
+serve testnet check 2 verify refusal: ok
+serve testnet check 3 paid call: ok tx_format=ok amount=10000
+serve testnet check 4 replay refusal: ok refused_at=verify
+serve testnet count log: 1 of 1
+serve testnet: 4 of 4
+```
+
+`refused_at` is `verify` or `settle`: a facilitator can refuse a used
+nonce at `/verify` or at `/settle`. A check that fails prints
+`serve testnet check N NAME: FAIL` on the standard output and
+`FAIL: serve testnet: NAME` on the standard error.
+
+The tool prints pass and fail rows only. It prints no key, no
+`PAYMENT-SIGNATURE` value, no payer, no `payTo` address, no
+`PAYMENT-RESPONSE` value, no transaction hash, no request body, no
+reply body and no facilitator URL. It examines the transaction in
+memory and prints `tx_format=ok`. If an output line can contain an
+address or a hash (for example, it has the substring `0x`), the tool
+prints `FAIL: serve testnet: redaction` in its place and the run fails.
+The count log has no address (`Count log`).
+
+| Exit code | Condition |
+|---|---|
+| 0 | `serve testnet: 4 of 4` and `serve testnet count log: 1 of 1` |
+| 1 | An input check, a live check, the count log check or the redaction check failed |
+| 2 | Usage error |
+
+### The recorded run
+
+No live run is recorded. S19 closed on 2026-12-08 with the offline rows
+only (Q-S19-7 (a)): `make check` does the 4 checks against
+`build/x402stub` (`serve testnet selftest: 4 of 4`). The live run on
+`base-sepolia` is slice S19b (`docs/PLAN.md`, section 14). The record
+of that run will have its date, rows and counts only.

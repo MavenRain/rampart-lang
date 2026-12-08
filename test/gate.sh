@@ -1166,6 +1166,46 @@ for kind in bad-402 bad-replay bad-path; do
 done
 echo "serve negatives: $serve_neg of 3"
 
+# S19 U3: the public test-network row (Q-S19-1 to Q-S19-6 (a),
+# docs/SERVE.md). The gate stays offline: build/servetool --testnet-selftest
+# runs the testnet checks with the loopback facilitator build/x402stub. The
+# live row is `make check-testnet`. With no input the live mode must give
+# exit 1 and write no count log.
+status=0
+build/servetool --testnet-selftest --count-log "$tmp/testnet-count.tsv" >"$tmp/testnet-self.out" 2>&1 || status=$?
+cat "$tmp/testnet-self.out"
+[ "$status" -eq 0 ] || { echo "FAIL serve testnet selftest: exit $status"; fail=$((fail + 1)); }
+for row in "serve testnet selftest: 4 of 4" "serve testnet stub stats: 1 of 1" "serve testnet count log: 1 of 1" \
+  "serve testnet stop rule: 1 of 1" "serve testnet guards: 35 of 35" "serve testnet redaction: 1 of 1"; do
+  rg -q -x -F -- "$row" "$tmp/testnet-self.out" || { echo "FAIL serve testnet row: no line '$row'"; fail=$((fail + 1)); }
+done
+if rg -q -F -- "0x" "$tmp/testnet-self.out"; then
+  echo "FAIL serve testnet redaction: 0x in the output"
+  fail=$((fail + 1))
+fi
+status=0
+(unset RAMPART_PAY_TO RAMPART_FACILITATOR_URL RAMPART_X402_PAYMENT
+  build/servetool --testnet --count-log "$tmp/testnet-live.tsv") >"$tmp/testnet-absent.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && rg -q -x -F -- "FAIL: serve testnet: RAMPART_PAY_TO is necessary" "$tmp/testnet-absent.out" \
+  && rg -q -x -F -- "serve testnet: 0 of 4" "$tmp/testnet-absent.out" && [ ! -e "$tmp/testnet-live.tsv" ]; then
+  echo "serve testnet absent input: 1 of 1"
+else
+  echo "FAIL serve testnet absent input: exit $status"
+  fail=$((fail + 1))
+fi
+testnet_neg=0
+for kind in testnet-mainnet testnet-overcap testnet-replay testnet-leak; do
+  status=0
+  build/servetool --negative "$kind" >"$tmp/serve-neg.out" 2>&1 || status=$?
+  if [ "$status" -eq 1 ] && rg -q -F -- "FAIL: serve negative $kind: " "$tmp/serve-neg.out"; then
+    testnet_neg=$((testnet_neg + 1))
+  else
+    echo "FAIL serve negative $kind: exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "serve testnet negatives: $testnet_neg of 4"
+
 # S18 U3: the metadata files and the offline verifier (Q-S18-1 to Q-S18-6 (a),
 # server.json, openapi.yaml, llms.txt, funding.json, .github/FUNDING.yml).
 # build/metatool runs its 6 unit checks, then verifies all 5 files and prints

@@ -31,7 +31,7 @@ RAMPARTD = src/rampartd/main.c $(RAMPARTD_LIB)
 RAMPARTD_TOOL = test/rampartdtool.c $(RAMPARTD_LIB)
 HEADERS = $(wildcard src/*.h src/front/*.h src/rampartd/*.h)
 
-.PHONY: build check check-clang clean
+.PHONY: build check check-clang check-testnet clean
 
 build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool
 
@@ -110,6 +110,11 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/pintool
 	build/mcptool --unit
 	build/servetool --unit
 	build/metatool --unit
+
+# The public base-sepolia row (S19, Q-S19-1 (a)). It needs the network and
+# 3 USER inputs (docs/SERVE.md). It is not a part of `make check`.
+check-testnet: build/langc build/servetool
+	build/servetool --testnet --count-log build/testnet-count.tsv
 
 clean:
 	rm -rf build
