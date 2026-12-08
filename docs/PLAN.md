@@ -98,7 +98,8 @@ S19 DONE: the public test-network row. `make check-testnet` does 4
 live checks on `base-sepolia` through a local TLS proxy
 (`docs/SERVE.md`), and `test/gate.sh` has 8 offline `serve testnet`
 rows. The S19 gate passes (section 10, S19 gate counts). The live run
-is not done: it is slice S19b (Q-S19-7 (a), section 14).
+is not done and is not planned: slice S19b is withdrawn
+(Q-S19b-1 (a), section 14).
 Next: S20 (section 14).
 
 ## 1. Rulings and questions
@@ -273,6 +274,7 @@ Next: S20 (section 14).
 | 2026-12-07 | Q-S19-5 (a): Print pass/fail rows only. Keep the count log free of personal data. Print no key, signature, payer, `payTo`, raw receipt, or transaction hash. Put the network guard and the cap guard in code. | USER, S19 |
 | 2026-12-07 | Q-S19-6 (a): Keep the 8 frozen files and all S16 and S17 C sources byte-equal. Edit only `test/`, `Makefile`, `test/gate.sh`, `docs/SERVE.md`, and `docs/PLAN.md`. A wire mismatch in `src/` stops the slice for a USER ruling. | USER, S19 |
 | 2026-12-08 | Q-S19-7 (a): Close S19 without the live run. The documents say that the row is built and tested offline and that no live run is recorded. The live run is the later slice S19b. | USER, S19 |
+| 2026-12-08 | Q-S19b-1 (a): Withdraw slice S19b. The project does no live run of the public test-network row and records none. The row stays built and tested offline. An operator can run `make check-testnet` with the operator's own inputs (`docs/SERVE.md`). | USER, S19b |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2346,8 +2348,9 @@ equal rows and exit 0. Run 2: 679.11 s real, max RSS 2.42 GiB
 is not known. Not in
 `make check`: the live row `make check-testnet` (`base-sepolia`,
 through a local TLS proxy; rows and counts only). No live run is
-recorded (Q-S19-7 (a)); the live run is slice S19b (section 14). The
-test tool mutant run passes 10 of 10 (all KILLED).
+recorded (Q-S19-7 (a)) and none is planned: slice S19b is withdrawn
+(Q-S19b-1 (a), section 14). The test tool mutant run passes 10 of 10
+(all KILLED).
 
 ## 11. Port sources
 
@@ -2551,7 +2554,7 @@ lines (row 24).
 | S17 | `langc serve` and x402 with the C stub facilitator (Q-S17-0 to Q-S17-6 (a)): single-process C99 HTTP/1.1 server `langc [--kit] serve` (`src/serve.{h,c}`, `src/main.c`, `Makefile`: `GET /health`, `POST /mcp` with `McpConfig.allow_path = 0` and free discovery, 7 direct `POST /v1/tools/*` routes, 503 pre-charge on unconfigured `drift`, optional 7-column TSV `--count-log`); x402 v2 client and wire layer (`src/x402.{h,c}`, `src/b64.{h,c}`: libc and POSIX TCP sockets only, `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE`, CAIP-2 `base` and `base-sepolia`, pre-flight then `/verify` then tool run then `/settle`); `docs/SERVE.md`; loopback C99 stub facilitator `test/x402stub.c` and test harness `test/servetool.c` (6 unit checks, 10 stub checks, 5 integration rows, 3 negative controls); 7 new `test/gate.sh` rows (section 10, S17 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, `README.md`, and all S16 files (`src/mcp.{h,c}`, `docs/MCP.md`, `test/mcptool.c`, `test/mcp/*`, `skills/`, `examples/skill/*`, `test/skill/*`, `test/skilltool.c`, `src/pins.{h,c}`, `src/front/plantab.{h,c}`) | DONE |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a)): MCP Registry manifest `server.json` (schema `2025-12-11`, `repository` and `websiteUrl`, no `packages`, no `remotes`); `openapi.yaml` (OpenAPI 3.1.0 as JSON text, the 9 `langc serve` routes, the x402 v2 HTTP 402 replies with the exact price of each tier, no `x-*` keys, no hardcoded `payTo`); `llms.txt` (3 H2 sections, repository-relative links to finished files only); `funding.json` `v1.1.1` (entity `MavenRain`, `github-sponsors` channel only, zero crypto addresses) and `.github/FUNDING.yml` (`github: [MavenRain]`); offline C99 verifier `test/metatool.c` (`build/metatool`: 6 unit checks, 1 check run on all 5 files, 5 negative controls) wired into the `build`, `check-clang`, and `check` targets of `Makefile`; 6 new `test/gate.sh` rows (section 10, S18 gate counts); zero edits to `domain/domain.lang` (`6f470ac7`), `domain/t1.lang` (`cbb22fe9`), `docs/T1-ABI.md` (`52fb9067`), `src/wasm.c` (`6842194e`), `src/wasmop.h` (`afde4bae`), `src/rampartd/*`, `pins/spans.tsv` (`de9b2cee`), `AGENTS.md`, `README.md`, and all S16 and S17 files (`src/mcp.{h,c}`, `src/serve.{h,c}`, `src/x402.{h,c}`, `src/b64.{h,c}`, `src/pins.{h,c}`, `src/front/plantab.{h,c}`, `docs/MCP.md`, `docs/SERVE.md`, `skills/`) | DONE |
 | S19 | The public test-network row (Q-S19-0 to Q-S19-6 (a)): `build/servetool --testnet` and `make check-testnet` (4 live checks on `POST /v1/tools/list-base`, `base-sepolia` only, spend cap `10000` atomic units, 20 input checks before the first request, pass/fail rows only); `build/servetool --testnet-selftest` and 4 new `--negative` kinds; 8 offline `serve testnet` rows in `test/gate.sh`; `docs/SERVE.md` section `The public test-network row`. Edits only in `test/servetool.c`, `Makefile`, `test/gate.sh`, `docs/SERVE.md`, and `docs/PLAN.md`; the 8 frozen files and all S16 and S17 C sources are byte-equal | DONE |
-| S19b | The live run of the public test-network row (Q-S19-7 (a)): one `make check-testnet` run on `base-sepolia` with USER-signed input through the local TLS proxy; record the date, the rows and the counts in `docs/SERVE.md` (`The recorded run`) and in section 10. It can run at any time before S22 | |
+| S19b | The live run of the public test-network row (Q-S19-7 (a)): one `make check-testnet` run on `base-sepolia` with USER-signed input through the local TLS proxy; record the date, the rows and the counts in `docs/SERVE.md` (`The recorded run`) and in section 10. It can run at any time before S22. Withdrawn on 2026-12-08: no live run is done or planned (Q-S19b-1 (a)) | WITHDRAWN |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 minimality gate row | |
 | S22 | Close | |

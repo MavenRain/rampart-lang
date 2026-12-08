@@ -480,6 +480,8 @@ The count log has no address (`Count log`).
 
 No live run is recorded. S19 closed on 2026-12-08 with the offline rows
 only (Q-S19-7 (a)): `make check` does the 4 checks against
-`build/x402stub` (`serve testnet selftest: 4 of 4`). The live run on
-`base-sepolia` is slice S19b (`docs/PLAN.md`, section 14). The record
-of that run will have its date, rows and counts only.
+`build/x402stub` (`serve testnet selftest: 4 of 4`). No live run on
+`base-sepolia` is planned: slice S19b is withdrawn (Q-S19b-1 (a),
+`docs/PLAN.md`, section 14). An operator can do the run with the
+operator's own inputs: the subsections above give the proxy, the
+payment value, the output and the exit codes.
