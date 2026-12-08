@@ -1,0 +1,61 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "MavenRain",
+    "email": "",
+    "description": "Independent maintainer of rampart-lang and related formal verification DSLs.",
+    "webpageUrl": {
+      "url": "https://github.com/MavenRain"
+    }
+  },
+  "projects": [
+    {
+      "guid": "rampart-lang",
+      "name": "rampart-lang",
+      "description": "Cubical TT language and TinyCC toolchain that proves p2p attack properties of telcoin-network at a pinned commit, with Wasm replay, MCP tools, and x402 HTTP routes.",
+      "webpageUrl": {
+        "url": "https://github.com/MavenRain/rampart-lang"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/MavenRain/rampart-lang"
+      },
+      "licenses": [
+        "spdx:MIT OR Apache-2.0"
+      ],
+      "tags": [
+        "security",
+        "networking",
+        "programming",
+        "developer-tools",
+        "server"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/MavenRain",
+        "description": "GitHub Sponsors for MavenRain."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "general-sponsorship",
+        "status": "active",
+        "name": "Sponsor rampart-lang",
+        "description": "One-time or recurring sponsorship for rampart-lang maintenance and verification tooling.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "other",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}

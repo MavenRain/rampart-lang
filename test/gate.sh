@@ -1166,6 +1166,41 @@ for kind in bad-402 bad-replay bad-path; do
 done
 echo "serve negatives: $serve_neg of 3"
 
+# S18 U3: the metadata files and the offline verifier (Q-S18-1 to Q-S18-6 (a),
+# server.json, openapi.yaml, llms.txt, funding.json, .github/FUNDING.yml).
+# build/metatool runs its 6 unit checks, then verifies all 5 files and prints
+# 4 result rows. Each of the 5 negative controls must give exit 1 with its
+# FAIL line on stderr and empty stdout.
+status=0
+build/metatool --unit >"$tmp/meta-unit.out" 2>"$tmp/meta-unit.err" || status=$?
+cat "$tmp/meta-unit.out" "$tmp/meta-unit.err"
+printf '%s\n' "meta unit: 6 passed" >"$tmp/meta-unit.want"
+if [ "$status" -ne 0 ] || [ -s "$tmp/meta-unit.err" ] || ! cmp -s "$tmp/meta-unit.out" "$tmp/meta-unit.want"; then
+  echo "FAIL meta unit: exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/metatool --check >"$tmp/meta-check.out" 2>"$tmp/meta-check.err" || status=$?
+cat "$tmp/meta-check.out" "$tmp/meta-check.err"
+printf '%s\n' "meta server: 1 of 1" "meta openapi: 9 of 9" "meta llms: 1 of 1" \
+  "meta funding: 1 of 1" >"$tmp/meta-check.want"
+if [ "$status" -ne 0 ] || [ -s "$tmp/meta-check.err" ] || ! cmp -s "$tmp/meta-check.out" "$tmp/meta-check.want"; then
+  echo "FAIL meta check: exit $status"
+  fail=$((fail + 1))
+fi
+meta_neg=0
+for kind in bad-server bad-openapi-price bad-llms-link bad-funding-channel bad-oi5-address; do
+  status=0
+  build/metatool --negative "$kind" >"$tmp/meta-neg.out" 2>"$tmp/meta-neg.err" || status=$?
+  if [ "$status" -eq 1 ] && [ ! -s "$tmp/meta-neg.out" ] && rg -q -F -- "FAIL: meta negative $kind: " "$tmp/meta-neg.err"; then
+    meta_neg=$((meta_neg + 1))
+  else
+    echo "FAIL meta negative $kind: exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "meta negatives: $meta_neg of 5"
+
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is
 # hashed at the pin; a CHANGED row or a checkout with no pin object fails.

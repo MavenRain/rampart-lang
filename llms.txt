@@ -1,0 +1,26 @@
+# rampart-lang
+
+> rampart-lang is a Cubical TT language that proves OOM, DoS, privilege escalation, arbitrage, eclipse, ban evasion, and stale-record properties of the telcoin-network p2p layer at a pinned commit. The TinyCC compiler langc checks and formats programs, emits a total zero-import Wasm module replayed by rampartd, and serves 7 authoring tools over stdio MCP (langc mcp) and x402 v2 HTTP (langc serve).
+
+Build with `make build` and test with `make check`. Run `build/langc mcp` for the local stdio MCP server (protocol 2025-11-25). To start the HTTP server, run `build/langc serve --pay-to ADDR --facilitator URL` with your receiver address and facilitator URL. Paid HTTP calls use x402 v2 ($0.01 to $0.20 USDC on Base). All links below are repository-relative paths.
+
+## Skill and Tools
+
+- [Agent skill](skills/rampart-lang/SKILL.md): routing table, guest vs kit mode, refusal quick reference, and 5 verified examples G1 to G5
+- [MCP server](docs/MCP.md): langc mcp stdio JSON-RPC 2.0 protocol (2025-11-25) and 7 tools
+- [HTTP server and x402](docs/SERVE.md): langc serve HTTP/1.1 subset, 9 routes, x402 v2 flow, prices, and local count log
+- [OpenAPI specification](openapi.yaml): OpenAPI 3.1.0 contract for langc serve and x402 v2 402 responses
+- [MCP Registry manifest](server.json): MCP Registry server.json metadata for io.github.MavenRain/rampart-lang
+
+## Domain and Verification
+
+- [Domain carriers and laws](domain/domain.lang): admitted telcoin-network carriers, ops, and proved base laws
+- [Pinned source spans](pins/spans.tsv): 54 cited telcoin-network 6167184c0 spans and SHA-256 hashes
+- [T1 Wasm ABI](docs/T1-ABI.md): frozen 47-entry, 23-carrier linear-memory ABI for rampartd trace replay
+
+## Reference and Funding
+
+- [Design](design/DESIGN.md): threat model, attack classes, laws, and span pinning rules
+- [Plan and rulings](docs/PLAN.md): slice status, base span table, rulings, and open items
+- [Funding manifest](funding.json): funding.json v1.1.1 manifest for rampart-lang
+- [Repository README](README.md): overview and dual MIT OR Apache-2.0 license

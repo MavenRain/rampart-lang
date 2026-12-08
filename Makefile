@@ -25,6 +25,7 @@ MCP_TOOL = test/mcptool.c $(MCP) $(JSONLIB)
 SKILL_TOOL = test/skilltool.c
 X402_STUB = test/x402stub.c src/front/base.c src/jsonin.c src/sha256.c
 SERVE_TOOL = test/servetool.c $(SERVE) $(MCP) $(B64) $(X402) $(JSONLIB) src/sha256.c
+META_TOOL = test/metatool.c $(B64) $(X402) $(JSONLIB)
 RAMPARTD_LIB = src/rampartd/wasm_interp.c src/rampartd/abi.c src/rampartd/replay.c src/rampartd/t2report.c $(JSONLIB)
 RAMPARTD = src/rampartd/main.c $(RAMPARTD_LIB)
 RAMPARTD_TOOL = test/rampartdtool.c $(RAMPARTD_LIB)
@@ -32,7 +33,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/rampartd/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool
+build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -81,6 +82,10 @@ build/servetool: $(SERVE_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/servetool $(SERVE_TOOL)
 
+build/metatool: $(META_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/metatool $(META_TOOL)
+
 check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
@@ -93,8 +98,9 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(X402_STUB)
 	$(CC) $(CLANG_FLAGS) $(SERVE_TOOL)
+	$(CC) $(CLANG_FLAGS) $(META_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
@@ -103,6 +109,7 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/pintool
 	build/rampartdtool
 	build/mcptool --unit
 	build/servetool --unit
+	build/metatool --unit
 
 clean:
 	rm -rf build

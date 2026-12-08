@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MavenRain/rampart-lang",
+  "title": "rampart-lang",
+  "description": "Verify telcoin-network p2p attack properties and pinned Rust spans with langc MCP tools.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/MavenRain/rampart-lang",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/MavenRain/rampart-lang"
+}
