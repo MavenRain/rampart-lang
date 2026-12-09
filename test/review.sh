@@ -88,4 +88,98 @@ for name in LiaScopedRule LiaScopedHelper LiaScopedAlias; do
   build/langc lia test/lia/scope.lang "$name" >>"$tmp/lia-scope.lang"
 done
 test "$(build/langc --kit check "$tmp/lia-scope.lang")" = ok
+
+# S20: exercise the check-baseline output recipes without Python, Rust, or the
+# network. A producer that exits non-zero or prints wrong bytes must fail.
+token_root="$tmp/tokens"
+mkdir -p "$token_root/build/tokens" "$token_root/bin" \
+  "$token_root/test/baseline/rust/target/debug"
+MAKEFLAGS='' make -n check-baseline TOKEN_PROGRAMS=g1-policy \
+  'TOKEN_EVALS=g1-policy:validatorApplies g1-policy:bootstrapApplies' >"$tmp/token-make"
+awk '/^for row in / || /^for g in /' "$tmp/token-make" >"$tmp/token-recipes"
+test "$(wc -l <"$tmp/token-recipes")" -eq 2
+cat >"$token_root/bin/producer" <<'EOF'
+#!/bin/sh
+case "$0" in
+  */langc)
+    case "$*" in
+      *validatorApplies) printf 'inr unit\n'; exit "${TOKEN_LANGC_EXIT:-0}" ;;
+      *bootstrapApplies) printf 'inl unit\n'; exit 0 ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  */python3)
+    if [ "${TOKEN_PYTHON_BAD:-0}" = 1 ]; then
+      printf 'inr unit\ninr unit\n'
+    else
+      printf 'inr unit\ninl unit\n'
+    fi
+    exit "${TOKEN_PYTHON_EXIT:-0}"
+    ;;
+  */g1)
+    if [ "${TOKEN_RUST_BAD:-0}" = 1 ]; then
+      printf 'inr unit\ninr unit\n'
+    else
+      printf 'inr unit\ninl unit\n'
+    fi
+    exit "${TOKEN_RUST_EXIT:-0}"
+    ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$token_root/bin/producer"
+cp "$token_root/bin/producer" "$token_root/build/langc"
+cp "$token_root/bin/producer" "$token_root/bin/python3"
+cp "$token_root/bin/producer" "$token_root/test/baseline/rust/target/debug/g1"
+run_token_recipes() {
+  rm -f "$token_root/build/tokens/"*
+  while IFS= read -r recipe; do
+    (cd "$token_root" && PATH="$token_root/bin:$PATH" sh -c "$recipe") || return 1
+  done <"$tmp/token-recipes"
+}
+TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+export TOKEN_LANGC_EXIT TOKEN_PYTHON_EXIT TOKEN_RUST_EXIT TOKEN_PYTHON_BAD TOKEN_RUST_BAD
+run_token_recipes
+for producer in langc python rust; do
+  TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+  TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+  case "$producer" in
+    langc) TOKEN_LANGC_EXIT=7 ;;
+    python) TOKEN_PYTHON_EXIT=7 ;;
+    rust) TOKEN_RUST_EXIT=7 ;;
+  esac
+  if run_token_recipes >"$tmp/token-got" 2>"$tmp/token-err"; then
+    echo "FAIL tokens: accepted failed $producer producer"
+    exit 1
+  fi
+done
+for producer in python rust; do
+  TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+  TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+  case "$producer" in
+    python) TOKEN_PYTHON_BAD=1 ;;
+    rust) TOKEN_RUST_BAD=1 ;;
+  esac
+  if run_token_recipes >"$tmp/token-got" 2>"$tmp/token-err"; then
+    echo "FAIL tokens: accepted wrong output from $producer producer"
+    exit 1
+  fi
+done
+
+# S20: a corrupted hash in docs/TOKEN-BASELINE.md must fail tokcount --check.
+awk '
+  /^\| examples\/skill\/g1-policy\.lang \|/ {
+    n = length($0)
+    d = substr($0, n - 2, 1)
+    f = (d == "0" ? "1" : "0")
+    $0 = substr($0, 1, n - 3) f substr($0, n - 1)
+  }
+  { print }
+' docs/TOKEN-BASELINE.md >"$tmp/bad-report.md"
+! cmp -s docs/TOKEN-BASELINE.md "$tmp/bad-report.md"
+status=0
+build/tokcount --check "$tmp/bad-report.md" >"$tmp/got" || status=$?
+test "$status" = 1
+test "$(tail -n 1 "$tmp/got")" = 'token report hashes: 14 of 15'
 echo 'review regressions: passed'
