@@ -113,7 +113,13 @@ S21 DONE: the final `README.md` and `AGENTS.md`, the offline
 31 is waived (OI-39), and rows 38, 43, and 54 are supplemented
 (OI-40). `make check` gives 73 result lines, and 8 of 8 mutants are
 KILLED. The S21 gate passes (section 10, S21 gate counts).
-Next: S22 (section 14).
+S22 DONE: the close, records only (Q-S22-0 to Q-S22-6 (a)). S22
+changes `docs/PLAN.md`, `docs/STATUS.md`, `docs/VALIDATION.md`,
+`README.md`, and `AGENTS.md` only. The S21 gate counts and the S21
+8-mutant run carry to S22, and the offline close verifier passes
+(section 10, S22 close verification). OI-36 to OI-40 stay open as
+documented limits of the closed plan (section 15).
+Plan closed: S0 to S22 DONE, S19b WITHDRAWN.
 
 ## 1. Rulings and questions
 
@@ -308,6 +314,13 @@ Next: S22 (section 14).
 | 2026-12-08 | Q-S21-9 (a): Keep row 31 (`gossipsub_config`, `crates/network-libp2p/src/gossip_config.rs:212-238`) pinned with a recorded waiver (OI-39) in `docs/R2-MINIMALITY.md` and `test/mintool.c` (`r2 minimality: 53 of 54 (1 waived: OI-39)`). Only row 31 may have a waiver; the other 53 rows must pass. `pins/spans.tsv`, `src/*`, `domain/*`, `test/mcp/*`, `docs/MCP.md` and `skills/rampart-lang/SKILL.md` stay frozen. | USER, S21 |
 | 2026-12-08 | Q-S21-10 (a): Keep `src/pinmap.{h,c}` and `test/t2/*` frozen. `test/mintool.c` links `src/pinmap.c`, queries `pinmap_collect_program` for all rows, and adds a narrow checked supplement map only for the drifted rows (row 38, row 54, and row 43 per Q-S21-11 (a)). It checks that each supplemented symbol exists in `domain/domain.lang`. The `src/pinmap.c` drift is OI-40. | USER, S21 |
 | 2026-12-08 | Q-S21-11 (a): Map `RecordRetention`, `retainAll`, `retainOwners`, `retainKeysOf`, `retainCapOf` and `recordKeysHas` to row 43 (`RecordRetention::retains`, `crates/network-libp2p/src/retention.rs:198-208`) in the supplement map of `test/mintool.c`, and exclude the `PeerPolicy` field `retentionProtectedOf` (row 5) from row 43. Row 43 passes rule (iii) (`test/law/record.lang:kadLawAcceptCap`) and rule (iv) (`recordKeysHas`). | USER, S21 |
+| 2026-12-09 | Q-S22-0 (a): Records-only close. S22 changes only `docs/PLAN.md`, `docs/STATUS.md`, `docs/VALIDATION.md`, `README.md` and `AGENTS.md`. The 122 S21-frozen files, all C sources, the `.lang` files, `Makefile`, `test/*`, `docs/DEMO.md`, `docs/R2-MINIMALITY.md`, `docs/MILESTONES.md`, `llms.txt` and `SPEC.md` stay byte-equal to `eb0166e`. S22 does not fix OI-39 or OI-40. | USER, S22 |
+| 2026-12-09 | Q-S22-1 (a): Reuse the S21 full serial `make check` (73 result lines, `W/s21/check.log` `63d824c3`) and the S21 8-mutant run (8 of 8 KILLED, `W/s21/u5-mutants.log` `e99e3a18`), because S22 makes 0 edits to code, `Makefile`, `test/*` and the frozen files. An offline close verifier runs instead: `sh test/review.sh`, `build/metatool --check`, `build/mintool --check docs/R2-MINIMALITY.md`, `build/tokcount --check docs/TOKEN-BASELINE.md`, a pure-ASCII check with 0 em dashes and 0 en dashes, a kept-hash audit against `eb0166e`, and 0 processes left in R. | USER, S22 |
+| 2026-12-09 | Q-S22-2 (a): OI-36 to OI-40 and the 14 earlier standing notes stay open in section 15 as documented limits of the closed plan. `docs/STATUS.md` keeps them under "Known limits". `docs/MILESTONES.md` does not change (5 candidates, M1 to M5). | USER, S22 |
+| 2026-12-09 | Q-S22-3 (a): `server.json` (`0.1.0`) and `src/mcp.c` (`S16`) stay frozen, and there is no `VERSION` file. The optional tag `v0.1.0` and the push are USER steps after the USER commit. Claude does not commit, tag or push. | USER, S22 |
+| 2026-12-09 | Q-S22-4 (a): The public flip of the repo and each outward step of section 9 are a post-close USER checklist outside the repo. `docs/STATUS.md` gets 1 note: no plan work remains, and outward publishing and operations belong to the USER. Claude sends 0 network requests. | USER, S22 |
+| 2026-12-09 | Q-S22-5 (a): Update the 5 close documents: `docs/PLAN.md` (lead, section 1.1, section 10, section 14), `docs/STATUS.md`, `docs/VALIDATION.md`, and the status lines of `README.md` and `AGENTS.md` (`Status: S22 DONE (close).`). Each phrase that `test/review.sh` checks stays. `SPEC.md` stays an unlinked S0 draft. | USER, S22 |
+| 2026-12-09 | Q-S22-6 (a): `llms.txt` (13 links) and `LLMS_DRAFTS` in `test/metatool.c` do not change. The `LLMS_DRAFTS` notes in `docs/STATUS.md` and `docs/VALIDATION.md` stay. | USER, S22 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -2463,6 +2476,28 @@ directory changing `5.27` to `9.99` in `README.md` via `sh
 test/review.sh`) with 3 of 3 controls OK (C0, C7, C8) and R digest
 unchanged before and after (`c6b16409`).
 
+S22 close verification (Q-S22-0 (a), Q-S22-1 (a)). S22 is a
+records-only close: it changes `docs/PLAN.md`, `docs/STATUS.md`,
+`docs/VALIDATION.md`, `README.md`, and `AGENTS.md` only, with 0 edits
+to code, `Makefile`, `test/*`, `llms.txt`, `docs/MILESTONES.md`, and
+the 122 frozen files (`W/s21/u2-design.md`). The S21 gate counts above
+(73 result lines, `W/s21/check.log` `63d824c3`) and the S21 8-mutant
+run (8 of 8 KILLED, `W/s21/u5-mutants.log` `e99e3a18`) carry to S22.
+S22 runs no full `make check`, no mutants, and no builds. The offline
+close verifier `W/s22/u3-verify.sh` passes on the final S22 tree with
+0 network requests: `sh test/review.sh` gives
+`review regressions: passed`; `build/metatool --check` gives
+`meta server: 1 of 1`, `meta openapi: 9 of 9`, `meta llms: 1 of 1`,
+and `meta funding: 1 of 1`; `build/mintool --check
+docs/R2-MINIMALITY.md` gives `r2 minimality: 53 of 54 (1 waived:
+OI-39)`; `build/tokcount --check docs/TOKEN-BASELINE.md` gives
+`token report hashes: 15 of 15`; the 5 changed files are pure ASCII
+with 0 em dashes and 0 en dashes; `git diff --name-only eb0166e` lists
+the 5 changed files only, and 634 of 634 other tracked files keep
+their `eb0166e` hashes (`W/s22/u2-kept.sha`, which includes the 122
+frozen files); the `build/` tools that the checks use are newer than
+their sources; and 0 processes are left in R.
+
 ## 11. Port sources
 
 | Source | What |
@@ -2671,7 +2706,7 @@ lines (row 24).
 | S19b | The live run of the public test-network row (Q-S19-7 (a)): one `make check-testnet` run on `base-sepolia` with USER-signed input through the local TLS proxy; record the date, the rows and the counts in `docs/SERVE.md` (`The recorded run`) and in section 10. It can run at any time before S22. Withdrawn on 2026-12-08: no live run is done or planned (Q-S19b-1 (a)) | WITHDRAWN |
 | S20 | Token comparison against Python and Rust (Q-S20-0 closed, Q-S20-1 to Q-S20-7 (a)): 5 stdlib-only Python baselines (`test/baseline/g1-policy.py` to `g5-freshness.py`) and 1 zero-dependency Rust crate (`test/baseline/rust/` with `Cargo.toml`, `Cargo.lock`, `src/bin/g1.rs` to `g5.rs`, plus `.gitignore` line `test/baseline/rust/target/`) matching `build/langc eval` byte-for-byte on all 11 `SKILL.md` eval rows across G1 to G5; offline C99 count and hash verifier `test/tokcount.c` (`build/tokcount` linked with `src/sha256.c`, 13th `check-clang` target); `docs/TOKEN-BASELINE.md` with offline `ceil(bytes / 4)` 32-line estimate block (5-file sums: `.lang` 3659 B / 916 est, Python 19289 B / 4825 est = 5.27x, Rust 25624 B / 6408 est = 7.00x; API route not run, OI-38); `Makefile` targets `check-baseline` (`token outputs: 10 of 10`, fail-closed, offline) and `tokens` (fail-closed without `ANTHROPIC_API_KEY`) plus 2 offline `make check` rows (`token report hashes: 15 of 15`, `token estimate: passed`); `test/review.sh` offline producer and bad-hash `--check` regressions; 71 result lines in `make check` and 6 of 7 mutants KILLED + 1 LIVE by design (M6, OI-38) (section 10, S20 gate counts). Zero edits to `test/gate.sh`, `src/*`, `examples/*`, `skills/*`, `domain/*`, `pins/*`, `README.md`, `AGENTS.md`, `docs/SERVE.md`, `docs/MCP.md`, `docs/T1-ABI.md`, `test/servetool.c`, `test/metatool.c`, and S18 metadata files | DONE |
 | S21 | README and AGENTS final, the demo, candidate milestones, and the R2 minimality gate row (Q-S21-0 to Q-S21-11 (a)): offline C99 minimality checker `test/mintool.c` (`build/mintool`, 14th `check-clang` target with 0 warnings) and 54-row table `docs/R2-MINIMALITY.md` enforcing rules (i) to (iv) of Q-S0-3 (a) (53 of 54 pass, row 31 `gossipsub_config` waived under OI-39, rows 38/43/54 supplemented under OI-40); 2 new offline `make check` rows (`r2 minimality: 53 of 54 (1 waived: OI-39)` in `test/gate.sh` and `r2 minimality unit: 7 passed` in `Makefile`); offline `Makefile` target `demo`, `docs/DEMO.md` (with OI-36 and OI-37 disclosures), `docs/MILESTONES.md` (5 candidate milestones M1 to M5), final `README.md` and `AGENTS.md`, `llms.txt` (13 links, adding `AGENTS.md`), `test/metatool.c` (`LLMS_DRAFTS` and `unit_llms` updates), and `test/review.sh` S21 U4 count/demo/negative regressions; final `docs/STATUS.md`, `docs/VALIDATION.md`, and `docs/PLAN.md` updates; 73 result lines in `make check` (62 `test/gate.sh` + 11 post-gate, 677.33 s real, max RSS 2658 MiB) and 8 of 8 mutants KILLED with 3 of 3 controls OK (section 10, S21 gate counts). Zero edits to the 122 frozen files (`W/s21/u2-design.md`) | DONE |
-| S22 | Close | |
+| S22 | Close, records only (Q-S22-0 to Q-S22-6 (a)): the `docs/PLAN.md` lead, 7 rulings in section 1.1, the S22 close verification in section 10, and this row; `docs/STATUS.md` and `docs/VALIDATION.md` at S0 to S22; the `README.md` and `AGENTS.md` status `S22 DONE (close)`. The S21 `make check` (73 result lines) and the 8 of 8 KILLED mutant results carry; the offline close verifier passes (section 10, S22 close verification). Zero edits to code, `Makefile`, `test/*`, `llms.txt`, `docs/MILESTONES.md`, and the 122 frozen files (`W/s21/u2-design.md`); OI-36 to OI-40 stay open (section 15) | DONE |
 
 ## 15. Open items
 

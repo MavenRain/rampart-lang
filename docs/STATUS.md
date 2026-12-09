@@ -1,8 +1,8 @@
 # rampart-lang status
 
-Date: 2026-12-08. The build implements the slices S0 to S21 of
+Date: 2026-12-09. The build implements the slices S0 to S22 of
 `docs/PLAN.md` section 14 (the slice S19b is withdrawn). The slice S22
-(close) is not done. Each count
+(close) is DONE: the plan is closed. Each count
 in this file comes from an offline gate row or from the cited file.
 `llms.txt` does not link this file: `test/metatool.c` keeps
 `docs/STATUS.md` in `LLMS_DRAFTS`.
@@ -39,8 +39,10 @@ in this file comes from an offline gate row or from the cited file.
 
 ## Remaining work
 
-1. S21: the USER makes the commit of the S21 files.
-2. S22: close (`docs/PLAN.md` section 14).
+No plan work remains in the repository (S0 to S22 DONE, S19b
+withdrawn). Outward publishing and operations, for example the public
+flip of the repo, each deploy and each registry submission, belong to
+the USER (`docs/PLAN.md` sections 1.1 and 9).
 
 `docs/MILESTONES.md` lists 5 candidate milestones (M1 to M5). They are
 candidates only; the USER runs any campaign.
@@ -65,8 +67,8 @@ Each item is an open item of `docs/PLAN.md` section 15.
 
 ## Internal boundaries
 
-- `src/`: the compiler `langc` and the host `rampartd`. S21 does not
-  change `src/`. `src/pinmap.c` maps model symbols to base rows.
+- `src/`: the compiler `langc` and the host `rampartd`. S21 and S22 do
+  not change `src/`. `src/pinmap.c` maps model symbols to base rows.
 - `domain/domain.lang`: the model of the base. `domain/t1.lang`: the T1
   entries.
 - `pins/spans.tsv`: the span hashes. The pin check is SKIPPED when

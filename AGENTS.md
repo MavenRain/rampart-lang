@@ -1,8 +1,8 @@
 # rampart-lang notes for agents
 
-Status: S20 DONE. The TinyCC compiler `build/langc` and the Wasm runner
-`build/rampartd` are built. The base is pinned to telcoin-network commit
-`6167184c0`: 54 base spans and 17 laws.
+Status: S22 DONE (close). The TinyCC compiler `build/langc` and the
+Wasm runner `build/rampartd` are built. The base is pinned to
+telcoin-network commit `6167184c0`: 54 base spans and 17 laws.
 
 ## When to use it
 

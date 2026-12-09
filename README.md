@@ -11,12 +11,16 @@ that can have a runtime error. The compiler emits a total Wasm module with
 0 imports. The language comes from lang-template with the tcc-wasm host.
 The license is MIT OR Apache-2.0.
 
-Status: S20 DONE. Done: the kernel (15 type formers: 14 DONE, 1 PARTIAL),
-the total Wasm writer, the 54 span pins, the 17 laws (10 DISCHARGED,
+Status: S22 DONE (close). Done: the kernel
+(15 type formers: 14 DONE, 1 PARTIAL), the total Wasm writer, the 54
+span pins, the 17 laws (10 DISCHARGED,
 2 ASSUMED, 2 AT TARGET, 3 EXTERNAL), the T1 Wasm ABI and the `rampartd`
 T2 JSON replay, the `langc mcp` server, the `langc serve` x402 v2 server,
-the discovery and funding metadata, and the offline token baseline
-(`OI-38`). The plan is `docs/PLAN.md` and the status is `docs/STATUS.md`.
+the discovery and funding metadata, the offline token baseline
+(`OI-38`), the offline `make demo` (`docs/DEMO.md`), 5 candidate
+milestones (`docs/MILESTONES.md`), and the R2 minimality gate (53 of 54
+rows pass; `OI-39`, `OI-40`). The plan is `docs/PLAN.md` (closed) and
+the status is `docs/STATUS.md`.
 
 ## What an agent gets
 
