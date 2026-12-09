@@ -26,15 +26,16 @@ SKILL_TOOL = test/skilltool.c
 X402_STUB = test/x402stub.c src/front/base.c src/jsonin.c src/sha256.c
 SERVE_TOOL = test/servetool.c $(SERVE) $(MCP) $(B64) $(X402) $(JSONLIB) src/sha256.c
 META_TOOL = test/metatool.c $(B64) $(X402) $(JSONLIB)
+MIN_TOOL = test/mintool.c src/pinmap.c src/front/plantab.c src/front/base.c src/front/lexer.c src/front/parser.c
 TOK_TOOL = test/tokcount.c src/sha256.c
 RAMPARTD_LIB = src/rampartd/wasm_interp.c src/rampartd/abi.c src/rampartd/replay.c src/rampartd/t2report.c $(JSONLIB)
 RAMPARTD = src/rampartd/main.c $(RAMPARTD_LIB)
 RAMPARTD_TOOL = test/rampartdtool.c $(RAMPARTD_LIB)
 HEADERS = $(wildcard src/*.h src/front/*.h src/rampartd/*.h)
 
-.PHONY: build check check-clang check-baseline check-testnet tokens clean
+.PHONY: build check check-clang check-baseline check-testnet tokens demo clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool build/tokcount
+build: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool build/mintool build/tokcount
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -87,6 +88,10 @@ build/metatool: $(META_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/metatool $(META_TOOL)
 
+build/mintool: $(MIN_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/mintool $(MIN_TOOL)
+
 build/tokcount: $(TOK_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/tokcount $(TOK_TOOL)
@@ -105,8 +110,9 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SERVE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(META_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
+	$(CC) $(CLANG_FLAGS) $(MIN_TOOL)
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool build/tokcount check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/pintool build/rampartd build/rampartdtool build/mcptool build/skilltool build/x402stub build/servetool build/metatool build/mintool build/tokcount check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
@@ -116,9 +122,18 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/pintool
 	build/mcptool --unit
 	build/servetool --unit
 	build/metatool --unit
+	build/mintool --unit
 	build/tokcount --check docs/TOKEN-BASELINE.md
 	build/tokcount --estimate > build/tokens-estimate.md
 	awk '/^<!-- tokcount end -->/ {p = 0} p; /^<!-- tokcount begin -->/ {p = 1}' docs/TOKEN-BASELINE.md | cmp -s - build/tokens-estimate.md && echo "token estimate: passed" || { echo "FAIL tokens: the estimate block of docs/TOKEN-BASELINE.md is not the build/tokcount --estimate output"; exit 1; }
+
+# The offline demo (S21, Q-S21-3 (a)): docs/DEMO.md. It needs no network and
+# writes only below build/demo/. It is not a part of `make check`.
+demo: build/langc build/rampartd
+	mkdir -p build/demo
+	build/langc --kit build domain/t1.lang -o build/demo/t1.wasm
+	build/rampartd replay build/demo/t1.wasm test/traces/demo.trace
+	build/rampartd replay --json build/demo/t1.wasm test/traces/demo.trace
 
 # The public base-sepolia row (S19, Q-S19-1 (a)). It needs the network and
 # 3 USER inputs (docs/SERVE.md). It is not a part of `make check`.

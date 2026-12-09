@@ -1227,7 +1227,7 @@ static const char *const LLMS_CORE[] = {
 };
 
 /* The S0 drafts that llms.txt must not link. */
-static const char *const LLMS_DRAFTS[] = {"AGENTS.md", "SPEC.md", "docs/STATUS.md", "docs/VALIDATION.md"};
+static const char *const LLMS_DRAFTS[] = {"SPEC.md", "docs/STATUS.md", "docs/VALIDATION.md"};
 
 /* Copies n bytes and adds a NUL. Returns 0 when the text is empty or too long. */
 static int copy_text(char *dst, size_t cap, const char *src, size_t n)
@@ -1950,6 +1950,8 @@ static int unit_llms(void)
         && link_relative("docs/MCP.md") && !link_relative("./SPEC.md") && !link_relative("docs//STATUS.md")
         && !link_relative("docs/./VALIDATION.md") && !link_relative("docs/") && !link_relative("../a")
         && !link_relative("/a")
+        && !IN("AGENTS.md", LLMS_DRAFTS) && IN("SPEC.md", LLMS_DRAFTS) && IN("docs/STATUS.md", LLMS_DRAFTS)
+        && IN("docs/VALIDATION.md", LLMS_DRAFTS)
         && !llms_ok("t\n\n> s\n\n## A\n\n- [x](a)\n", &bad)
         && !llms_ok("# t\n\nNot a summary.\n\n## A\n\n- [x](a)\n", &bad)
         && !llms_ok("# t\n\n> s\n\n# u\n\n## A\n\n- [x](a)\n", &bad)

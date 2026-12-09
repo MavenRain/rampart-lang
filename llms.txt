@@ -24,3 +24,4 @@ Build with `make build` and test with `make check`. Run `build/langc mcp` for th
 - [Plan and rulings](docs/PLAN.md): slice status, base span table, rulings, and open items
 - [Funding manifest](funding.json): funding.json v1.1.1 manifest for rampart-lang
 - [Repository README](README.md): overview and dual MIT OR Apache-2.0 license
+- [Agent notes](AGENTS.md): coding-agent rules, offline build/test commands, and CLI/MCP/HTTP tool quick reference

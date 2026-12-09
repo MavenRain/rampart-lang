@@ -1241,6 +1241,18 @@ for kind in bad-server bad-openapi-price bad-llms-link bad-funding-channel bad-o
 done
 echo "meta negatives: $meta_neg of 5"
 
+# The R2 minimality table (S21, Q-S21-5 (a) to Q-S21-7 (a), Q-S21-9 (a) to
+# Q-S21-11 (a)): build/mintool checks each of the 54 rows of
+# docs/R2-MINIMALITY.md against rules (i) to (iv). Row 31 is waived (OI-39).
+status=0
+build/mintool --check docs/R2-MINIMALITY.md >"$tmp/min-check.out" 2>"$tmp/min-check.err" || status=$?
+cat "$tmp/min-check.out" "$tmp/min-check.err"
+printf '%s\n' "r2 minimality: 53 of 54 (1 waived: OI-39)" >"$tmp/min-check.want"
+if [ "$status" -ne 0 ] || [ -s "$tmp/min-check.err" ] || ! cmp -s "$tmp/min-check.out" "$tmp/min-check.want"; then
+  echo "FAIL r2 minimality: exit $status"
+  fail=$((fail + 1))
+fi
+
 # The span pins (S5, Q-S0-16 (a), Q-S5-2 (a)). RAMPART_TN unset or empty:
 # `pins: SKIPPED (no RAMPART_TN)`. Set: each row of pins/spans.tsv is
 # hashed at the pin; a CHANGED row or a checkout with no pin object fails.

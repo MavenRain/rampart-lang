@@ -106,7 +106,14 @@ fail-closed `make tokens`, and 2 offline token rows in `make check`).
 The offline estimate gives Python 5.27x and Rust 7.00x over the 5
 `examples/skill/*.lang` files; the API route `make tokens` is not run
 in S20 (OI-38). The S20 gate passes (section 10, S20 gate counts).
-Next: S21 (section 14).
+S21 DONE: the final `README.md` and `AGENTS.md`, the offline
+`make demo` (`docs/DEMO.md`), 5 candidate milestones
+(`docs/MILESTONES.md`), and the R2 minimality gate row
+(`test/mintool.c`, `docs/R2-MINIMALITY.md`). 53 of 54 rows pass; row
+31 is waived (OI-39), and rows 38, 43, and 54 are supplemented
+(OI-40). `make check` gives 73 result lines, and 8 of 8 mutants are
+KILLED. The S21 gate passes (section 10, S21 gate counts).
+Next: S22 (section 14).
 
 ## 1. Rulings and questions
 
@@ -289,6 +296,18 @@ Next: S21 (section 14).
 | 2026-12-08 | Q-S20-5 (a): Add separate fail-closed target `make check-baseline` (builds crate with `cargo build -j 2`, runs the 10 producers, compares against `langc eval`, prints `token outputs: 10 of 10`, fails when `python3` or `cargo` is absent, needs no key or network); `make tokens` runs it first; `make check` stays 100% offline with zero external dependencies. | USER, S20 |
 | 2026-12-08 | Q-S20-6 (a): Use the cairn report shape: `docs/TOKEN-BASELINE.md` with task, files, method, date, tool versions, and marker block printed by `test/tokcount.c` (15 file rows, 10 pair ratio lines, 2 sum ratio lines; API run adds model identifier); `make check` gets 2 rows: `token report hashes: 15 of 15` (`build/tokcount --check`) and `token estimate: passed` (`cmp` against `build/tokcount --estimate`), linking R's `src/sha256.c`. | USER, S20 |
 | 2026-12-08 | Q-S20-7 (a): New files: `test/baseline/**`, `test/tokcount.c`, `docs/TOKEN-BASELINE.md`. Changed files: `Makefile`, `test/gate.sh` (only if design puts a row there; not needed), `test/review.sh` (producer case and bad-hash row), `.gitignore` (1 line), `docs/PLAN.md`. All other files stay byte-equal (`README.md`, `AGENTS.md`, `skills/rampart-lang/SKILL.md`, `examples/skill/*`, all of `src/`). | USER, S20 |
+| 2026-12-08 | Q-S21-0: CLOSED, no ruling necessary (`HEAD` `4b6d8c3`, tree `d4451c57`, equal to the staged tree of S20). | USER, S21 |
+| 2026-12-08 | Q-S21-1 (a): Full final README. No DRAFT marker; status "S20 DONE"; a section "What an agent gets" in ROI terms (the token numbers labeled as an offline estimate); the final when-to-use table; a demo section; a tools section; the 12 missing Files rows; a funding section. | USER, S21 |
+| 2026-12-08 | Q-S21-2 (a): Final `AGENTS.md` and a link from `llms.txt`. Remove `AGENTS.md` from `LLMS_DRAFTS` in `test/metatool.c`, add 1 link line in the section "Reference and Funding" of `llms.txt`, update the metatool unit tests and goldens. `llms.txt` and `test/metatool.c` are open for this change only. | USER, S21 |
+| 2026-12-08 | Q-S21-3 (a): An offline `make demo` target (builds `build/langc` and `build/rampartd`, builds `domain/t1.lang` to `build/demo/t1.wasm`, replays `test/traces/demo.trace` as text and as `--json`), a new `docs/DEMO.md` (the story of section 8.5, the claim map D2, O1, A1, E2 to T2 fields, the OI-37 disclosure), and a README section with the 2 commands. No new trace and no new golden. | USER, S21 |
+| 2026-12-08 | Q-S21-4 (a): A new `docs/MILESTONES.md` linked from the README, with the sentence "candidates only; the USER runs any campaign" and 5 candidates, each with a deliverable and an acceptance command: M1 live API token counts (OI-38); M2 panic-site `Outcome` branches and T2 `findings` (OI-36); M3 dedicated A1 and E2 measure fields (OI-37); M4 a pin bump with a span drift report; M5 a live x402 test-network run (the withdrawn S19b). | USER, S21 |
+| 2026-12-08 | Q-S21-5 (a): Rule (iii) = a declared witness, checked by the tool. The table gives 1 witness `file:def` for each of the 54 rows in the corpus `test/law/*.lang` + `test/eval/*.lang` + `examples/skill/*.lang` + `domain/t1.lang`. The tool checks that the def exists and that the row symbol (`src/pinmap.c`) is reachable from it through def bodies of `domain/domain.lang`. No new example file. | USER, S21 |
+| 2026-12-08 | Q-S21-6 (a): Rule (iv) = the own-step rule. An op FAILS when each def body of its model symbols has only applications of other admitted-op symbols, variables, and carrier constructors or projections (no branch, no arithmetic, no literal, no constant-row symbol). No row leaves `pins/spans.tsv` without a ruling. | USER, S21 |
+| 2026-12-08 | Q-S21-7 (a): A new `docs/R2-MINIMALITY.md` (54 rows: number, name, kind, path flag, span, witness, own step) with a pointer from sections 4 and 13, and a new C99 tool `test/mintool.c` (`build/mintool`; links `src/pinmap.c`; unit tests in C; 1 row in `test/gate.sh`). Section 13 and `src/front/plantab.c` do not change. | USER, S21 |
+| 2026-12-08 | Q-S21-8 (a): S21 may change `README.md`, `AGENTS.md`, `docs/PLAN.md`, `docs/STATUS.md`, `docs/VALIDATION.md`, `Makefile`, `test/gate.sh`, `test/review.sh`, and the new files `docs/DEMO.md`, `docs/MILESTONES.md`, `docs/R2-MINIMALITY.md`, `test/mintool.c`; `llms.txt` and `test/metatool.c` only for the change of Q-S21-2 (a). Each other file is frozen. | USER, S21 |
+| 2026-12-08 | Q-S21-9 (a): Keep row 31 (`gossipsub_config`, `crates/network-libp2p/src/gossip_config.rs:212-238`) pinned with a recorded waiver (OI-39) in `docs/R2-MINIMALITY.md` and `test/mintool.c` (`r2 minimality: 53 of 54 (1 waived: OI-39)`). Only row 31 may have a waiver; the other 53 rows must pass. `pins/spans.tsv`, `src/*`, `domain/*`, `test/mcp/*`, `docs/MCP.md` and `skills/rampart-lang/SKILL.md` stay frozen. | USER, S21 |
+| 2026-12-08 | Q-S21-10 (a): Keep `src/pinmap.{h,c}` and `test/t2/*` frozen. `test/mintool.c` links `src/pinmap.c`, queries `pinmap_collect_program` for all rows, and adds a narrow checked supplement map only for the drifted rows (row 38, row 54, and row 43 per Q-S21-11 (a)). It checks that each supplemented symbol exists in `domain/domain.lang`. The `src/pinmap.c` drift is OI-40. | USER, S21 |
+| 2026-12-08 | Q-S21-11 (a): Map `RecordRetention`, `retainAll`, `retainOwners`, `retainKeysOf`, `retainCapOf` and `recordKeysHas` to row 43 (`RecordRetention::retains`, `crates/network-libp2p/src/retention.rs:198-208`) in the supplement map of `test/mintool.c`, and exclude the `PeerPolicy` field `retentionProtectedOf` (row 5) from row 43. Row 43 passes rule (iii) (`test/law/record.lang:kadLawAcceptCap`) and rule (iv) (`recordKeysHas`). | USER, S21 |
 
 The seed is `bin/new-lang.sh rampart-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1253,6 +1272,11 @@ paths (Q-S0-3). Foreign types are opaque carriers (Q-S0-4). Section 13
 gives the draft. A name outside the pin table gives `REFUSE_BASE`. With
 Q-S0-3 (a), a gate row in S21 fails on a name with no use in the example
 corpus, and on an op that is a composition of other admitted ops.
+S21 adds this row (Q-S21-5 (a) to Q-S21-7 (a)): `docs/R2-MINIMALITY.md`
+holds the minimality table (1 row for each of the 54 base spans), and
+`build/mintool` (`test/mintool.c`) checks the rules (i) to (iv) for each
+row in `test/gate.sh`. Result: `r2 minimality: 53 of 54 (1 waived:
+OI-39)`. OI-39 and OI-40 (section 15) give the limits.
 
 ## 5. Time
 
@@ -2401,6 +2425,44 @@ tail of the `check:` recipe after `build/metatool --unit` (taken from
 `make -n check`, with the Make echo) rather than a second full gate
 run; M0 proved this tail is byte-equal to the tail of `W/s20/check.log`.
 
+S21 gate counts (full serial `make check`, `RAMPART_TN`,
+`RAMPART_PAY_TO`, `RAMPART_FACILITATOR_URL`, `RAMPART_X402_PAYMENT`,
+and `ANTHROPIC_API_KEY` unset so pins SKIPPED and 0 network requests).
+`check-clang` 14 of 14 targets with 0 warnings (adding
+`test/mintool.c`). All 71 S20 result rows keep their S20 counts (0
+regressions against `W/s20/check.log`: 61 `test/gate.sh` rows + 10
+post-gate tool rows). New S21 rows in `make check` (2): 1 in
+`test/gate.sh`, `r2 minimality: 53 of 54 (1 waived: OI-39)`
+(`build/mintool --check docs/R2-MINIMALITY.md`), and 1 post-gate tool
+row, `r2 minimality unit: 7 passed` (`build/mintool --unit`), giving
+73 result lines total (62 `test/gate.sh` + 11 post-gate tool lines,
+excluding Make recipe echo lines). `pins: SKIPPED (no RAMPART_TN)`,
+`gate: 0 failures`, `review regressions: passed` (with the S21 U4
+count, token-baseline, README/AGENTS, demo, milestone, and
+`mintool --negative` checks), `domain regressions: passed`, `path
+regressions: passed`, `pin tests: 32 passed`, `rampartd tests: 297
+passed`, `mcp unit: 3 passed`, `serve unit: 6 passed`, `meta unit: 6
+passed`, `r2 minimality unit: 7 passed`, `token report hashes: 15 of
+15`, `token estimate: passed`. 677.33 s real, max RSS 2.60 GiB (2658
+MiB, 2787426304 bytes <= 4 GiB), exit 0, 0 lingering processes in R;
+log `W/s21/check.log` (`63d824c3`, 103 lines), time `W/s21/u5-time.log`
+(`42a4492c`), summary `W/s21/u5-check.summary` (`9bbb1770`). Not in
+`make check`: `make demo` (offline) passes in `W/s21/u4-verify.sh`
+check 3 (text replay byte-equal to `test/traces/expect.txt` line 1
+field 3, JSON replay byte-equal to `test/t2/demo.json` line 1, empty
+stderr); `make check-baseline` (`CARGO_NET_OFFLINE=true`, 0 network
+requests) is unchanged from S20 (`token outputs: 10 of 10`, 2.74 s
+real, 52 MiB, `W/s20/check-baseline.log` `219764c5`); `make
+check-testnet` (S19b withdrawn, Q-S19b-1 (a)) and `make tokens` (API
+key unset, OI-38) are not run. The 8-mutant run (`W/s21/u5-mutants.log`
+`e99e3a18`) passes 8 of 8 KILLED (M1 to M5 on `docs/R2-MINIMALITY.md`
+copies via `build/mintool --check`, M6 via `build/mintool --negative
+bad-own-step`, M7 on a symlinked shadow directory adding `SPEC.md` to
+`llms.txt` via `build/metatool --check`, M8 on a symlinked shadow
+directory changing `5.27` to `9.99` in `README.md` via `sh
+test/review.sh`) with 3 of 3 controls OK (C0, C7, C8) and R digest
+unchanged before and after (`c6b16409`).
+
 ## 11. Port sources
 
 | Source | What |
@@ -2449,6 +2511,9 @@ rows.
 Each row cites telcoin-network at `6167184c0`. S5 wrote the hash of
 each span to `pins/spans.tsv`. "Minimal" is relative to the examples
 of section 12.
+S21 checks the four-part rule of Q-S0-3 (a) for each row of this table
+in `docs/R2-MINIMALITY.md` with `build/mintool` (Q-S21-7 (a), OI-39,
+OI-40). The table below does not change in S21.
 
 | # | Name | Kind | path:start-end | Examples | Note |
 |---|---|---|---|---|---|
@@ -2605,7 +2670,7 @@ lines (row 24).
 | S19 | The public test-network row (Q-S19-0 to Q-S19-6 (a)): `build/servetool --testnet` and `make check-testnet` (4 live checks on `POST /v1/tools/list-base`, `base-sepolia` only, spend cap `10000` atomic units, 20 input checks before the first request, pass/fail rows only); `build/servetool --testnet-selftest` and 4 new `--negative` kinds; 8 offline `serve testnet` rows in `test/gate.sh`; `docs/SERVE.md` section `The public test-network row`. Edits only in `test/servetool.c`, `Makefile`, `test/gate.sh`, `docs/SERVE.md`, and `docs/PLAN.md`; the 8 frozen files and all S16 and S17 C sources are byte-equal | DONE |
 | S19b | The live run of the public test-network row (Q-S19-7 (a)): one `make check-testnet` run on `base-sepolia` with USER-signed input through the local TLS proxy; record the date, the rows and the counts in `docs/SERVE.md` (`The recorded run`) and in section 10. It can run at any time before S22. Withdrawn on 2026-12-08: no live run is done or planned (Q-S19b-1 (a)) | WITHDRAWN |
 | S20 | Token comparison against Python and Rust (Q-S20-0 closed, Q-S20-1 to Q-S20-7 (a)): 5 stdlib-only Python baselines (`test/baseline/g1-policy.py` to `g5-freshness.py`) and 1 zero-dependency Rust crate (`test/baseline/rust/` with `Cargo.toml`, `Cargo.lock`, `src/bin/g1.rs` to `g5.rs`, plus `.gitignore` line `test/baseline/rust/target/`) matching `build/langc eval` byte-for-byte on all 11 `SKILL.md` eval rows across G1 to G5; offline C99 count and hash verifier `test/tokcount.c` (`build/tokcount` linked with `src/sha256.c`, 13th `check-clang` target); `docs/TOKEN-BASELINE.md` with offline `ceil(bytes / 4)` 32-line estimate block (5-file sums: `.lang` 3659 B / 916 est, Python 19289 B / 4825 est = 5.27x, Rust 25624 B / 6408 est = 7.00x; API route not run, OI-38); `Makefile` targets `check-baseline` (`token outputs: 10 of 10`, fail-closed, offline) and `tokens` (fail-closed without `ANTHROPIC_API_KEY`) plus 2 offline `make check` rows (`token report hashes: 15 of 15`, `token estimate: passed`); `test/review.sh` offline producer and bad-hash `--check` regressions; 71 result lines in `make check` and 6 of 7 mutants KILLED + 1 LIVE by design (M6, OI-38) (section 10, S20 gate counts). Zero edits to `test/gate.sh`, `src/*`, `examples/*`, `skills/*`, `domain/*`, `pins/*`, `README.md`, `AGENTS.md`, `docs/SERVE.md`, `docs/MCP.md`, `docs/T1-ABI.md`, `test/servetool.c`, `test/metatool.c`, and S18 metadata files | DONE |
-| S21 | README and AGENTS final, the demo, candidate milestones, the R2 minimality gate row | |
+| S21 | README and AGENTS final, the demo, candidate milestones, and the R2 minimality gate row (Q-S21-0 to Q-S21-11 (a)): offline C99 minimality checker `test/mintool.c` (`build/mintool`, 14th `check-clang` target with 0 warnings) and 54-row table `docs/R2-MINIMALITY.md` enforcing rules (i) to (iv) of Q-S0-3 (a) (53 of 54 pass, row 31 `gossipsub_config` waived under OI-39, rows 38/43/54 supplemented under OI-40); 2 new offline `make check` rows (`r2 minimality: 53 of 54 (1 waived: OI-39)` in `test/gate.sh` and `r2 minimality unit: 7 passed` in `Makefile`); offline `Makefile` target `demo`, `docs/DEMO.md` (with OI-36 and OI-37 disclosures), `docs/MILESTONES.md` (5 candidate milestones M1 to M5), final `README.md` and `AGENTS.md`, `llms.txt` (13 links, adding `AGENTS.md`), `test/metatool.c` (`LLMS_DRAFTS` and `unit_llms` updates), and `test/review.sh` S21 U4 count/demo/negative regressions; final `docs/STATUS.md`, `docs/VALIDATION.md`, and `docs/PLAN.md` updates; 73 result lines in `make check` (62 `test/gate.sh` + 11 post-gate, 677.33 s real, max RSS 2658 MiB) and 8 of 8 mutants KILLED with 3 of 3 controls OK (section 10, S21 gate counts). Zero edits to the 122 frozen files (`W/s21/u2-design.md`) | DONE |
 | S22 | Close | |
 
 ## 15. Open items
@@ -2667,6 +2732,13 @@ lines (row 24).
 - OI-10 CLOSED (S6). Each of the 40 spans of section 13 is CONFIRMED at
   the pin, so `pins/spans.tsv` does not change. Rule (iv) of Q-S0-3 is
   checked in S21.
+  S21 close note (Q-S21-6 (a), Q-S21-7 (a)): `build/mintool` checks rule
+  (iv), the own-step rule, for each of the 54 rows of
+  `docs/R2-MINIMALITY.md` in `test/gate.sh`. 53 rows pass the rules (i)
+  to (iv); row 31 has a recorded waiver (OI-39). `pins/spans.tsv` does
+  not change. S21 also delivers the final `README.md` and `AGENTS.md`,
+  `docs/STATUS.md`, `docs/VALIDATION.md`, `docs/DEMO.md` and
+  `docs/MILESTONES.md`.
 - OI-11 The gossip lead of law A2 depends on the gossipsub mesh
   parameters in the span. If they are not inside the three paths, A2 is a
   question for S10.
@@ -2856,3 +2928,26 @@ lines (row 24).
   LIVE by design. An operator with an API Console key can run `make
   tokens` outside the sandbox and replace the marker block (and remove
   the 2 estimate-compare lines in `Makefile` per `docs/TOKEN-BASELINE.md`).
+- OI-39 For S21 and later (Q-S21-9 (a), sections 4 and 13,
+  `docs/R2-MINIMALITY.md`): row 31 (`gossipsub_config`,
+  `crates/network-libp2p/src/gossip_config.rs:212-238`) has no witness
+  and no own step, and it stays pinned with a recorded waiver.
+  `build/mintool --check` prints `r2 minimality: 53 of 54 (1 waived:
+  OI-39)` and fails when a row other than row 31 has a waiver. The
+  waiver keeps `pins/spans.tsv`, `src/*`, `domain/*`, `test/mcp/*`,
+  `docs/MCP.md` and `skills/rampart-lang/SKILL.md` frozen in S21. A
+  change of row 31 (a witness and an own step, or the removal of the
+  row) needs a USER ruling (Q-S21-6 (a)).
+- OI-40 For S21 and later (Q-S21-10 (a), Q-S21-11 (a),
+  `docs/R2-MINIMALITY.md`): the `SYM_MAP` table of `src/pinmap.c` does
+  not give each model symbol of the rows 38, 43 and 54. `src/pinmap.h`,
+  `src/pinmap.c` and `test/t2/*` stay frozen (Q-S21-8 (a)).
+  `test/mintool.c` links `src/pinmap.c` and adds a checked supplement
+  table for these 3 rows only: row 38 (`RecordStamp`, `recordStampOf`,
+  `rsSignedOf`, `rsEffectiveOf`, `stamp*`), row 43 (`RecordRetention`,
+  `retainAll`, `retainOwners`, `retainKeysOf`, `retainCapOf`,
+  `recordKeysHas`; the `PeerPolicy` field `retentionProtectedOf` of row
+  5 is not in row 43), and row 54 (`isBodyFault`,
+  `rejectedRecordFailure`). The tool fails closed at startup when a
+  supplemented symbol is absent from `domain/domain.lang`. Open: the
+  correction of `SYM_MAP` in `src/pinmap.c`.
