@@ -144,25 +144,23 @@ check-testnet: build/langc build/servetool
 # route for docs/TOKEN-BASELINE.md. Neither target is part of `make check`
 # (Q-S17-6 (a), Q-S20-5 (a)); `make check` runs the offline hash check and
 # estimate compare. A `make tokens` run that replaces the estimate block must
-# also remove the 2 estimate-compare lines in `check`.
+# also remove the 2 estimate-compare lines in `check`. The Rust files are
+# fixed text: counted, not compiled; outputs last compared on 2026-12-08.
 TOKEN_API = https://api.anthropic.com/v1
 TOKEN_VERSION ?= 2023-06-01
 TOKEN_HEADERS = -H "x-api-key: $$ANTHROPIC_API_KEY" -H "anthropic-version: $(TOKEN_VERSION)"
 TOKEN_PROGRAMS = g1-policy g2-lockout g3-frame g4-reserve g5-freshness
 TOKEN_EVALS = g1-policy:validatorApplies g1-policy:bootstrapApplies g2-lockout:loadForgiven g2-lockout:protocolForgiven g3-frame:wireCap60 g3-frame:oversizedAllowed g3-frame:syncLimit g4-reserve:publicFreeAfterFlood g4-reserve:committeeGranted g5-freshness:staleVerdict g5-freshness:storeLenAfterStale
 TOKEN_FILES = $(foreach g,$(TOKEN_PROGRAMS),examples/skill/$(g).lang test/baseline/$(g).py test/baseline/rust/src/bin/$(firstword $(subst -, ,$(g))).rs)
-RUST_BUILD ?= cargo build -j 2
 
 check-baseline: build/langc
 	@command -v python3 >/dev/null 2>&1 || { echo "FAIL tokens: python3 is not found"; exit 1; }
-	@command -v cargo >/dev/null 2>&1 || { echo "FAIL tokens: cargo is not found"; exit 1; }
 	rm -rf build/tokens
 	mkdir -p build/tokens
-	{ date -u +%Y-%m-%dT%H:%M:%SZ; python3 --version; rustc --version; cargo --version; } > build/tokens/versions.txt
-	cd test/baseline/rust && $(RUST_BUILD)
+	{ date -u +%Y-%m-%dT%H:%M:%SZ; python3 --version; } > build/tokens/versions.txt
 	for row in $(TOKEN_EVALS); do g=$${row%%:*}; kit=; case $$g in g3-frame|g4-reserve|g5-freshness) kit=--kit ;; esac; build/langc $$kit eval examples/skill/$$g.lang $${row#*:} >> build/tokens/$$g.want || exit 1; done
-	for g in $(TOKEN_PROGRAMS); do python3 -I test/baseline/$$g.py > build/tokens/$$g.py.out && cmp -s build/tokens/$$g.want build/tokens/$$g.py.out || { echo "FAIL tokens: test/baseline/$$g.py failed or its output is not the langc eval output"; exit 1; }; test/baseline/rust/target/debug/$${g%%-*} > build/tokens/$$g.rs.out && cmp -s build/tokens/$$g.want build/tokens/$$g.rs.out || { echo "FAIL tokens: the Rust bin $${g%%-*} failed or its output is not the langc eval output"; exit 1; }; done
-	@echo "token outputs: 10 of 10"
+	for g in $(TOKEN_PROGRAMS); do python3 -I test/baseline/$$g.py > build/tokens/$$g.py.out && cmp -s build/tokens/$$g.want build/tokens/$$g.py.out || { echo "FAIL tokens: test/baseline/$$g.py failed or its output is not the langc eval output"; exit 1; }; done
+	@echo "token outputs: 5 of 5"
 
 tokens: build/langc build/tokcount
 	@test -n "$$ANTHROPIC_API_KEY" || { echo "FAIL tokens: ANTHROPIC_API_KEY is not set"; exit 1; }

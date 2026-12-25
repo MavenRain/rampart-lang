@@ -109,6 +109,9 @@ the final S22 tree with 0 network requests:
   S20 with `token outputs: 10 of 10`, exit 0, `2.74 s` real, peak RSS
   `52 MiB` (`54558720` bytes <= 4 GiB), log `W/s20/check-baseline.log`
   (`219764c5`). The Python and Rust baselines are unchanged in S21.
+  That run is from 2026-12-08, when the target also compiled the Rust
+  files. Now the target runs only the Python programs and prints
+  `token outputs: 5 of 5`.
 
 ## Network and USER-key targets
 

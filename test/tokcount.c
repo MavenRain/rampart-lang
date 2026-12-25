@@ -6,7 +6,8 @@
 
 /* The token tool of docs/TOKEN-BASELINE.md (S20; Q-S0-36 (a), Q-S20-1 to
    Q-S20-6 (a)). Run it from the repo root. `make check-baseline` checks
-   that the counted programs give equal outputs. `make tokens` runs
+   that the counted rampart-lang and Python programs give equal outputs;
+   the Rust files are counted, but not run. `make tokens` runs
    `check-baseline` and then the first 3 modes, and `make check` runs the
    last 2:
    - `build/tokcount --model FILE`: FILE is the reply of GET /v1/models. It

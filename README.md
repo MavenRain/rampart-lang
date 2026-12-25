@@ -27,8 +27,8 @@ the status is `docs/STATUS.md`.
 - Compact proofs. The 5 worked examples G1 to G5 take 916 estimated
   tokens (3659 bytes) in rampart-lang. The same 5 programs take 4825
   estimated tokens (19289 bytes, 5.27x) in Python and 6408 estimated
-  tokens (25624 bytes, 7.00x) in Rust, and 10 of 10 outputs are
-  byte-equal. These numbers are an offline estimate, `ceil(bytes / 4)`,
+  tokens (25624 bytes, 7.00x) in Rust, and 10 of 10 outputs were equal
+  on 2026-12-08. These numbers are an offline estimate, `ceil(bytes / 4)`,
   and not a tokenizer count. The API route `make tokens` was not run
   (`OI-38`). See `docs/TOKEN-BASELINE.md`.
 - Diagnostics that a machine can read. `langc check --json` writes one
@@ -125,9 +125,9 @@ disclosures.
 - `make build` builds the 14 binaries with TinyCC.
 - `make check` runs the offline gate.
 - `make demo` runs the offline demo.
-- `make check-baseline` compares the outputs of the Python and Rust
-  baseline programs with the `langc` outputs. It is offline and it needs
-  `python3` and `cargo`.
+- `make check-baseline` compares the outputs of the Python baseline
+  programs with the `langc` outputs. It is offline and it needs `python3`.
+  The Rust baseline files are fixed text: counted, but not compiled.
 
 `make check-testnet` and `make tokens` are not a part of `make check`.
 They need the network and inputs or keys from the USER.

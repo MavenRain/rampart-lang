@@ -18,7 +18,7 @@ scheduled. No candidate is a part of `make check` today. The open items
   `Makefile`.
 - Acceptance command: `ANTHROPIC_API_KEY=... make tokens` (this needs the
   network), then `make check` (`token report hashes: 15 of 15`) and
-  `make check-baseline` (`token outputs: 10 of 10`).
+  `make check-baseline` (`token outputs: 5 of 5`).
 
 ## M2: Panic-site `Outcome` branches and T2 `findings`
 

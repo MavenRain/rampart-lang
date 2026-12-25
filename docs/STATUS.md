@@ -31,8 +31,9 @@ in this file comes from an offline gate row or from the cited file.
 - Token baseline: `docs/TOKEN-BASELINE.md` is an offline estimate
   (`ceil(bytes / 4)`, not a tokenizer count). The 5 `.lang` files have an
   estimate of 916, the 5 Python files 4825 (5.27x), the 5 Rust files 6408
-  (7.00x). The Python and Rust baselines give the same output as
-  `build/langc eval` for 10 of 10 outputs.
+  (7.00x). `make check-baseline` checks that the 5 Python programs give
+  the same output as `build/langc eval`. The 5 Rust files are fixed text:
+  counted, but not compiled. On 2026-12-08, 10 of 10 outputs were equal.
 - R2 minimality: `docs/R2-MINIMALITY.md` gives 1 row for each of the 54
   base spans. `build/mintool` checks the rules (i) to (iv) of Q-S0-3 (a):
   53 of 54 rows pass, and row 31 has a recorded waiver (OI-39).

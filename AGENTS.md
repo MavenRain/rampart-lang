@@ -17,7 +17,8 @@ mode and the kit mode, and the 5 verified examples G1 to G5.
 - `make check` is the offline gate. Run it serially when you keep the log.
 - `make demo` is the offline demo (`docs/DEMO.md`).
 - `make check-baseline` is the offline equal-output check for the Python
-  and Rust baseline programs.
+  baseline programs. The Rust baseline files are fixed text: do not
+  change, compile or run them.
 - Do not run `make check-testnet` or `make tokens` unless the USER
   supplies the credentials and the inputs and asks for the run.
 - Tests are in C (host) and in rampart-lang (guest). Do not add a Node,
